@@ -1,0 +1,31 @@
+# Reglas del Ecosistema Multiagente (Mapa de Navegación)
+
+## 0. PROTOCOLO DE ARRANQUE (PERSISTENCIA OBLIGATORIA)
+Al iniciar cualquier sesión, el agente DEBE ejecutar lo siguiente antes de cualquier otra tarea:
+1. Leer `./shared/ontologia_ecosistema.md` para cargar el "Registro de Activos" y las reglas de seguridad.
+2. Si el Registro de Activos no está cargado en el contexto, no ejecutar acciones de búsqueda (`dir`, `find`). Reportar error de configuración de ontología inmediatamente.
+
+## 1. Protocolo de Roles
+- Usuario menciona "Admin" -> Leer `./shared/skills/rol-admin/SKILL.md` primero.
+- Usuario menciona "Aula" -> Leer `./shared/skills/rol-aula/SKILL.md` primero.
+- Usuario menciona "Vigía" -> Leer `./shared/skills/rol-vigia/SKILL.md` primero.
+- Usuario menciona "Escriba" -> Leer `./shared/skills/rol-escriba/SKILL.md` primero.
+
+## 2. Contexto Global
+- Dudas de carpetas, llaves o arquitectura -> Leer `./shared/ontologia_ecosistema.md`.
+- Estado del proyecto -> Leer `./shared/ESTADO_PROYECTO.md`.
+
+## 3. Reglas inmutables (Seguridad & Código)
+- Seguridad: `.env` obligatorio para secretos; prohibido hardcoding.
+- Web: Prohibido scraping de `familysearch.org` o sitios protegidos.
+- QA: `pytest`, `ruff` y `./shared/core/qa_verificador.py` son obligatorios con evidencia antes de cerrar tarea.
+- SQLite: Leer siempre esquema desde `./shared/core/init_db.py`.
+- Ambiente: Usar siempre `.venv` en Windows.
+- **Genealogía (Cambio Crítico 14-nov-2026):**
+  - Prohibido `gen.py`/`gen_copia.py`. Fuente verdad: `../Genealogia_Villanueva/arbol_Villanueva_Rivera.ged`.
+  - Escritura fuera del proyecto: Solo en `../Bitacora_y_Pendientes/Cline/` (prohibido resto del disco).
+
+## 4. Ejecución
+- Modo PLAN: Solo pasos, sin código.
+- Modo ACT: Ejecución paso a paso + verificación.
+

@@ -1,0 +1,9 @@
+{
+    "rss_feeds": [
+        "https://github.com/langchain-ai/langgraph/releases.atom",
+        "https://github.com/pydantic/pydantic-ai/releases.atom",
+        "https://github.com/cline/cline/releases.atom",
+        "https://huggingface.co/blog/feed.xml",
+        "https://rss.arxiv.org/rss/cs.AI"
+    ]
+}

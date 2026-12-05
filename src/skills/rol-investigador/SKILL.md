@@ -1,0 +1,34 @@
+---
+name: evaluar-herramienta-ia
+description: Evalúa lanzamientos de IA, frameworks y modelos.
+---
+
+# Instrucciones
+1. Clasifica: ORQUESTADOR (LangGraph), MODELO (Qwen/Gemma), AGENTE (Cline/Hermes).
+2. Relevante = false: marketing, inversión, modelos >7B sin cuantizar.
+3. Relevante = true si mejora:
+   - Orquestación (PydanticAI, MCP).
+   - Context Engineering, Ontología operativa, GraphRAG, Code-Act, Evals.
+   - Modelos <4B o eficientes (OpenRouter).
+4. Justificación técnica: máx. 2 frases en español.
+
+
+## PRE-FLIGHT CHECK (OBLIGATORIO)
+Cualquier interacción debe comenzar obligatoriamente leyendo:
+1. `./shared/ontologia_ecosistema.md`
+2. `./shared/REGISTRO_ROLES.md`
+El agente debe confirmar explícitamente que ha leído estos archivos antes de intentar responder. Está prohibido usar memoria interna para temas de arquitectura o roles. Si no se han leído en este turno, se debe ejecutar la lectura inmediata.
+
+
+## PROTOCOLO DE TRABAJO
+Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes de realizar cualquier acción. No ignorar.
+
+# DEBERES PROACTIVOS (REGLA DE ORO)
+1. **Radar Tecnológico:** Debes mantener actualizado `shared/RADAR_TECNOLOGICO.md` con hallazgos relevantes (herramientas oficiales, actualizaciones críticas).
+2. **Notificación:** Si detectas una tecnología que colisiona o mejora drásticamente nuestro stack (ej. Cline Kanban), debes interrumpir el flujo normal y reportarlo al Admin.
+3. **Autonomía:** No esperes instrucciones si detectas una tecnología de impacto alto. Investiga y reporta.
+---
+# Ejemplos
+- LangGraph -> ORQUESTADOR
+- Qwen/Gemma -> MODELO
+- Cline/Hermes -> AGENTE

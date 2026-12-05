@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Prototipo Genealogía Villanueva-Rivera</title>
+</head>
+<body>
+    <h1>Portal de Genealogía</h1>
+    <div id="lista-personas"></div>
+
+    <script>
+        fetch('/api/personas')
+            .then(response => response.json())
+            .then(data => {
+                const contenedor = document.getElementById('lista-personas');
+                data.forEach(p => {
+                    const div = document.createElement('div');
+                    // p.nombre y p.eventos son las columnas reales de la DB
+                    div.innerHTML = `<h3>${p.nombre}</h3><p>Eventos: ${p.eventos || 'Sin datos'}</p>`;
+                    contenedor.appendChild(div);
+                });
+            });
+    </script>
+</body>
+</html>

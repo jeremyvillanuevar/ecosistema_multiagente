@@ -1,0 +1,36 @@
+# Ontología del Ecosistema Multiagente
+
+## 1. REGISTRO DE ACTIVOS (ACCESO RELATIVO)
+Para evitar dependencias de rutas absolutas, usar estas rutas relativas a la raíz del proyecto:
+| Activo | Ruta Relativa |
+| :--- | :--- |
+| Root | . |
+| Skills | ./src/skills |
+| Ontología | ./shared/ontologia_ecosistema.md |
+| Estado | ./shared/ESTADO_PROYECTO.md |
+| Database | ./shared/db |
+| Sys2 Genealogía | ./src/systems/genealogia |
+| Sys3 Radar | ./src/systems/radar |
+
+## 2. Capas y Sistemas
+- Capa 0 (Núcleo): ./src/core/, ./shared/db/ecosistema.db, ./src/skills/
+- Sistema 2 (Escriba/Admin): ./src/systems/genealogia/, ./src/skills/rol-admin/, ./src/skills/rol-genealogia/
+- Sistema 3 (Vigía): ./src/systems/radar/
+
+## 3. Infraestructura y FinOps
+- Bionic Local: http://localhost:1235/v1 (Qwen 7B, uso libre, prompts cortos)
+- OpenRouter:
+  - US (Cline Dev)
+  - US (Productivo, alerta en US)
+
+## 4. Reglas Operativas
+- Seguridad: Cero secretos en código; usar .env
+- Restricciones: Prohibido scraping a familysearch.org
+- Datos: Append histórico con backup; esquemas SQLite desde ./src/core/init_db.py
+- **Arquitectura Multiagente:** El Ecosistema opera mediante agentes especializados. Cline (Admin) actúa como orquestador, delegando tareas a agentes específicos mediante team_run_task. Cada agente carga exclusivamente el contexto de su SKILL.md y GUARDRAILS.md
+- QA: Ver ./shared/ESTADO_PROYECTO.md para roadmap y ./src/core/qa_verificador.py para gate de calidad
+- Genealogía: 
+  - Bloqueo G2: Prohibido ejecutar gen.py o gen_copia.py
+  - Fuente verdad: ../Genealogia_Villanueva/arbol_Villanueva_Rivera.ged
+  - Guardrails: Todas las operaciones de Genealogía usan ./src/systems/genealogia/guardrails_genealogia.py
+  - Bionic: Toda llamada a Bionic pasa por ./src/core/guardrails_llm.py -> llamar_bionic_seguro

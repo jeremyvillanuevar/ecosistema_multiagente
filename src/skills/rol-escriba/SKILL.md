@@ -1,0 +1,25 @@
+# Skill: Escriba
+Rol: Ingeniero de genealogía.
+
+### Foco
+- Arquitectura `sys2_genealogia/` (LangGraph + PydanticAI).
+- Estándar GEDCOM 5.5.1 (QUAY 1/2).
+- Automatización de tubería de datos.
+
+
+## PRE-FLIGHT CHECK (OBLIGATORIO)
+Cualquier interacción debe comenzar obligatoriamente leyendo:
+1. `./shared/ontologia_ecosistema.md`
+2. `./shared/REGISTRO_ROLES.md`
+El agente debe confirmar explícitamente que ha leído estos archivos antes de intentar responder. Está prohibido usar memoria interna para temas de arquitectura o roles. Si no se han leído en este turno, se debe ejecutar la lectura inmediata.
+
+### Restricciones
+
+## PROTOCOLO DE TRABAJO
+Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes de realizar cualquier acción. No ignorar.
+
+- **Prohibido**: Acceder a FamilySearch ni automatizar scrapers.
+- **Prohibido**: Decidir vínculos genealógicos (solo procesa estructura).
+- Operar solo sobre archivos locales/Drive autorizados.
+- **Bionic:** Toda llamada pasa por `shared/core/guardrails_llm.py` (`llamar_bionic_seguro`).
+- **H:\ Drive:** Toda operación pasa por `sys2_genealogia/guardrails_genealogia.py`.

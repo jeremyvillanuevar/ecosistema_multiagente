@@ -1,0 +1,89 @@
+import argparse
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import requests
+
+
+def redactar_linea(linea: str) -> str:
+    """Redacta posibles tokens/keys en una linea."""
+    return re.sub(r"(?i)(token|key|secret|password)[=:\s]+[a-z0-9_-]+", r"\1=***", linea)
+
+def bionic_logs(ruta_logs: str):
+    log_dir = Path(ruta_logs)
+    if not log_dir.exists():
+        print(f"Directorio de logs no encontrado: {ruta_logs}")
+        return
+    
+    archivos = sorted(log_dir.glob("*.log"), key=os.path.getmtime, reverse=True)
+    if not archivos:
+        print("No se encontraron archivos de log en la carpeta.")
+        return
+    
+    archivo = archivos[0]
+    print(f"--- Últimas 30 líneas de: {archivo.name} ---")
+    try:
+        with open(archivo, "r", encoding="utf-8") as f:
+            lineas = f.readlines()
+            for linea in lineas[-30:]:
+                linea_limpia = redactar_linea(linea.strip())
+                if any(keyword in linea_limpia.lower() for keyword in ["error", "exception", "failed", "abort"]):
+                    print(f"[!] {linea_limpia}")
+                else:
+                    print(linea_limpia)
+    except OSError as e:
+        print(f"Error leyendo logs: {e}")
+
+def bionic_health():
+    try:
+        r = requests.get("http://localhost:1235/v1/models", timeout=3)
+        if r.status_code == 200:
+            print("Bionic Salud: OK. Modelos disponibles:", [m['id'] for m in r.json().get('data', [])])
+        else:
+            print(f"Bionic Salud: Fallo ({r.status_code})")
+    except requests.RequestException:
+        print("Bionic Salud: NO RESPONDE (¿está encendido?)")
+
+def run_qa_suite():
+    print("--- QA SUITE ---")
+    # Usamos sys.executable para asegurar que usamos el mismo entorno donde corre este script
+    python_exe = sys.executable
+    
+    cmds = [
+        [python_exe, "-m", "ruff", "check", "src/core/", "src/systems/genealogia/", "src/systems/radar/"],
+        [python_exe, "-m", "pytest", "src/core/", "src/systems/genealogia/", "src/systems/radar/"]
+    ]
+    
+    for cmd in cmds:
+        print(f"Ejecutando: {' '.join(cmd)}")
+        try:
+            res = subprocess.run(cmd, check=False, capture_output=True, text=True)
+            print(f"Exit Code: {res.returncode}")
+            # Resumen de salida, controlando longitud
+            if res.stdout:
+                print("stdout:", res.stdout[-500:])
+            if res.stderr:
+                print("stderr:", res.stderr[-500:])
+        except Exception as e:
+            print(f"Error al ejecutar comando {cmd}: {e}")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bionic-logs", action="store_true")
+    parser.add_argument("--bionic-health", action="store_true")
+    parser.add_argument("--qa-suite", action="store_true")
+    args = parser.parse_args()
+
+    # Orden forzado: Logs siempre antes de Health
+    if args.bionic_logs:
+        # Nota: En un entorno productivo, esto debería venir de una variable de entorno o config
+        # Se mantiene como fallback aquí
+        log_path = os.environ.get("BIONIC_LOG_PATH", r"C:\Users\jeremy.villanueva_bl\.lmstudio\apps\bionic\server-logs\2026-11")
+        bionic_logs(log_path)
+    if args.bionic_health:
+        bionic_health()
+    if args.qa_suite:
+        run_qa_suite()

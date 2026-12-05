@@ -1,0 +1,20 @@
+# FinOps y Cierre: Admin
+Gestión de recursos y entregas.
+
+## 1. Criterios FinOps & Hardware
+- **Hardware:** HP EliteBook 660 G11 (32GB RAM).
+- **Fallback Python:** Si falla compilación C++, instalar `Python 3.13` en `.venv`.
+- **Presupuesto:** 
+  - Llave Dev (US$2, sesiones cortas). 
+  - Llave Prod (US$10/mes). 
+  - Bionic local (US$0).
+- **Reglas Genealogía (Sistema 2):**
+  - `SqliteSaver` en `shared/db/genealogia_checkpoints.db`.
+  - `QUAY <= 2` estricto, no fusión homonimia.
+  - `interrupt()` HITL obligatorio.
+  - **Bloqueo G2:** Prohibido `gen.py`/`gen_copia.py`.
+  - **Fuente verdad:** `arbol_Villanueva_Rivera.ged`.
+  - **Zona de escritura H:\:** Solo `Bitacora_y_Pendientes\Cline\`.
+
+## 2. Protocolo de Cierre
+Actualizar `shared/ESTADO_PROYECTO.md` al terminar cada ciclo. Entregar reporte ejecutivo en tabla: Rol | Estado | Evidencia real | Siguiente paso.
