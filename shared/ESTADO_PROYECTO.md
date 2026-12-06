@@ -13,5 +13,6 @@
 | Configurar Admin | Finalizado | `SKILL.md` verificado |
 | QA Transversal | Finalizado | `qa_verificador.py` exitoso |
 | Genealogía 3 | Finalizado | SSOT por `.env` (`GENEALOGIA_ROOT`), Guardrails, Diagnóstico OK |
+| Cortacircuito de despacho | Finalizado | Anti-spawn-storm: `delegacion.py` (depth + guardrail TERMINAL), `.clinerules` (vía forzada + trigger estrecho), tests en `test_delegacion.py` |
 
 *Última actualización: 22/11/2026 23:00.*

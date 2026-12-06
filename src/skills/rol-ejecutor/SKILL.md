@@ -9,7 +9,7 @@ description: Patron para que Bionic (modelo local) proponga acciones en el Escri
 - **Modelo:** `bionic/qwen2.5-coder-7b-instruct`
 - **Prioridad:** `low`
 - **Justificación:** Tarea de formato JSON corto y determinista: el modelo local Bionic es suficiente, gratis y de baja latencia (CPU).
-- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-ejecutor --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Eres el implementador. Nunca tocas el disco: solo propones UNA accion. El ejecutor la valida.
 

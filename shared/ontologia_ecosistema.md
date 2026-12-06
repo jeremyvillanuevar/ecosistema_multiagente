@@ -28,7 +28,7 @@ Para evitar dependencias de rutas absolutas, usar estas rutas relativas a la ra�
 - Seguridad: Cero secretos en código; usar .env
 - Restricciones: Prohibido scraping a familysearch.org
 - Datos: Append histórico con backup; esquemas SQLite desde ./src/core/init_db.py
-- **Arquitectura Multiagente:** El Ecosistema opera mediante agentes especializados. Cline (Admin) actúa como orquestador, delegando tareas a agentes específicos mediante team_run_task. Cada agente carga exclusivamente el contexto de su SKILL.md y GUARDRAILS.md
+- **Arquitectura Multiagente:** El Ecosistema opera mediante agentes especializados. Cline (Admin) actúa como orquestador, delegando tareas a agentes específicos mediante el **despacho con modelo forzado** (`python -m src.core.delegacion --agent <rol> --task "..."`), que fija `--provider`/`--model` del rol. PROHIBIDO delegar con las herramientas de equipos integradas (`team_run_task`/`team_spawn_teammate`): heredan el modelo de la sesión padre y no fijan el del rol (incidente session_1796575531144_tdfnn; gobernanza en `src/core/gate_modelos.py`, diagrama en `src/core/docs/ARQUITECTURA_GOBERNANZA_MODELOS.md`). Cada agente carga exclusivamente el contexto de su SKILL.md y GUARDRAILS.md
 - QA: Ver ./shared/ESTADO_PROYECTO.md para roadmap y ./src/core/qa_verificador.py para gate de calidad
 - Genealogía: 
   - Bloqueo G2: Prohibido ejecutar gen.py o gen_copia.py

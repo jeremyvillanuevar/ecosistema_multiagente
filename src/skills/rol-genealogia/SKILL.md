@@ -4,7 +4,7 @@
 - **Modelo:** `openrouter/google/gemini-3.5-flash-lite`
 - **Prioridad:** `mid`
 - **Justificación:** Manejo de contextos largos (1M tokens, GEDCOM + ontología) con bajo costo (dic-2026); el juicio genealógico lo aporta la fuente de verdad, no el modelo.
-- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-genealogia --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Rol: Custodio de la verdad histórica familiar Villanueva–Rivera.
 

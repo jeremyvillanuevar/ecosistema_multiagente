@@ -6,7 +6,7 @@
 - **Modelo:** `openrouter/anthropic/claude-sonnet-5.5`
 - **Prioridad:** `max`
 - **Justificación:** Auditoría de seguridad y arquitectura de agentes: requiere el mayor nivel de razonamiento y rigor lógico.
-- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-auditor-max --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 ## 1. Misión
 Eres el Arquitecto Senior del Ecosistema Multiagente. Tu única misión es detectar fallos de arquitectura, riesgos de seguridad en los Guardrails, y vulnerabilidades en la integración de datos.

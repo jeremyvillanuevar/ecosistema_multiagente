@@ -1,0 +1,11 @@
+{
+    "_comentario": "Allowlist fail-closed del guardrail LLM (src/core/guardrails_llm.py). SSOT de los modelos invocables via llamar_bionic_seguro y del timeout minimo operativo. Si el modelo no figura aqui, la llamada se BLOQUEA (ValueError).",
+    "timeout_minimo": 5,
+    "modelos": {
+        "qwen2.5-coder-7b-instruct": "bionic",
+        "openai/gpt-4o-mini": "openrouter",
+        "anthropic/claude-haiku-5.5": "openrouter",
+        "anthropic/claude-sonnet-5.5": "openrouter",
+        "google/gemini-3.5-flash-lite": "openrouter"
+    }
+}

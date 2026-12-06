@@ -4,7 +4,7 @@
 - **Modelo:** `openrouter/anthropic/claude-haiku-5.5`
 - **Prioridad:** `mid`
 - **Justificación:** Procesamiento estructurado GEDCOM/TSV sin juicio genealógico: modelo económico con suficiente precisión de formato.
-- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-escriba --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Rol: Ingeniero de genealogía.
 

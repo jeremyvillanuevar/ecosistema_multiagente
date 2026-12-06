@@ -4,7 +4,7 @@
 - **Modelo:** `openrouter/anthropic/claude-sonnet-5.5`
 - **Prioridad:** `max`
 - **Justificación:** La auditoría estructural y la gobernanza de código exigen razonamiento profundo y alta fidelidad a las reglas (Clean Architecture).
-- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-arquitecto --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 **Rol**: Especialista en estructura, patrones de diseño y gobernanza de código.
 **Responsabilidad**:

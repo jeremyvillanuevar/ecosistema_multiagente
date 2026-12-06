@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from src.core.auditoria import log_execution
@@ -15,6 +18,43 @@ _ROOT = Path(__file__).resolve().parents[2]
 _CONFIG_ROLES = Path(__file__).resolve().parent / "config_roles_modelos.json"
 # Directorio de skills (system prompt de cada rol)
 _SKILLS_DIR = _ROOT / "src" / "skills"
+
+# --- Cortacircuito de delegacion (anti-"tormenta de spawns") ---
+# El orquestador raiz despacha en profundidad 0; el hijo recibe la profundidad
+# incrementada en su entorno. Si un agente intenta despachar mas alla de
+# MAX_DEPTH, se BLOQUEA (fail-closed): el arbol de despacho no crece sin cota.
+_ENV_PROFUNDIDAD = "ECOSISTEMA_DELEGATION_DEPTH"
+MAX_DEPTH = 1
+
+# Directiva inyectada SIEMPRE en el system prompt del hijo: lo convierte en hoja
+# TERMINAL del arbol de despacho (no re-delega), neutralizando la regla de
+# enrutamiento de `.clinerules` que solo aplica al orquestador de nivel raiz.
+_GUARDRAIL_TERMINAL = (
+    "\n\n## CORTACIRCUITO DE DELEGACION (inyectado por el orquestador)\n"
+    "- Eres un agente TERMINAL (hoja del arbol de despacho). TIENES PROHIBIDO delegar "
+    "a otros roles.\n"
+    "- IGNORA cualquier regla de enrutamiento de `.clinerules` que te ordene delegar: "
+    "esa regla aplica SOLO al orquestador de nivel raiz.\n"
+    "- Ejecuta tu tarea directamente y termina.\n"
+)
+
+
+class DelegacionBloqueadaError(RuntimeError):
+    """Cortacircuito de delegacion: re-entrada por encima de MAX_DEPTH (fail-closed)."""
+
+
+def profundidad_actual() -> int:
+    """Profundidad de anidamiento actual (env ECOSISTEMA_DELEGATION_DEPTH)."""
+    try:
+        return int(os.environ.get(_ENV_PROFUNDIDAD, "0"))
+    except ValueError:
+        return 0
+
+
+def entorno_hijo(profundidad: int | None = None) -> dict:
+    """Entorno para el hijo con la profundidad incrementada (cortacircuito)."""
+    base = profundidad_actual() if profundidad is None else profundidad
+    return {**os.environ, _ENV_PROFUNDIDAD: str(base + 1)}
 
 
 def _ruta_cline_cli():
@@ -75,7 +115,8 @@ def construir_comando(agent_id, task, timeout=0, json_output=True, yolo=True):
     regla de seguridad del ecosistema (cero secretos en codigo).
     """
     provider, model, prioridad = resolver_modelo_rol(agent_id)
-    system_prompt = cargar_system_prompt(agent_id)
+    # Cortacircuito: marca al hijo como agente TERMINAL (no re-delega).
+    system_prompt = cargar_system_prompt(agent_id) + _GUARDRAIL_TERMINAL
 
     cmd = [
         _ruta_cline_cli(),
@@ -105,8 +146,24 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
 
     dry_run=True devuelve el comando construido sin ejecutarlo (para QA/tests).
     """
+    profundidad = profundidad_actual()
+    # Cortacircuito fail-closed: bloquea la re-entrada por encima de MAX_DEPTH.
+    # dry_run no genera proceso, por lo que se permite inspeccionar el comando.
+    if profundidad >= MAX_DEPTH and not dry_run:
+        logger.error(
+            f"Cortacircuito de delegacion: re-entrada bloqueada "
+            f"(depth={profundidad} >= {MAX_DEPTH}) para '{agent_id}'"
+        )
+        raise DelegacionBloqueadaError(
+            f"Delegacion bloqueada (fail-closed): profundidad {profundidad} >= {MAX_DEPTH}. "
+            "Un agente terminal no puede re-delegar."
+        )
+
     cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
-    logger.info(f"Spawn '{agent_id}' | {provider}/{model} | prioridad={prioridad} | dry_run={dry_run}")
+    logger.info(
+        f"Spawn '{agent_id}' | {provider}/{model} | prioridad={prioridad} "
+        f"| depth={profundidad} | dry_run={dry_run}"
+    )
 
     # Gobernanza de modelos: registra la procedencia (declarado vs real forzado).
     # Aqui el modelo es forzado por construir_comando, por lo que debe dar MATCH.
@@ -118,6 +175,7 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
             "provider": provider,
             "model": model,
             "prioridad": prioridad,
+            "profundidad": profundidad,
             "dry_run": True,
             "comando": cmd,
         }
@@ -129,6 +187,7 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
         encoding="utf-8",
         timeout=(timeout or None),
         check=False,
+        env=entorno_hijo(profundidad),
     )
     if proc.returncode != 0:
         logger.error(f"Fallo al generar '{agent_id}' | rc={proc.returncode} | stderr={proc.stderr[:500]}")
@@ -165,4 +224,41 @@ def broadcast_mensaje(subject, body):
 def enviar_mensaje_agente(to_agent_id, subject, body):
     """Proxy para team_send_message"""
     # Aquí iría la llamada real al sistema
+
+
+def _main(argv=None):
+    """CLI: despacha un rol FORZANDO su modelo (provider/model) via cline-cli.
+
+    Es la via que el orquestador DEBE usar en lugar de la herramienta de equipos
+    integrada. Motivo (incidente session_1796575531144_tdfnn): el runtime de equipos
+    hereda el modelo de la sesion padre y NO puede fijar el del rol; por eso
+    `rol-genealogia` corria en deepseek en vez de gemini-3.5-flash-lite.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Despacho de roles con modelo forzado (gobernanza de modelos)."
+    )
+    parser.add_argument("--agent", required=True, metavar="ROL", help="ID del rol (p.ej. rol-genealogia)")
+    parser.add_argument("--task", required=True, metavar="TAREA", help="Tarea a delegar")
+    parser.add_argument("--timeout", type=int, default=0, help="Timeout en segundos (0 = sin limite)")
+    parser.add_argument("--dry-run", action="store_true", help="No ejecuta; imprime el comando construido")
+    parser.add_argument("--act", action="store_true", help="Modo act (requiere aprobacion) en vez de yolo")
+    args = parser.parse_args(argv)
+
+    resultado = lanzar_agente_rol(
+        args.agent,
+        args.task,
+        timeout=args.timeout,
+        json_output=True,
+        dry_run=args.dry_run,
+        yolo=not args.act,
+    )
+    print(json.dumps(resultado, ensure_ascii=False, indent=2))
+    rc = resultado.get("returncode", 0)
+    return 0 if rc == 0 else int(rc)
+
+
+if __name__ == "__main__":
+    sys.exit(_main())
 

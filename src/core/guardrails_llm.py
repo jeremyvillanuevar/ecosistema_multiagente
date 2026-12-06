@@ -1,57 +1,110 @@
-import os
-import requests
 import json
-from typing import Dict, Any, List, Optional
+import os
 from pathlib import Path
+from typing import Any
+
+import requests
 from dotenv import load_dotenv
 
 load_dotenv()
 
-# Cargar configuración
+# Catalogo de tiers (compatibilidad hacia atras: call(..., tier=...)).
 config_path = Path(__file__).parent / "config_modelos.json"
-with open(config_path, "r") as f:
+with open(config_path, "r", encoding="utf-8") as f:
     CONFIG_MODELOS = json.load(f)
 
+# Allowlist fail-closed del guardrail (SSOT de modelos invocables).
+_guardrails_path = Path(__file__).parent / "config_guardrails_llm.json"
+with open(_guardrails_path, "r", encoding="utf-8") as f:
+    _CONFIG_GUARDRAILS = json.load(f)
+
+MODELOS = _CONFIG_GUARDRAILS["modelos"]              # {modelo: provider}
+MODELOS_PERMITIDOS = frozenset(MODELOS)
+TIMEOUT_MINIMO = int(_CONFIG_GUARDRAILS["timeout_minimo"])
+
 BIONIC_BASE_URL = "http://localhost:1235/v1/chat/completions"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 class RouterLLM:
     def __init__(self):
         self.api_key = os.getenv("OPENROUTER_API_KEY")
 
-    def call(self, messages: List[Dict[str, str]], tier: str = "low", temperature: float = 0.0) -> Dict[str, Any]:
-        config = CONFIG_MODELOS.get(tier)
-        if not config:
-            raise ValueError(f"Tier {tier} no configurado.")
+    def call(
+        self,
+        messages: list[dict[str, str]],
+        tier: str = "low",
+        temperature: float = 0.0,
+        model: str | None = None,
+        timeout: int = 60,
+    ) -> dict[str, Any]:
+        # Resolucion del modelo: explicito (model) o por tier (compat).
+        if model is None:
+            config = CONFIG_MODELOS.get(tier)
+            if not config:
+                raise ValueError(f"Tier {tier} no configurado.")
+            model = config["model"]
 
-        if config["provider"] == "bionic":
-            return self._call_bionic(messages, config["model"], temperature)
-        elif config["provider"] == "openrouter":
-            return self._call_openrouter(messages, config["model"], temperature)
+        # Validacion fail-closed ANTES de cualquier peticion de red.
+        if model not in MODELOS_PERMITIDOS:
+            raise ValueError(f"Modelo no permitido: {model}")
+        if timeout < TIMEOUT_MINIMO:
+            raise ValueError(f"Timeout muy bajo: {timeout}s (minimo {TIMEOUT_MINIMO}s)")
+
+        provider = MODELOS[model]
+        if provider == "bionic":
+            return self._call_bionic(messages, model, temperature, timeout)
+        if provider == "openrouter":
+            return self._call_openrouter(messages, model, temperature, timeout)
         
         raise ValueError("Proveedor desconocido.")
 
-    def _call_bionic(self, messages, model, temperature):
+    def _call_bionic(self, messages, model, temperature, timeout):
         payload = {"model": model, "messages": messages, "temperature": temperature}
-        response = requests.post(BIONIC_BASE_URL, json=payload, timeout=60)
+        response = requests.post(BIONIC_BASE_URL, json=payload, timeout=timeout)
         response.raise_for_status()
         data = response.json()
-        return {"content": data["choices"][0]["message"]["content"], "modelo": model, "provider": "bionic"}
+        return {
+            "content": data["choices"][0]["message"]["content"],
+            "modelo": model,
+            "provider": "bionic",
+            "request_id": _extraer_request_id(response),
+        }
 
-    def _call_openrouter(self, messages, model, temperature):
+    def _call_openrouter(self, messages, model, temperature, timeout):
         if not self.api_key:
             raise ValueError("OPENROUTER_API_KEY no encontrada en .env")
         
         headers = {"Authorization": f"Bearer {self.api_key}", "HTTP-Referer": "https://ecosistema.local"}
         payload = {"model": model, "messages": messages, "temperature": temperature}
-        response = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload, timeout=60)
+        response = requests.post(OPENROUTER_BASE_URL, headers=headers, json=payload, timeout=timeout)
         response.raise_for_status()
         data = response.json()
-        return {"content": data["choices"][0]["message"]["content"], "modelo": model, "provider": "openrouter"}
+        return {
+            "content": data["choices"][0]["message"]["content"],
+            "modelo": model,
+            "provider": "openrouter",
+            "request_id": _extraer_request_id(response),
+        }
 
-def llamar_bionic_seguro(messages: List[Dict[str, str]], model: str, timeout: int = 60) -> Dict[str, Any]:
+def _extraer_request_id(response) -> str | None:
+    """Devuelve el x-request-id de la respuesta si es un string; si no, None."""
+    try:
+        rid = response.headers.get("x-request-id")
+    except (AttributeError, TypeError):
+        return None
+    return rid if isinstance(rid, str) else None
+
+
+def llamar_bionic_seguro(messages: list[dict[str, str]], model: str, timeout: int = 60) -> dict[str, Any]:
+    """Punto de entrada unico y fail-closed para invocar un LLM del Ecosistema.
+
+    HONRA `model` y `timeout` (antes se ignoraban: la version previa forzaba
+    tier="low") y aplica la allowlist de modelos. Lanza ValueError si el modelo
+    no esta permitido o el timeout es demasiado bajo. Sin degradacion silenciosa.
+    """
     # Wrapper para mantener compatibilidad con la API anterior
     router = RouterLLM()
     # Mapeamos 'model' a 'tier' simplificado si fuera necesario, 
     # o asumimos que model es el id directo si tier es 'low'
-    return router.call(messages, tier="low", temperature=0.0)
+    return router.call(messages, model=model, timeout=timeout, temperature=0.0)
 

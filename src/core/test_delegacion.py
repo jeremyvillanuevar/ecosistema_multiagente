@@ -1,8 +1,13 @@
+from pathlib import Path
+
 import pytest
 
 from src.core.delegacion import (
+    DelegacionBloqueadaError,
     construir_comando,
+    entorno_hijo,
     lanzar_agente_rol,
+    profundidad_actual,
     resolver_modelo_rol,
 )
 
@@ -66,3 +71,54 @@ def test_lanzar_agente_rol_dry_run_no_ejecuta():
 def test_rol_sin_skill_falla():
     with pytest.raises(FileNotFoundError):
         construir_comando("rol-que-no-existe", "tarea")
+
+
+# --- Cortacircuito de delegacion (anti-"tormenta de spawns") ---
+
+
+def test_guardrail_terminal_inyectado_en_system_prompt():
+    cmd, _p, _m, _prio = construir_comando("rol-genealogia", "tarea")
+    system = cmd[cmd.index("--system") + 1]
+    assert "Skill: Agente Genealogista" in system  # el SKILL.md sigue presente
+    assert "TERMINAL" in system
+    assert "PROHIBIDO delegar" in system
+
+
+def test_profundidad_actual_por_defecto_es_cero(monkeypatch):
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    assert profundidad_actual() == 0
+
+
+def test_entorno_hijo_incrementa_profundidad(monkeypatch):
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    assert entorno_hijo(0)["ECOSISTEMA_DELEGATION_DEPTH"] == "1"
+    assert entorno_hijo(1)["ECOSISTEMA_DELEGATION_DEPTH"] == "2"
+
+
+def test_cortacircuito_permite_nivel_raiz(monkeypatch):
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    resultado = lanzar_agente_rol("rol-genealogia", "tarea raiz", dry_run=True)
+    assert resultado["dry_run"] is True
+    assert resultado["profundidad"] == 0
+
+
+def test_cortacircuito_bloquea_reentrada(monkeypatch):
+    # Un hijo (depth=1) NO puede volver a despachar (fail-closed).
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_DEPTH", "1")
+    with pytest.raises(DelegacionBloqueadaError):
+        lanzar_agente_rol("rol-genealogia", "tarea anidada", dry_run=False)
+
+
+def test_cortacircuito_dry_run_no_spawnea_en_profundidad(monkeypatch):
+    # dry_run no genera proceso: se permite inspeccionar el comando aun en profundidad.
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_DEPTH", "1")
+    resultado = lanzar_agente_rol("rol-genealogia", "inspeccion", dry_run=True)
+    assert resultado["profundidad"] == 1
+
+
+def test_clinerules_apunta_a_la_via_forzada_y_prohibe_team_tools():
+    reglas = (Path(__file__).resolve().parents[2] / ".clinerules").read_text(encoding="utf-8")
+    assert "python -m src.core.delegacion" in reglas
+    for linea in reglas.splitlines():
+        if "team_run_task" in linea or "spawn_agent" in linea:
+            assert "PROHIBIDO" in linea, f"Linea sin PROHIBIDO: {linea}"
