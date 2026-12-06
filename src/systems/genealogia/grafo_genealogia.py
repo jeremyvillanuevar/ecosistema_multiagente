@@ -1,18 +1,36 @@
+"""Circuito de pensamiento de Genealogia (StateGraph de LangGraph).
+
+INICIO (START) -> admision -> transcripcion -> {rama_paterna, rama_materna} -> auditor -> aprobacion -> FIN (END)
+
+Alcance ("hasta donde puede revisar") de cada nodo, segun los campos del State que lee:
+- admision:      lee input_file; escribe sha256, categoria, raw_text.
+- transcripcion: lee categoria/input_file; escribe raw_text, bionic_request_id.
+                 (interrupt HITL si la categoria es MANUSCRITO).
+- rama_paterna:  lee raw_text (STUB: aun NO revisa datos; devuelve propuestas=[]).
+- rama_materna:  lee raw_text (STUB: aun NO revisa datos; devuelve propuestas=[]).
+- auditor:       lee SOLO propuestas; valida que ninguna propuesta IA tenga QUAY 3.
+- aprobacion:    HITL (interrupt final); requiere reanudacion humana explicita.
+
+Patron de auditoria: Maker-Checker (four-eyes) + Human-in-the-Loop (HITL).
+Diagrama y detalle: docs/ARQUITECTURA_GRAFO.md
+"""
+
+
 import hashlib
 import operator
 import os
 import sqlite3
-import requests
-from typing import Annotated, TypedDict
-from datetime import datetime, date
+from datetime import datetime
 from pathlib import Path
+from typing import Annotated, TypedDict
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command, interrupt
+from langgraph.types import interrupt
 
 from src.core.guardrails_llm import llamar_bionic_seguro
-from src.systems.genealogia.ontologia import CategoriaFuente, PropuestaActa, Certeza, Persona, FuenteDocumental, EventoGenealogico
+from src.core.init_db import init_db as _init_db
+from src.systems.genealogia.ontologia import CategoriaFuente, PropuestaActa
 
 
 # Estado del grafo
@@ -37,7 +55,23 @@ memory = SqliteSaver(conn)
 
 DB_FINOPS = str(_RAIZ_REPO / "shared" / "db" / "ecosistema.db")
 
+_db_lista = False
+
+
+def _asegurar_esquema_finops():
+    """Garantiza el esquema FinOps antes de registrar (SSOT: src/core/init_db.py).
+
+    Evita el fallo 'no such table: finops_log' cuando el grafo corre sin que
+    alguien haya ejecutado init_db() manualmente.
+    """
+    global _db_lista
+    if not _db_lista:
+        _init_db()
+        _db_lista = True
+
+
 def registrar_costo(sistema: str, agente: str, modelo: str, tokens_in: int, tokens_out: int, costo: float):
+    _asegurar_esquema_finops()
     with sqlite3.connect(DB_FINOPS) as conn:
         conn.execute(
             "INSERT INTO finops_log (timestamp_lima, sistema, agente, modelo, tokens_in, tokens_out, costo_usd) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -71,7 +105,7 @@ def transcripcion(state: State):
     resultado = llamar_bionic_seguro(messages=messages, model="qwen2.5-coder-7b-instruct", timeout=60)
     
     raw_text = resultado["content"]
-    bionic_request_id = resultado["request_id"]
+    bionic_request_id = resultado.get("request_id") or ""
     
     return {"raw_text": raw_text, "bionic_request_id": bionic_request_id}
 

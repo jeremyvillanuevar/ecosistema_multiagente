@@ -1,11 +1,11 @@
 from unittest.mock import MagicMock, patch
-from datetime import date
 
 from langgraph.types import Command
-from src.systems.genealogia.grafo_genealogia import graph
-from src.systems.genealogia.ontologia import CategoriaFuente, Certeza
 
-@patch("src.systems.genealogia.grafo_genealogia.requests.post")
+from src.systems.genealogia.grafo_genealogia import graph
+
+
+@patch("src.core.guardrails_llm.requests.post")
 def test_flujo_impreso(mock_post):
     mock_response = MagicMock()
     mock_response.json.return_value = {"choices": [{"message": {"content": "Texto mockeado"}}]}

@@ -1,7 +1,9 @@
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parents[1] / "db" / "ecosistema.db"
+# SSOT de la base de datos: shared/db/ecosistema.db (ver shared/ontologia_ecosistema.md).
+# init_db.py esta en src/core/, por lo que la raiz del repo es parents[2].
+DB_PATH = Path(__file__).resolve().parents[2] / "shared" / "db" / "ecosistema.db"
 
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
