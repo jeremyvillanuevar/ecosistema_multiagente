@@ -6,7 +6,7 @@ from src.systems.genealogia.guardrails_genealogia import validar_ruta_lectura
 
 # Configuración
 RUTA_GEDCOM = Path(r"G:\Mi unidad\Desarrollo\Genealogia_Villanueva\arbol_Villanueva_Rivera.ged")
-RUTA_SALIDA = Path(r"sys2_genealogia_web_prototipo\app\data\db.json")
+RUTA_SALIDA = Path(r"Reciclaje_Ecosistema\archivos_legacy\sys2_genealogia_web_prototipo\app\data\db.json")
 
 def parsear_gedcom(ruta_ged):
     # Parser simplificado para GEDCOM (Líneas Nivel Tag Valor)

@@ -1,4 +1,0 @@
-.venv/
-.env
-shared/db/*.db
-__pycache__/
