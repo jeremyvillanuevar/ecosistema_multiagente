@@ -29,5 +29,11 @@ El entorno de ejecución es **Windows + PowerShell**. Antes de emitir cualquier 
 3. **Si un script exige CMD**, invocarlo explícitamente: `cmd /c 'dir /s /b "<ruta>"'`.
 4. **Verificación:** el comando debe terminar sin `PositionalParameterNotFound` ni `PathNotFound`; si aparece, corregir la sintaxis antes de continuar.
 
+## 6. Glosario de patrones (conceptos del ecosistema)
+Para leer y auditar el sistema, ver `shared/GLOSARIO_MULTIAGENTE.md`. Conceptos clave:
+**drift / SSOT / artefacto derivado**, **model pinning**, **fail-closed**,
+**spawn storm / circuit breaker**, **idempotencia**, **backpressure**, **provenance**,
+**maker-checker**, **HITL**, **allowlist**, **cost drift**.
+
 ---
 *Cumplimiento obligatorio.*
