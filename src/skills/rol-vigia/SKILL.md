@@ -1,7 +1,7 @@
 # Skill: Vigía
 
 ## MODELO REQUERIDO (Directiva de Spawn)
-- **Modelo:** `openrouter/anthropic/claude-haiku-5.5`
+- **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
 - **Prioridad:** `mid`
 - **Justificación:** Monitoreo, QA y reportes: tareas repetitivas donde prima el costo sobre el razonamiento profundo.
 - **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-vigia --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).

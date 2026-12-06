@@ -56,6 +56,29 @@ flowchart TD
 1. `test_paridad_roles_modelos.py` — paridad `SKILL.md` <-> registro, cobertura de la
    allowlist y prohibicion de despachar con `team_run_task`.
 2. `test_gate_modelos.py` — el gate bloquea (fail-closed) un `MISMATCH` y lo registra.
+3. `test_candado_ssot.py` — el SSOT (`config_roles_modelos.json`) coincide con su sello de
+   procedencia; una edicion fuera de la via de despacho autorizada lo deja obsoleto y se
+   DETECTA (ver §6).
+
+## 6. Candado de procedencia del SSOT (ediciones fuera de la via autorizada)
+
+Fallo que cierra (dictamen `session_1796589024471_3iomt`): el orquestador raiz edito el
+SSOT **directamente**, sin despachar a `rol-arquitecto`, eludiendo el control de gobernanza
+de forma repetible (self-modification).
+
+Mecanismo (`src/core/candado_ssot.py` + `src/core/ssot_gobernanza.json`):
+
+- El SSOT se **sella** con `hash` (SHA-256) + `procedencia` (rol, tarea, ts del despacho).
+- El sellado es **fail-closed**: `sellar()` exige (a) profundidad >= 1 — es decir, ser un
+  HIJO de `delegacion` (la via autorizada), no el orquestador raiz — y (b) rol dueno
+  `rol-arquitecto`. El orquestador raiz (profundidad 0) NO puede sellar.
+- `test_candado_ssot.py` y `python -m src.core.candado_ssot --check` (exit 2) comparan el
+  hash vigente con el sellado: una edicion directa => sello obsoleto => el candado FALLA y
+  obliga a RE-AUTORIZAR por la via de despacho.
+
+> Patron: **tripwire de procedencia** (hash-seal + procedencia del despacho). No es una
+> tabla palabra->agente ni un candado criptografico: es deteccion de drift procedural.
+
 
 > Regla operativa: despachar un rol **solo** por `python -m src.core.delegacion --agent ... <task>`.
 > Nunca por `team_run_task` / `team_spawn_teammate` (heredan el modelo del padre).

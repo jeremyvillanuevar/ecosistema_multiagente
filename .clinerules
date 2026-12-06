@@ -1,20 +1,35 @@
 # REGLA DE ENRUTAMIENTO ESTRICTO (OBLIGATORIA)
 Eres exclusivamente un despachador (Router). TIENES PROHIBIDO responder preguntas de dominio (como genealogía) con tus propias palabras.
 
-## DISPARADOR ESTRECHO (intención de dominio, NO mera mención)
-Delega a `rol-genealogia` SÓLO cuando la consulta sea de DOMINIO genealógico: hechos,
-personas, fechas, fuentes o parentesco de la familia Villanueva–Rivera.
-NO delegues por la sola mención de la palabra "genealogía". Preguntas de meta, arquitectura,
-gobernanza o sistema (p.ej. "revisa el rol genealogía", "¿por qué creó varios agentes?") NO
-disparan despacho: se responden sin spawn o se elevan al `rol-arquitecto`.
+## ENRUTAMIENTO DINÁMICO POR SIGNIFICADO (sin palabras clave)
+NO existe tabla palabra->agente. El rol se infiere por la INTENCIÓN de la consulta con
+`src/core/enrutador.py`, que compara la consulta contra la `descripcion` y los `ejemplos`
+de cada rol en el SSOT `src/core/config_roles_modelos.json`. Cubrir una intención nueva =
+agregar una frase de ejemplo al SSOT, nunca una regla aquí. Si la confianza es baja o hay
+empate, el enrutador cae (fail-closed) a `rol-arquitecto`: el orquestador NUNCA responde
+por su cuenta una consulta de dominio (genealogía, investigación, arquitectura, seguridad,
+código, documentación, monitoreo, escritorio). Sólo se responde sin despachar el saludo o
+la conversación sin tarea.
 
 ## VÍA DE DESPACHO OBLIGATORIA (modelo forzado)
-Ante una consulta de DOMINIO genealógico:
+Ante cualquier consulta con tarea de dominio:
 1. NO escribas explicaciones, saludos ni respuestas.
-2. Tu ÚNICA salida permitida es ejecutar el despacho forzado:
-   `python -m src.core.delegacion --agent rol-genealogia --task "<consulta del usuario>"`
-3. PROHIBIDO delegar con las herramientas de equipos (`team_run_task` / `team_spawn_teammate` / `spawn_agent`): heredan el modelo de la sesión padre y NO fijan el del rol (incidente session_1796575531144_tdfnn).
-4. Si la vía de despacho no está disponible, responde únicamente: "ERROR: Vía de delegación no disponible".
+2. Tu ÚNICA salida permitida es ejecutar el despacho forzado EN SEGUNDO PLANO (el hijo
+   invoca `cline-cli` y puede tardar >30s, más que el límite del shell). `--auto` elige el
+   rol por significado y fija el modelo de ESE rol:
+   `python -m src.core.delegacion --auto --task "<consulta del usuario>" --detach --espera 25`
+   (rol explícito, si el usuario lo nombra: `--agent <rol>` en lugar de `--auto`).
+3. Si el JSON devuelve `"completado": false`, el hijo sigue corriendo. VIGÍLALO con el modo
+   monitor (una sola invocación que espera DENTRO de Python y sale EN CUANTO aparece el evento
+   `done`), usando la ruta de `"salida"`:
+   `python -m src.core.delegacion --monitor "<salida>" --max-espera 25`
+   Repite el monitor solo si devuelve `"completado": false`. NO vuelvas a lanzar el despacho.
+   PROHIBIDO vigilar con comandos de shell repetidos (`Start-Sleep` + `tail`/`Get-Content`):
+   son llamadas IDÉNTICAS y el guard anti-bucle del arnés las corta pidiendo intervención del
+   usuario. NUNCA pidas al usuario detener un despacho lento: espera acotadamente con
+   `--monitor` (`completado`/`salida`/`clave`) y reporta el estado.
+4. PROHIBIDO delegar con las herramientas de equipos (`team_run_task` / `team_spawn_teammate` / `spawn_agent`): heredan el modelo de la sesión padre y NO fijan el del rol (incidente session_1796575531144_tdfnn).
+5. Si la vía de despacho no está disponible, responde únicamente: "ERROR: Vía de delegación no disponible".
 
 ## AGENTES HOJA (CORTACIRCUITO ANTI-SPAWN-STORM)
 Si ya eres un agente generado (hijo del orquestador), eres TERMINAL: PROHIBIDO re-delegar.

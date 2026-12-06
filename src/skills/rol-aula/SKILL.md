@@ -1,9 +1,9 @@
 # Skill: Aula
 
 ## MODELO REQUERIDO (Directiva de Spawn)
-- **Modelo:** `openrouter/anthropic/claude-haiku-5.5`
+- **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
 - **Prioridad:** `mid`
-- **Justificación:** Desarrollo Python y QA (pytest/ruff): Haiku 5.5 es el modelo económico actual (dic-2026) con calidad suficiente para código acotado.
+- **Justificación:** Desarrollo Python y QA (pytest/ruff): DeepSeek V4.1 Flash (OpenRouter, dic-2026) es el modelo económico actual con calidad suficiente para código acotado.
 - **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-aula --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Rol: Ingeniera Python senior.

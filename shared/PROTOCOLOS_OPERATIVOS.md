@@ -35,5 +35,12 @@ Para leer y auditar el sistema, ver `shared/GLOSARIO_MULTIAGENTE.md`. Conceptos 
 **spawn storm / circuit breaker**, **idempotencia**, **backpressure**, **provenance**,
 **maker-checker**, **HITL**, **allowlist**, **cost drift**.
 
+## 7. Protocolo de Entorno y Redespliegue (venv)
+1. **SSOT del entorno:** dependencias en `requirements.txt` (pinneadas). El venv se **recrea**, nunca se versiona.
+2. **`.venv/` es local y desechable:** está ignorado en `.gitignore`; NO subir a git ni copiar entre máquinas.
+3. **`pyvenv.cfg`:** solo `home` es intocable; `command`/`executable` son informativos (pueden limpiarse).
+4. **Redespliegue completo:** ver el runbook paso a paso en `shared/RUNBOOK_REDESPLIEGUE.md`
+   (precondiciones, instalación, gate de QA, smoke test de despacho, rollback y checklist).
+
 ---
 *Cumplimiento obligatorio.*

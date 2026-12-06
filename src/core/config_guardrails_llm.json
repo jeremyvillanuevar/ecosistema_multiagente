@@ -6,6 +6,7 @@
         "openai/gpt-4o-mini": "openrouter",
         "anthropic/claude-haiku-5.5": "openrouter",
         "anthropic/claude-sonnet-5.5": "openrouter",
-        "google/gemini-3.5-flash-lite": "openrouter"
+        "google/gemini-3.5-flash-lite": "openrouter",
+        "deepseek/deepseek-v4.1-flash": "openrouter"
     }
 }

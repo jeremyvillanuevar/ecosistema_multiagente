@@ -1,14 +1,14 @@
 {
     "low": {
-        "provider": "bionic",
-        "model": "qwen2.5-coder-7b-instruct"
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash"
     },
     "mid": {
         "provider": "openrouter",
-        "model": "anthropic/claude-haiku-5.5"
+        "model": "deepseek/deepseek-v4.1-flash"
     },
     "max": {
         "provider": "openrouter",
-        "model": "anthropic/claude-sonnet-5.5"
+        "model": "deepseek/deepseek-v4.1-flash"
     }
 }

@@ -21,6 +21,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from src.core.consola import habilitar_utf8
 from src.core.logging_config import get_logger
 
 logger = get_logger("GateModelos")
@@ -134,6 +135,8 @@ def exigir_procedencia(
 def _main(argv=None):
     """CLI: verifica la procedencia de un rol. Exit 0 si MATCH, 2 si bloqueado."""
     import argparse
+
+    habilitar_utf8()  # E/S en UTF-8: evita UnicodeEncodeError cp1252 al imprimir el JSON.
 
     parser = argparse.ArgumentParser(description="Candado de gobernanza de modelos por rol.")
     parser.add_argument("--check", metavar="ROL", help="Rol a verificar")

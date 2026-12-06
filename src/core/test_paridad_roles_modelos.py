@@ -26,7 +26,7 @@ _CONFIG_ROLES = _RAIZ_REPO / "src" / "core" / "config_roles_modelos.json"
 _CONFIG_GUARDRAILS = _RAIZ_REPO / "src" / "core" / "config_guardrails_llm.json"
 _REGISTRO_ROLES_MD = _RAIZ_REPO / "shared" / "REGISTRO_ROLES.md"
 
-# Formato esperado en cada SKILL.md:  - **Modelo:** `openrouter/anthropic/claude-sonnet-5.5`
+# Formato esperado en cada SKILL.md:  - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
 _PATRON_MODELO = re.compile(r"-\s*\*\*Modelo:\*\*\s*`(?P<ref>[^`]+)`")
 _PATRON_PRIORIDAD = re.compile(r"-\s*\*\*Prioridad:\*\*\s*`(?P<prio>[^`]+)`")
 # ID de rol en REGISTRO_ROLES.md: entre backticks, p.ej. `rol-genealogia`

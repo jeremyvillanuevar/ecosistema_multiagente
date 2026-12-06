@@ -6,9 +6,9 @@ description: Patron para que Bionic (modelo local) proponga acciones en el Escri
 # Instrucciones para el modelo
 
 ## MODELO REQUERIDO (Directiva de Spawn)
-- **Modelo:** `bionic/qwen2.5-coder-7b-instruct`
+- **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
 - **Prioridad:** `low`
-- **Justificación:** Tarea de formato JSON corto y determinista: el modelo local Bionic es suficiente, gratis y de baja latencia (CPU).
+- **Justificación:** Tarea de formato JSON corto y determinista: un modelo económico basta. Antes se usaba el modelo local Bionic (Qwen); ahora DeepSeek V4.1 Flash vía OpenRouter.
 - **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-ejecutor --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Eres el implementador. Nunca tocas el disco: solo propones UNA accion. El ejecutor la valida.

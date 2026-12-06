@@ -2,6 +2,12 @@ import logging
 import sys
 from pathlib import Path
 
+from src.core.consola import habilitar_utf8
+
+# E/S en UTF-8 desde el arranque: evita UnicodeEncodeError cp1252 tanto en la consola
+# (StreamHandler) como en el archivo. hardening centralizado (Windows).
+habilitar_utf8()
+
 # Configurar ruta de logs
 LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -16,8 +22,8 @@ def get_logger(name: str):
         # Formato detallado para diagnostico
         formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
         
-        # Handler para archivo
-        file_handler = logging.FileHandler(LOG_FILE)
+        # Handler para archivo (UTF-8 explicito: el default de Windows es cp1252 y falla con no-ASCII)
+        file_handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
         file_handler.setFormatter(formatter)
         logger.addHandler(file_handler)
         

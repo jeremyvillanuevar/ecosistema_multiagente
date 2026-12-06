@@ -1,21 +1,133 @@
 {
-    "_comentario": "Registro de modelos por rol. Espejo ejecutable de la seccion 'MODELO REQUERIDO' de cada SKILL.md. Si editas el modelo de un rol, actualiza ambos lugares. shared/REGISTRO_ROLES.md se GENERA desde aqui (python -m src.core.gen_registro_roles).",
+    "_comentario": "Registro de modelos por rol. Espejo ejecutable de la seccion 'MODELO REQUERIDO' de cada SKILL.md. Si editas el modelo de un rol, actualiza ambos lugares. shared/REGISTRO_ROLES.md se GENERA desde aqui (python -m src.core.gen_registro_roles). SSOT GOBERNADO: toda edicion debe pasar por la via de despacho autorizada (python -m src.core.delegacion --agent rol-arquitecto --task ...) y sellarse (python -m src.core.candado_ssot --sellar); candado: src/core/test_candado_ssot.py.",
     "_catalogo_verificado": "OpenRouter dic-2026. Precios por 1M tokens (input/output).",
+    "_enrutamiento_comentario": "SSOT del ENRUTAMIENTO DINAMICO intencion->rol (src/core/enrutador.py). Cada rol enrutable declara su 'descripcion' + 'ejemplos' (frases naturales de INTENCION, no palabras clave): el enrutador las vectoriza (TF-IDF) y asigna la consulta al rol mas parecido POR SIGNIFICADO. Para sumar un rol o ampliar cobertura se agregan FRASES de ejemplo aqui; jamas una tabla palabra->agente. 'enrutable': false excluye al rol (rol-admin es el propio orquestador). Fail-closed: sin senal suficiente => rol_fallback (nunca responde el orquestador). Candado: src/core/test_enrutador.py.",
+    "_enrutamiento": {
+        "umbral_confianza": 0.12,
+        "ratio_margen": 1.15,
+        "rol_fallback": "rol-arquitecto",
+        "top_k": 3
+    },
     "_prioridades": {
-        "low": {"provider": "bionic", "model": "qwen2.5-coder-7b-instruct"},
-        "mid": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5"},
-        "max": {"provider": "openrouter", "model": "anthropic/claude-sonnet-5.5"}
+        "low": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"},
+        "mid": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"},
+        "max": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"}
     },
     "roles": {
-        "rol-admin": {"provider": "openrouter", "model": "anthropic/claude-sonnet-5.5", "prioridad": "max", "descripcion": "Orquestación, QA y gestión de sistema."},
-        "rol-arquitecto": {"provider": "openrouter", "model": "anthropic/claude-sonnet-5.5", "prioridad": "max", "descripcion": "Arquitectura, estructura y gobernanza de código."},
-        "rol-auditor-max": {"provider": "openrouter", "model": "anthropic/claude-sonnet-5.5", "prioridad": "max", "descripcion": "Auditoría de seguridad y arquitectura de agentes."},
-        "rol-aula": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5", "prioridad": "mid", "descripcion": "Desarrollo de software, Python y aprendizaje."},
-        "rol-escriba": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5", "prioridad": "mid", "descripcion": "Documentación y gestión de conocimiento."},
-        "rol-investigador": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5", "prioridad": "mid", "descripcion": "Evaluación de herramientas, investigación técnica."},
-        "rol-vigia": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5", "prioridad": "mid", "descripcion": "Monitoreo, seguridad y análisis de datos."},
-        "rol-genealogia": {"provider": "openrouter", "model": "google/gemini-3.5-flash-lite", "prioridad": "mid", "descripcion": "Gestión de genealogía y fuentes de verdad."},
-        "rol-ejecutor": {"provider": "bionic", "model": "qwen2.5-coder-7b-instruct", "prioridad": "low", "descripcion": "Ejecución de tareas automáticas de escritorio."}
+        "rol-admin": {
+            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "max",
+            "descripcion": "Orquestación, QA y gestión de sistema.",
+            "enrutable": false
+        },
+        "rol-arquitecto": {
+            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "max",
+            "descripcion": "Arquitectura, estructura y gobernanza de código.",
+            "enrutable": true,
+            "ejemplos": [
+                "revisa la arquitectura del ecosistema y propón mejoras de diseño",
+                "optimiza la estructura del sistema multiagente y detecta deuda técnica y redundancias",
+                "revisa optimizaciones del sistema multiagente",
+                "audita la organización de carpetas y archivos del repositorio",
+                "evalúa si el código cumple Clean Architecture y la ontología",
+                "diseña el enrutamiento y la gobernanza de los roles del orquestador",
+                "cómo mejorar la modularidad y el rendimiento de nuestro orquestador multiagente",
+                "revisa el rol genealogía y explica por qué se crearon varios agentes",
+                "qué falla en el diseño del despacho de agentes y cómo se corrige",
+                "cambia la configuración de modelos de todos los roles y su gobernanza",
+                "cambia todos los modelos de los roles a deepseek flash y actualiza su gobernanza",
+                "asigna un modelo distinto a cada rol del orquestador y documenta la decisión"
+            ]
+        },
+        "rol-auditor-max": {
+            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "max",
+            "descripcion": "Auditoría de seguridad y arquitectura de agentes.",
+            "enrutable": true,
+            "ejemplos": [
+                "audita la seguridad de los guardrails y busca vulnerabilidades",
+                "revisa riesgos de inyección de prompts y de escalada de permisos en los agentes",
+                "evalúa si hay fugas de secretos o credenciales expuestas en el código",
+                "auditoría de seguridad de la integración de datos y de las llaves de acceso",
+                "detecta fallos de seguridad en la arquitectura de agentes autónomos",
+                "es seguro que un agente ejecute comandos sin aprobación humana"
+            ]
+        },
+        "rol-aula": {
+            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+            "descripcion": "Desarrollo de software, Python y aprendizaje.",
+            "enrutable": true,
+            "ejemplos": [
+                "escribe una función en Python con sus pruebas pytest",
+                "corrige este bug: el traceback dice que falla una excepción",
+                "implementa una nueva funcionalidad en src/core y pasa ruff",
+                "refactoriza este módulo para que el código sea más limpio",
+                "explícame cómo funciona asyncio y enséñame con un ejemplo",
+                "agrega un test unitario que cubra este caso de error"
+            ]
+        },
+        "rol-escriba": {
+            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+            "descripcion": "Documentación y gestión de conocimiento.",
+            "enrutable": true,
+            "ejemplos": [
+                "redacta y actualiza la documentación y el README del proyecto",
+                "resume y organiza estas notas en un documento de conocimiento",
+                "escribe el glosario y la bitácora de cambios de esta sesión",
+                "convierte un archivo TSV al formato GEDCOM 5.5.1 sin tocar los datos",
+                "documenta el procedimiento paso a paso para el equipo"
+            ]
+        },
+        "rol-investigador": {
+            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+            "descripcion": "Evaluación de herramientas, investigación técnica.",
+            "enrutable": true,
+            "ejemplos": [
+                "investiga y evalúa un nuevo framework de agentes de inteligencia artificial",
+                "investigar herramientas de IA",
+                "compara modelos de lenguaje LLM y dime cuál conviene adoptar",
+                "qué herramientas de IA nuevas valen la pena para nuestro stack",
+                "evalúa el lanzamiento de una librería de orquestación como LangGraph o PydanticAI",
+                "busca novedades y tendencias técnicas para el radar tecnológico",
+                "analiza si Cline, Hermes u otro agente mejoraría nuestro flujo de trabajo",
+                "vale la pena migrar a un modelo pequeño cuantizado más eficiente"
+            ]
+        },
+        "rol-vigia": {
+            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+            "descripcion": "Monitoreo, seguridad y análisis de datos.",
+            "enrutable": true,
+            "ejemplos": [
+                "monitorea el consumo y los costos FinOps de los modelos",
+                "ejecuta el QA transversal y reporta si el resultado se aprueba",
+                "analiza los logs en busca de anomalías o errores recurrentes",
+                "revisa el estado del radar de IA y las alertas enviadas por Telegram",
+                "verifica la salud del servidor Bionic y de los servicios en ejecución",
+                "cuánto gastamos esta semana en tokens y llamadas a la API"
+            ]
+        },
+        "rol-genealogia": {
+            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+            "descripcion": "Gestión de genealogía y fuentes de verdad.",
+            "enrutable": true,
+            "ejemplos": [
+                "quiénes fueron los padres y abuelos de una persona de la familia Villanueva Rivera",
+                "busca la fecha de nacimiento, matrimonio o defunción de un antepasado",
+                "cuál es el parentesco entre dos personas del árbol familiar",
+                "qué fuentes documentales respaldan este dato genealógico",
+                "agrega o corrige una persona en el árbol de la familia",
+                "lista los hijos, hermanos y descendientes de un ancestro",
+                "dónde nació mi bisabuelo y con quién se casó"
+            ]
+        },
+        "rol-ejecutor": {
+            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "low",
+            "descripcion": "Ejecución de tareas automáticas de escritorio.",
+            "enrutable": true,
+            "ejemplos": [
+                "crea una carpeta nueva en el Escritorio y mueve estos archivos",
+                "ejecuta una tarea automática de escritorio en la terminal",
+                "abre la aplicación y lista los archivos del Escritorio",
+                "propón la acción de escritorio para renombrar estos documentos"
+            ]
+        }
     }
 }
-

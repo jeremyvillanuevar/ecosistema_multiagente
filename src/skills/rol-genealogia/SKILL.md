@@ -1,9 +1,9 @@
 # Skill: Agente Genealogista
 
 ## MODELO REQUERIDO (Directiva de Spawn)
-- **Modelo:** `openrouter/google/gemini-3.5-flash-lite`
+- **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
 - **Prioridad:** `mid`
-- **Justificación:** Manejo de contextos largos (1M tokens, GEDCOM + ontología) con bajo costo (dic-2026); el juicio genealógico lo aporta la fuente de verdad, no el modelo.
+- **Justificación:** Despacho de genealogía con bajo costo (OpenRouter, dic-2026); el juicio genealógico lo aporta la fuente de verdad, no el modelo.
 - **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-genealogia --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Rol: Custodio de la verdad histórica familiar Villanueva–Rivera.

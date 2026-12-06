@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from src.core.auditoria import log_execution
+from src.core.consola import habilitar_utf8
 from src.core.gate_modelos import registrar_procedencia, verificar_procedencia
 from src.core.logging_config import get_logger
 
@@ -54,9 +55,18 @@ def profundidad_actual() -> int:
 
 
 def entorno_hijo(profundidad: int | None = None) -> dict:
-    """Entorno para el hijo con la profundidad incrementada (cortacircuito)."""
+    """Entorno para el hijo con la profundidad incrementada (cortacircuito).
+
+    Fuerza E/S UTF-8 en el hijo (`PYTHONUTF8`/`PYTHONIOENCODING`): el hijo y sus nietos no
+    deben repetir el `UnicodeEncodeError` cp1252 de Windows.
+    """
     base = profundidad_actual() if profundidad is None else profundidad
-    return {**os.environ, _ENV_PROFUNDIDAD: str(base + 1)}
+    return {
+        **os.environ,
+        _ENV_PROFUNDIDAD: str(base + 1),
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+    }
 
 
 # --- Idempotencia de despacho (anti-duplicados) ---
@@ -66,6 +76,18 @@ def entorno_hijo(profundidad: int | None = None) -> dict:
 _ENV_LEDGER = "ECOSISTEMA_DELEGATION_LEDGER"
 _LEDGER_DEFAULT = _ROOT / "logs" / "delegacion_idempotencia.jsonl"
 IDEMPOTENCIA_TTL_SEGUNDOS = 300
+# Ventana corta de "en vuelo": un despacho lanzado en segundo plano (estado="lanzado")
+# bloquea duplicados solo mientras corre. Asi un despacho INTERRUMPIDO no envenena el
+# ledger 300s (fallo observado: "timeout del shell + despacho omitido").
+IDEMPOTENCIA_EN_VUELO_SEGUNDOS = 90
+
+# Directorio de salida de despachos en segundo plano (override por env para tests).
+_ENV_LOGS_DIR = "ECOSISTEMA_DELEGATION_LOGS_DIR"
+
+
+def ruta_logs_delegacion() -> Path:
+    """Directorio donde el modo detach deja la salida del hijo (override por env)."""
+    return Path(os.environ.get(_ENV_LOGS_DIR, str(_ROOT / "logs")))
 
 
 def ruta_ledger() -> Path:
@@ -79,7 +101,13 @@ def clave_idempotencia(agent_id: str, task: str) -> str:
 
 
 def despacho_reciente(clave: str, panel: Path, ahora: float | None = None) -> bool:
-    """True si `clave` ya se despacho dentro de la ventana TTL."""
+    """True si `clave` ya se COMPLETO (o esta en vuelo) dentro de su ventana.
+
+    Un despacho solo bloquea a los duplicados cuando consta COMPLETADO (TTL normal).
+    Un despacho en vuelo (estado="lanzado", p.ej. un hijo en segundo plano) bloquea
+    solo durante la ventana corta de re-entrada. Asi un despacho INTERRUMPIDO no
+    envenena el ledger: permite reintentar (corrige "timeout + despacho omitido").
+    """
     if not panel.exists():
         return False
     ahora = time.time() if ahora is None else ahora
@@ -90,22 +118,31 @@ def despacho_reciente(clave: str, panel: Path, ahora: float | None = None) -> bo
                     registro = json.loads(linea)
                 except json.JSONDecodeError:
                     continue
-                if (
-                    registro.get("clave") == clave
-                    and (ahora - float(registro.get("ts", 0))) < IDEMPOTENCIA_TTL_SEGUNDOS
-                ):
+                if registro.get("clave") != clave:
+                    continue
+                edad = ahora - float(registro.get("ts", 0))
+                if registro.get("estado") == "lanzado":
+                    if edad < IDEMPOTENCIA_EN_VUELO_SEGUNDOS:
+                        return True
+                elif edad < IDEMPOTENCIA_TTL_SEGUNDOS:
                     return True
     except OSError:
         return False
     return False
 
 
-def anotar_despacho(clave: str, panel: Path, ahora: float | None = None) -> None:
-    """Registra la clave en el ledger append-only."""
+def anotar_despacho(clave: str, panel: Path, ahora: float | None = None, estado: str = "completado") -> None:
+    """Registra la clave en el ledger append-only (con su estado).
+
+    estado="completado": despacho que termino con exito (bloquea duplicados por TTL).
+    estado="lanzado": despacho en segundo plano aun en vuelo (bloqueo corto).
+    """
     ahora = time.time() if ahora is None else ahora
     panel.parent.mkdir(parents=True, exist_ok=True)
     with open(panel, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"clave": clave, "ts": ahora}, ensure_ascii=False) + "\n")
+        f.write(
+            json.dumps({"clave": clave, "ts": ahora, "estado": estado}, ensure_ascii=False) + "\n"
+        )
 
 
 def _ruta_cline_cli():
@@ -188,14 +225,218 @@ def construir_comando(agent_id, task, timeout=0, json_output=True, yolo=True):
     return cmd, provider, model, prioridad
 
 
+def _leer_si_existe(ruta, limite: int = 20000) -> str:
+    """Lee un archivo de salida si existe (recortado); cadena vacia si aun no existe."""
+    try:
+        return Path(ruta).read_text(encoding="utf-8", errors="replace")[:limite]
+    except OSError:
+        return ""
+
+
+def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera):
+    """Lanza el hijo con salida a archivo y espera hasta `espera` segundos.
+
+    - Si el hijo termina dentro de la ventana => resultado normal (rc + salida).
+    - Si no => se deja corriendo y se devuelve `pid` + rutas para consultarlo.
+      Se anota el despacho como "lanzado" (bloqueo corto; no impide reintentos).
+
+    Motivo: el shell del orquestador mata los comandos a ~30s; un despacho que invoca
+    `cline-cli` (trabajo multi-paso) puede exceder ese limite. Asi no se pierde.
+    """
+    tag = (clave or clave_idempotencia(agent_id, cmd[-1]))[:12]
+    base = ruta_logs_delegacion()
+    base.mkdir(parents=True, exist_ok=True)
+    out_path = base / f"deleg_{tag}.out.json"
+    err_path = base / f"deleg_{tag}.err.txt"
+
+    fo = open(out_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
+    fe = open(err_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=fo,
+        stderr=fe,
+        stdin=subprocess.DEVNULL,
+        env=entorno_hijo(profundidad),
+        cwd=str(_ROOT),
+    )
+    try:
+        rc = proc.wait(timeout=espera) if espera else proc.wait()
+    except subprocess.TimeoutExpired:
+        # El hijo sigue corriendo: NO se cierran fo/fe (el hijo heredo los handles).
+        if clave is not None:
+            anotar_despacho(clave, panel, estado="lanzado")
+        logger.info(
+            f"Despacho '{agent_id}' sigue en segundo plano (pid={proc.pid}, salida={out_path.name})"
+        )
+        return {
+            "agent_id": agent_id,
+            "provider": provider,
+            "model": model,
+            "prioridad": prioridad,
+            "detached": True,
+            "completado": False,
+            "pid": proc.pid,
+            "salida": str(out_path),
+            "error": str(err_path),
+            "clave": clave,
+        }
+
+    fo.close()
+    fe.close()
+    if rc != 0:
+        logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | error={err_path.name}")
+    elif clave is not None:
+        # Idempotencia: SOLO se marca COMPLETADO si el despacho tuvo exito.
+        anotar_despacho(clave, panel)
+    return {
+        "agent_id": agent_id,
+        "provider": provider,
+        "model": model,
+        "prioridad": prioridad,
+        "detached": True,
+        "completado": True,
+        "returncode": rc,
+        "pid": proc.pid,
+        "salida": str(out_path),
+        "error": str(err_path),
+        "clave": clave,
+        "stdout": _leer_si_existe(out_path),
+        "stderr": _leer_si_existe(err_path),
+    }
+
+
+# --- Monitoreo acotado de un despacho en segundo plano (anti-bucle del arnes) ---
+# El orquestador NO debe vigilar un despacho --detach repitiendo comandos de shell IDENTICOS
+# (Start-Sleep + tail/Get-Content): el guard anti-bucle del arnes los corta y pide intervencion
+# del usuario. Este modo hace la espera DENTRO de Python (una sola invocacion) y sale EN CUANTO
+# aparece el evento `done` del hijo.
+_TIPOS_EVENTO_DONE = ("done",)
+
+
+def _iterar_eventos_jsonl(ruta):
+    """Genera los objetos JSON ya parseados del archivo de salida JSONL del hijo (tolerante).
+
+    Ignora lineas vacias o corruptas: la salida del hijo se escribe de forma incremental, por
+    lo que la ultima linea puede estar a medias mientras el proceso sigue vivo.
+    """
+    try:
+        with open(ruta, encoding="utf-8", errors="replace") as f:
+            for linea in f:
+                linea = linea.strip()
+                if not linea:
+                    continue
+                try:
+                    yield json.loads(linea)
+                except json.JSONDecodeError:
+                    continue
+    except OSError:
+        return
+
+
+def buscar_evento_done(ruta_salida):
+    """Devuelve el evento que marca el FIN del hijo si ya esta en la salida, o None.
+
+    El hijo (`cline-cli --json`) emite eventos JSONL; el cierre llega como:
+      - {"type": "agent_event", "event": {"type": "done", ...}}   (evento explicito del agente)
+      - {"type": "run_result", "finishReason": "completed", ...}  (cierre del proceso, respaldo)
+    Se prioriza el evento `done`; si solo esta el `run_result`, se usa como respaldo.
+    """
+    done = None
+    run_result = None
+    for obj in _iterar_eventos_jsonl(ruta_salida):
+        if not isinstance(obj, dict):
+            continue
+        evento = obj.get("event")
+        if isinstance(evento, dict) and evento.get("type") in _TIPOS_EVENTO_DONE:
+            done = evento
+        if obj.get("type") == "run_result":
+            run_result = obj
+    crudo = done if done is not None else run_result
+    if crudo is None:
+        return None
+    return {
+        "tipo": "done" if done is not None else "run_result",
+        "reason": crudo.get("reason") or crudo.get("finishReason"),
+        "texto": crudo.get("text") or "",
+        "iteraciones": crudo.get("iterations"),
+        "uso": crudo.get("usage"),
+        "crudo": crudo,
+    }
+
+
+def _tag_desde_ruta(ruta):
+    """Extrae el tag del nombre de salida de un despacho --detach (`deleg_<tag>.out.json`).
+
+    Es el prefijo (12 hex) de la clave de idempotencia del despacho; permite reportar una
+    `clave` identificable aunque el monitor solo reciba la RUTA_SALIDA.
+    """
+    nombre = Path(ruta).name
+    prefijo, sufijo = "deleg_", ".out.json"
+    if nombre.startswith(prefijo) and nombre.endswith(sufijo):
+        return nombre[len(prefijo):-len(sufijo)] or None
+    return None
+
+
+def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, dormir=None, reloj=None):
+    """Espera ACOTADAMENTE a que el hijo termine; sale EN CUANTO aparece su evento `done`.
+
+    Sustituye la vigilancia del orquestador por `Start-Sleep` + `tail` repetidos: esos comandos
+    IDENTICOS disparan el guard anti-bucle del arnes, que corta la corrida y pide intervencion
+    del usuario. Aqui la espera ocurre DENTRO de Python, en una sola invocacion.
+
+    Devuelve un dict:
+      - completado=True  -> evento `done` presente: incluye `evento` (con `evento.texto`).
+      - completado=False -> `estado` = "en_curso" (aun corre) o "sin_salida" (no existe el
+        archivo todavia): incluye `salida` y `clave` para volver a monitorear.
+
+    `clave`: clave de idempotencia del despacho (la devuelve el modo --detach). Si no se indica,
+    se deriva el tag de la propia RUTA_SALIDA (`deleg_<tag>.out.json`).
+    `dormir`/`reloj` son inyectables para un test hermetico (por defecto time.sleep/monotonic).
+    """
+    dormir = time.sleep if dormir is None else dormir
+    reloj = time.monotonic if reloj is None else reloj
+
+    ruta = Path(ruta_salida)
+    clave = clave if clave is not None else _tag_desde_ruta(ruta)
+    max_espera = max(0.0, float(max_espera))
+    intervalo = max(0.05, float(intervalo))
+    inicio = reloj()
+
+    while True:
+        evento = buscar_evento_done(ruta)
+        if evento is not None:
+            return {
+                "completado": True,
+                "estado": "completado",
+                "salida": str(ruta),
+                "clave": clave,
+                "evento": evento,
+            }
+        transcurrido = reloj() - inicio
+        if transcurrido >= max_espera:
+            return {
+                "completado": False,
+                "estado": "en_curso" if ruta.exists() else "sin_salida",
+                "salida": str(ruta),
+                "clave": clave,
+                "segundos_esperados": round(transcurrido, 1),
+            }
+        dormir(min(intervalo, max_espera - transcurrido))
+
+
 @log_execution
-def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False, yolo=True):
+def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False, yolo=True, detach=False, espera=25):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
 
     Es la via programatica real: invoca cline-cli.exe con --provider/--model/--system,
     de modo que cada rol corre SIEMPRE con su modelo optimo, sin depender de la UI.
 
     dry_run=True devuelve el comando construido sin ejecutarlo (para QA/tests).
+
+    detach=True ejecuta el hijo en SEGUNDO PLANO con espera acotada (`espera` segundos):
+    si el hijo termina dentro de la ventana se devuelve el resultado normal; si no, se
+    devuelve su `pid` + las rutas de salida (`salida`/`error`) para consultarlo. Evita
+    que el limite del shell (~30s) mate un despacho de larga duracion (timeout observado).
     """
     profundidad = profundidad_actual()
     # Cortacircuito fail-closed: bloquea la re-entrada por encima de MAX_DEPTH.
@@ -210,8 +451,12 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
             "Un agente terminal no puede re-delegar."
         )
 
-    # Idempotencia: no repetir el MISMO despacho dentro de la ventana TTL.
+    # Idempotencia: no repetir el MISMO despacho ya COMPLETADO dentro de la ventana TTL.
+    # El registro se hace DESPUES de una ejecucion exitosa (mas abajo): un despacho
+    # interrumpido (p.ej. timeout del shell) NO envenena el ledger y permite reintentar.
     # dry_run no aplica (no genera proceso ni efectos).
+    clave = None
+    panel = None
     if not dry_run:
         clave = clave_idempotencia(agent_id, task)
         panel = ruta_ledger()
@@ -226,7 +471,6 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
                 "motivo": "idempotencia",
                 "clave": clave,
             }
-        anotar_despacho(clave, panel)
 
     cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
     logger.info(
@@ -249,6 +493,13 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
             "comando": cmd,
         }
 
+    # Modo segundo plano: evita que el limite del shell (~30s) mate el despacho.
+    if detach:
+        return _despachar_en_segundo_plano(
+            agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera
+        )
+
+    # Via sincrona (legado): bloquea hasta que el hijo termina.
     proc = subprocess.run(
         cmd,
         capture_output=True,
@@ -260,6 +511,10 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
     )
     if proc.returncode != 0:
         logger.error(f"Fallo al generar '{agent_id}' | rc={proc.returncode} | stderr={proc.stderr[:500]}")
+    elif clave is not None:
+        # Idempotencia: SOLO se marca COMPLETADO cuando el despacho tuvo exito.
+        # Un despacho interrumpido no se registra => los reintentos no se omiten.
+        anotar_despacho(clave, panel)
     return {
         "agent_id": agent_id,
         "provider": provider,
@@ -305,24 +560,102 @@ def _main(argv=None):
     """
     import argparse
 
+    habilitar_utf8()  # E/S en UTF-8: evita UnicodeEncodeError cp1252 al imprimir el JSON.
+
     parser = argparse.ArgumentParser(
         description="Despacho de roles con modelo forzado (gobernanza de modelos)."
     )
-    parser.add_argument("--agent", required=True, metavar="ROL", help="ID del rol (p.ej. rol-genealogia)")
-    parser.add_argument("--task", required=True, metavar="TAREA", help="Tarea a delegar")
+    grupo = parser.add_mutually_exclusive_group(required=False)
+    grupo.add_argument("--agent", metavar="ROL", help="ID del rol (p.ej. rol-genealogia)")
+    grupo.add_argument(
+        "--auto",
+        action="store_true",
+        help="Enrutamiento DINAMICO por significado (src/core/enrutador.py, SSOT): infiere el rol de --task",
+    )
+    grupo.add_argument(
+        "--monitor",
+        metavar="RUTA_SALIDA",
+        help=(
+            "Espera acotada: vigila la salida de un despacho --detach y sale EN CUANTO aparece el "
+            "evento 'done' (evita el anti-bucle del arnes por comandos de shell repetidos)"
+        ),
+    )
+    parser.add_argument("--task", metavar="TAREA", help="Tarea a delegar (obligatoria con --agent/--auto)")
     parser.add_argument("--timeout", type=int, default=0, help="Timeout en segundos (0 = sin limite)")
     parser.add_argument("--dry-run", action="store_true", help="No ejecuta; imprime el comando construido")
     parser.add_argument("--act", action="store_true", help="Modo act (requiere aprobacion) en vez de yolo")
+    parser.add_argument(
+        "--detach",
+        action="store_true",
+        help="Ejecuta en segundo plano (espera acotada) para no exceder el limite del shell (~30s)",
+    )
+    parser.add_argument(
+        "--espera",
+        type=int,
+        default=25,
+        help="Segundos maximos a esperar en modo --detach antes de dejarlo en segundo plano",
+    )
+    parser.add_argument(
+        "--max-espera",
+        type=int,
+        default=25,
+        help="Segundos maximos que --monitor espera el evento 'done' antes de devolver un estado",
+    )
+    parser.add_argument(
+        "--intervalo",
+        type=float,
+        default=2.0,
+        help="Segundos entre sondeos del archivo de salida en modo --monitor",
+    )
+    parser.add_argument(
+        "--clave",
+        default=None,
+        help="Clave de idempotencia del despacho vigilado (la devuelve --detach); si falta, se deriva de RUTA_SALIDA",
+    )
     args = parser.parse_args(argv)
 
+    # Modo monitor: NO despacha; vigila una salida ya lanzada y sale en cuanto aparece `done`.
+    # Es la via que el orquestador DEBE usar para no repetir comandos de shell identicos.
+    if args.monitor:
+        resultado = monitorizar_salida(
+            args.monitor,
+            max_espera=args.max_espera,
+            intervalo=args.intervalo,
+            clave=args.clave,
+        )
+        print(json.dumps(resultado, ensure_ascii=False, indent=2))
+        return 0
+
+    # Validacion de los modos de despacho (--agent / --auto).
+    if not (args.agent or args.auto):
+        parser.error("Debe indicar --agent, --auto o --monitor")
+    if not args.task:
+        parser.error("--task es obligatorio para --agent/--auto")
+
+    agent_id = args.agent
+    decision = None
+    if args.auto:
+        # Enrutamiento por significado (no por palabra clave). Fail-closed: el enrutador
+        # solo devuelve roles registrados y enrutables (o su rol_fallback); el despacho
+        # sigue pasando por la via forzada (modelo del rol) y el cortacircuito.
+        from src.core.enrutador import enrutar
+
+        decision = enrutar(args.task)
+        agent_id = decision.rol
+        logger.info(f"Auto-ruteo: '{agent_id}' ({decision.metodo}, conf={decision.confianza:.2f})")
+
     resultado = lanzar_agente_rol(
-        args.agent,
+        agent_id,
         args.task,
         timeout=args.timeout,
         json_output=True,
         dry_run=args.dry_run,
         yolo=not args.act,
+        detach=args.detach,
+        espera=args.espera,
     )
+    if decision is not None:
+        resultado = {**resultado, "enrutamiento": decision.a_dict()}
     print(json.dumps(resultado, ensure_ascii=False, indent=2))
     rc = resultado.get("returncode", 0)
     return 0 if rc == 0 else int(rc)

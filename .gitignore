@@ -32,11 +32,13 @@ Thumbs.db
 shared/db/*.db
 
 # Logs & Data (Agregado para seguridad)
-logs/*.log
-logs/*.jsonl
+# logs/ contiene artefactos de EJECUCION (logs, salidas de despacho --detach deleg_*.out.json,
+# sellos idempotencia, etc.); se versiona solo el marcador .gitkeep. Evita que `git add -A`
+# arrastre salidas de runtime al repositorio.
+logs/*
+!logs/.gitkeep
 local/
 reportes/
-!logs/.gitkeep
 
 # Temporales y logs (evita bloqueos/corrupcion del indice de Git: tmp_spawn_err.txt)
 tmp_*

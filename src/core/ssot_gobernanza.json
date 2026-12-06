@@ -1,0 +1,9 @@
+{
+    "_comentario": "Sello de procedencia del SSOT (src/core/config_roles_modelos.json). ARTEFACTO DERIVADO: lo escribe solo la via de despacho autorizada (python -m src.core.delegacion --agent rol-arquitecto --task ...). Candado: src/core/test_candado_ssot.py + python -m src.core.candado_ssot --check.",
+    "hash": "a59eda011b1b935a60a1b23f144f67124cf617a26761d91d760e448e200a73e4",
+    "procedencia": {
+        "rol": "rol-arquitecto",
+        "task": "Corrige hallazgos del dictamen de enrutamiento: cobertura SSOT + candado de procedencia",
+        "ts": "2026-12-06T20:42:29.101678+00:00"
+    }
+}

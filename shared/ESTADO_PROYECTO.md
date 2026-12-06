@@ -14,5 +14,7 @@
 | QA Transversal | Finalizado | `qa_verificador.py` exitoso |
 | Genealogía 3 | Finalizado | SSOT por `.env` (`GENEALOGIA_ROOT`), Guardrails, Diagnóstico OK |
 | Cortacircuito de despacho | Finalizado | Anti-spawn-storm: `delegacion.py` (depth + guardrail TERMINAL), `.clinerules` (vía forzada + trigger estrecho), tests en `test_delegacion.py` |
+| Hardening de entorno/IO | Finalizado | SSOT venv = `.venv/` (migrado desde `local/`); UTF-8 en E/S: `src/core/consola.py` (`habilitar_utf8`) + `logging_config` (FileHandler UTF-8) + `entorno_hijo` (`PYTHONUTF8`). Elimina `UnicodeEncodeError` cp1252 al imprimir JSON de despacho |
+| Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 
-*Última actualización: 22/11/2026 23:00.*
+*Última actualización: 2026-12-06.*
