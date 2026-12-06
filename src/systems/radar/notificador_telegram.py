@@ -30,11 +30,11 @@ def enviar_mensaje_telegram(mensaje: str):
         response.raise_for_status()
     except requests.exceptions.HTTPError as e:
         print(f"Error HTTP en Telegram: {e.response.status_code}")
-    except Exception:
+    except Exception:  # noqa: BLE001 - notificación best-effort: no debe abortar el pipeline
         print("Error genérico al enviar notificación a Telegram.")
 
 def verificar_finops():
-    alert_threshold = float(os.getenv("FINOPS_ALERT_USD", 7.0))
+    alert_threshold = float(os.getenv("FINOPS_ALERT_USD", "7.0"))
     
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.cursor()

@@ -62,6 +62,11 @@ def test_process_radar_logic(temp_db, monkeypatch):
             
     monkeypatch.setattr("requests.post", lambda *args, **kwargs: MockResponse())
     monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.DB_PATH", db_path)
+    # Hermeticidad: la clave y el directorio de reportes no deben depender del entorno real.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.REPORT_DIR", db_path.parent / "reportes")
+    # La auditoría de seguridad no es el objeto de esta prueba: se neutraliza (evita subprocess).
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.run_security_audit", lambda: None)
     
     process_radar()
     

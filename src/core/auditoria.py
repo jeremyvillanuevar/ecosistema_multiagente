@@ -1,7 +1,7 @@
 import functools
-import logging
-from src.core.logging_config import get_logger
 import traceback
+
+from src.core.logging_config import get_logger
 
 logger = get_logger("Auditoria")
 
@@ -15,7 +15,7 @@ def log_execution(func):
             logger.info(f"EJECUCION COMPLETADA: {func.__name__}")
             return result
         except Exception as e:
-            logger.error(f"FALLO EN EJECUCION: {func.__name__} | Error: {str(e)}")
+            logger.error(f"FALLO EN EJECUCION: {func.__name__} | Error: {e!s}")
             logger.error(f"STACKTRACE: {traceback.format_exc()}")
-            raise e
+            raise
     return wrapper

@@ -1,7 +1,9 @@
 # Test básico de RouterLLM y Guardrails
-from src.core.guardrails_llm import RouterLLM, CONFIG_MODELOS
-from src.systems.genealogia.guardrails_genealogia import validar_ruta_escritura
 import pytest
+
+from src.core.guardrails_llm import CONFIG_MODELOS, RouterLLM
+from src.systems.genealogia.guardrails_genealogia import validar_ruta_escritura
+
 
 def test_router_carga():
     router = RouterLLM()

@@ -1,9 +1,12 @@
 import pytest
-from pathlib import Path
+
 from src.systems.genealogia.guardrails_genealogia import (
-    validar_comando_o_script, validar_ruta_lectura, validar_ruta_escritura, 
-    validar_sin_datos_sensibles_gedcom, validar_formato_norma6
+    validar_comando_o_script,
+    validar_formato_norma6,
+    validar_ruta_escritura,
+    validar_ruta_lectura,
 )
+
 
 def test_bloqueo_gen_py():
     with pytest.raises(ValueError):

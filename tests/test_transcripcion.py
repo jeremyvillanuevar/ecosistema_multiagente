@@ -1,6 +1,6 @@
-from src.systems.genealogia.grafo_genealogia import admision, State
-from pathlib import Path
 import os
+
+from src.systems.genealogia.grafo_genealogia import admision
 
 # Mockear el archivo de entrada
 os.makedirs("src/systems/genealogia/evals", exist_ok=True)

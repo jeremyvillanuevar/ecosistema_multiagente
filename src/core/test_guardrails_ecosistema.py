@@ -1,5 +1,7 @@
 import pytest
+
 from src.core.guardrails_llm import llamar_bionic_seguro
+
 
 def test_modelo_no_permitido():
     with pytest.raises(ValueError, match="Modelo no permitido"):
@@ -12,12 +14,14 @@ def test_timeout_bajo():
 
 def test_auditoria_estatica_radar():
     path = "src/systems/radar/etapa1_curador_bionic.py"
-    content = open(path, "r", encoding="utf-8").read()
+    with open(path, "r", encoding="utf-8") as f:
+        content = f.read()
     assert "google/" not in content
     assert "gemini" not in content
 
 def test_auditoria_estatica_genealogia():
     path = "src/systems/genealogia/grafo_genealogia.py"
-    content = open(path, "r", encoding="utf-8").read()
+    with open(path, "r", encoding="utf-8") as f:
+        content = f.read()
     assert "llamar_bionic_seguro" in content
     assert "requests.post" not in content # Asegurar que no se use directamente

@@ -67,7 +67,7 @@ def run_qa_suite():
                 print("stdout:", res.stdout[-500:])
             if res.stderr:
                 print("stderr:", res.stderr[-500:])
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             print(f"Error al ejecutar comando {cmd}: {e}")
 
 if __name__ == "__main__":

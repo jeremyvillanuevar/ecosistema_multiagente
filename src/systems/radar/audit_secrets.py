@@ -27,7 +27,7 @@ def audit():
                             if pattern.search(line):
                                 logger.warning(f"POSIBLE SECRETO ENCONTRADO: {path}:{i}")
                                 found_secrets = True
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - auditoría: un archivo ilegible no debe abortar el barrido
                 logger.error(f"Error leyendo {path}: {e}")
     
     if not found_secrets:

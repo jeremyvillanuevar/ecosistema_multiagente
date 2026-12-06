@@ -9,13 +9,13 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
+from src.core.event_bus import bus
+
 load_dotenv()
 
 
 # Add project root to sys.path to import drive.shared.modules
 sys.path.append(str(Path(__file__).resolve().parents[1]))
-
-from src.core.event_bus import bus
 
 def run_analyst(_=None):
     process_radar()
@@ -37,7 +37,7 @@ def run_security_audit():
     # Use sys.executable to run audit_secrets.py, ensure path is correct
     audit_script_path = Path("src/systems/radar/audit_secrets.py").resolve()
     # Ejecutar desde la raíz del proyecto para que Path(".") detecte bien los archivos
-    result = subprocess.run([sys.executable, str(audit_script_path)], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2])
+    result = subprocess.run([sys.executable, str(audit_script_path)], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2], check=False)
     if result.returncode != 0:
         logger.error(f"Error en auditoría: {result.stderr}")
     else:

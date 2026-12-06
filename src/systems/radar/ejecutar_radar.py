@@ -1,8 +1,11 @@
+# Importar estos módulos registra sus suscriptores en el event-bus (bus.subscribe)
+# como efecto lateral al importarse. run_analyst no se usa directamente, pero su
+# import es necesario para que etapa2 quede suscrita a CURACION_FINALIZADA.
 from src.core.event_bus import bus
 from src.systems.radar.etapa1_curador_bionic import run_curator
-from src.systems.radar.etapa2_analista_openrouter import run_analyst
-# Importar notificador después de refactorizarlo brevemente si es necesario
+from src.systems.radar.etapa2_analista_openrouter import run_analyst  # noqa: F401
 from src.systems.radar.notificador_telegram import run_notificador
+
 
 def start_radar_pipeline(_=None):
     print("Iniciando pipeline de Radar...")

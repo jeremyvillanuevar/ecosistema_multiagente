@@ -1,3 +1,4 @@
+import gc
 import os
 import sqlite3
 import sys
@@ -15,7 +16,7 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 from src.systems.radar import notificador_telegram
 from src.systems.radar.etapa1_curador_bionic import obtener_noticias_rss
 
-import gc
+
 @pytest.fixture
 def temp_db():
     """Crea una base de datos temporal en un directorio único para evitar bloqueos."""

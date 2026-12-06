@@ -1,9 +1,10 @@
-import queue
-from typing import Callable, Any, Dict
+from collections.abc import Callable
+from typing import Any
+
 
 class EventBus:
     def __init__(self):
-        self.subscribers: Dict[str, list[Callable]] = {}
+        self.subscribers: dict[str, list[Callable]] = {}
 
     def subscribe(self, event_type: str, callback: Callable):
         if event_type not in self.subscribers:

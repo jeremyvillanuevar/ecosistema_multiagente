@@ -21,7 +21,7 @@ def parsear_gedcom(ruta_ged):
             partes = linea.strip().split(' ', 2)
             if len(partes) < 2: continue
             
-            nivel, tag = partes[0], partes[1]
+            _nivel, tag = partes[0], partes[1]
             valor = partes[2] if len(partes) > 2 else ""
             
             if tag == "INDI":
@@ -47,7 +47,7 @@ def main():
             
         print(f"Éxito: Archivo transformado en {RUTA_SALIDA}")
         
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI: cualquier fallo se reporta y se sale con código 1
         print(f"Error en transformación: {e}")
         sys.exit(1)
 

@@ -1,5 +1,6 @@
-from src.core.logging_config import get_logger
 import os
+
+from src.core.logging_config import get_logger
 
 logger = get_logger("test_logger")
 logger.info("Verificación de sistema de logs exitosa.")

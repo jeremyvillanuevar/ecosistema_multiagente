@@ -1,6 +1,5 @@
 import hashlib
 import json
-import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -8,8 +7,10 @@ from zoneinfo import ZoneInfo
 
 import feedparser
 from dotenv import load_dotenv
-from openai import OpenAI
 from pydantic import BaseModel, Field
+
+from src.core.event_bus import bus
+from src.core.guardrails_llm import llamar_bionic_seguro
 
 load_dotenv()
 
@@ -39,8 +40,6 @@ def obtener_noticias_rss(url_feed: str, limite: int = 3) -> list[dict]:
         entries.append({"titulo": e.title, "url": e.link})
     return entries
 
-from src.core.guardrails_llm import llamar_bionic_seguro
-
 MAX_ITEMS_POR_CORRIDA = 8
 
 def evaluar_con_bionic(skill_md: str, titulo: str) -> VeredictoRadar:
@@ -50,8 +49,6 @@ def evaluar_con_bionic(skill_md: str, titulo: str) -> VeredictoRadar:
     ]
     resp = llamar_bionic_seguro(messages, model="qwen2.5-coder-7b-instruct", timeout=60)
     return VeredictoRadar.model_validate_json(resp["content"])
-
-from src.core.event_bus import bus
 
 def run_curator():
     main()
@@ -88,7 +85,7 @@ def main() -> None:
                         )
                         print(f"[RELEVANTE] {item['titulo']}")
                         processed_count += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - aísla el fallo por feed; el resto continúa
                 print(f"Error procesando {feed_url}: {e}")
             
             if processed_count >= MAX_ITEMS_POR_CORRIDA:

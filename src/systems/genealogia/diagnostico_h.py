@@ -3,6 +3,7 @@ import hashlib
 from src.systems.genealogia.config import obtener_root
 from src.systems.genealogia.guardrails_genealogia import validar_ruta_lectura
 
+
 def get_hash(file_path):
     return hashlib.md5(file_path.read_bytes()).hexdigest()
 
@@ -15,7 +16,7 @@ def run_diagnostic():
     try:
         validar_ruta_lectura(leeme)
         print(f"LEEME: {leeme.exists()}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - diagnóstico: reporta el fallo, no lo propaga
         print(f"LEEME Error: {e}")
 
     # 2. GEDCOM
@@ -27,7 +28,7 @@ def run_diagnostic():
         fam = content.count("0 @F")
         sour = content.count("0 @S")
         print(f"GEDCOM: INDI={indi}, FAM={fam}, SOUR={sour}, HASH={get_hash(ged)}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - diagnóstico: reporta el fallo, no lo propaga
         print(f"GEDCOM Error: {e}")
 
     # 3. Fichas
@@ -42,7 +43,7 @@ def run_diagnostic():
         code = script.read_text(encoding='utf-8')
         is_linux = "/workspace/" in code
         print(f"SCRIPT_LINUX_REF: {is_linux}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - diagnóstico: reporta el fallo, no lo propaga
         print(f"SCRIPT Error: {e}")
 
 if __name__ == "__main__":

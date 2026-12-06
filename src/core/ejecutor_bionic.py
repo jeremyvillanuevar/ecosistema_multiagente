@@ -5,11 +5,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Literal
 
-from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
-from typing import Literal
 
 # ... (rest of imports)
 
