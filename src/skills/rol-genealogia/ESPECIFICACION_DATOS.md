@@ -4,7 +4,7 @@
 Este documento actúa como la fuente única de verdad para la estructura de datos genealógicos (Villanueva-Rivera). 
 
 ### 1. Modelo de Datos
-- **Fuente primaria:** `G:\Mi unidad\Desarrollo\Genealogia_Villanueva\arbol_Villanueva_Rivera.ged`
+- **Fuente primaria (SSOT):** `$GENEALOGIA_ROOT/arbol_Villanueva_Rivera.ged` — la raíz se define únicamente en la variable de entorno `GENEALOGIA_ROOT` (`.env`); resolución en código: `src/systems/genealogia/config.py::ruta_gedcom()`.
 - **Esquema:** Definido en la ontología del ecosistema y exportaciones validadas.
 
 ### 2. Integridad y Modificaciones

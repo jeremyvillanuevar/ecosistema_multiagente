@@ -1,14 +1,15 @@
-import os
 import hashlib
-from pathlib import Path
-from src.systems.genealogia.guardrails_genealogia import validar_ruta_lectura
 
-ROOT = Path(r"G:\Mi unidad\Desarrollo\Genealogia_Villanueva")
+from src.systems.genealogia.config import obtener_root
+from src.systems.genealogia.guardrails_genealogia import validar_ruta_lectura
 
 def get_hash(file_path):
     return hashlib.md5(file_path.read_bytes()).hexdigest()
 
 def run_diagnostic():
+    # Raiz resuelta desde GENEALOGIA_ROOT (.env): unica fuente de la ruta (SSOT).
+    ROOT = obtener_root()
+
     # 1. Bitacora LEEME
     leeme = ROOT / "Bitacora_y_Pendientes" / "Admin" / "00_LEEME.txt"
     try:
@@ -44,4 +45,5 @@ def run_diagnostic():
     except Exception as e:
         print(f"SCRIPT Error: {e}")
 
-run_diagnostic()
+if __name__ == "__main__":
+    run_diagnostic()

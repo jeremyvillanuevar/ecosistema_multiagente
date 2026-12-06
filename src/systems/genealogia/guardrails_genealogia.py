@@ -1,14 +1,17 @@
-import os
 import json
 from pathlib import Path
-from typing import Union, List
+from typing import List, Union
+
+from src.systems.genealogia.config import root_actual
 
 # Cargar configuración
 config_path = Path(__file__).parent.parent.parent / "core" / "config_guardrails.json"
 with open(config_path, "r") as f:
     CONFIG_GUARDRAILS = json.load(f)
 
-RUTA_DRIVE_RAIZ = Path(r"G:\Mi unidad\Desarrollo\Genealogia_Villanueva")
+# DEPRECATED: no hardcodear la unidad. La raiz se resuelve desde GENEALOGIA_ROOT (.env)
+# via src/systems/genealogia/config.py. Se mantiene el nombre por compatibilidad.
+RUTA_DRIVE_RAIZ = root_actual()
 ZONA_ESCRITURA_LIBRE = "Bitacora_y_Pendientes/Cline"
 EXTENSIONES_BLOQUEADAS = {".gdoc", ".gsheet"}
 

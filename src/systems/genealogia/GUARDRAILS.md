@@ -8,7 +8,7 @@ Este documento define las restricciones inquebrantables para el manejo de datos 
    - Prohibido el uso de datos sensibles (DNI, Libreta electoral) en propuestas o logs.
 
 2. **RUTAS Y ACCESO:**
-   - Fuente de verdad: `../Genealogia_Villanueva/arbol_Villanueva_Rivera.ged`.
+   - Fuente de verdad: `$GENEALOGIA_ROOT/arbol_Villanueva_Rivera.ged` (SSOT: variable de entorno en `.env`; resolver con `src/systems/genealogia/config.py::ruta_gedcom()`).
    - Escritura: Permitida únicamente en `Bitacora_y_Pendientes/Cline/`.
    - Archivos protegidos requieren aprobación humana (HITL) y backup en `Antiguo/`.
 

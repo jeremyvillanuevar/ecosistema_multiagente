@@ -23,16 +23,15 @@ El agente debe confirmar explícitamente que ha leído estos archivos antes de i
 
 ## Identidad del Sistema
 - **Rutas de acceso (Fuentes):**
-    El sistema utiliza rutas relativas a la raíz del proyecto para garantizar la portabilidad.
-    Fuente principal: `../Genealogia_Villanueva/arbol_Villanueva_Rivera.ged`
-    (Nota: Si requieres acceder a archivos en unidades externas como Drive, utiliza siempre las variables de entorno configuradas y nunca rutas absolutas harcodeadas).
+    Fuente principal: `$GENEALOGIA_ROOT/arbol_Villanueva_Rivera.ged`
+    La raíz del corpus se resuelve SOLO desde la variable de entorno `GENEALOGIA_ROOT` (`.env`) mediante `src/systems/genealogia/config.py::ruta_gedcom()`. Prohibido hardcodear rutas de unidad (G:, C:, H:) y prohibido resolver la fuente con rutas relativas hacia una carpeta hermana del proyecto (verificado 14-nov-2026: esa carpeta NO existe en disco). Si `GENEALOGIA_ROOT` no está definida, DETENERSE y reportar; nunca improvisar la ruta.
 - **Lógica de procesamiento:** `src/systems/genealogia/`
 - **Autoridad:** Jeremy Villanueva Rivera.
 - **Entorno:** Sistema Multiagente (Independiente de la unidad de disco).
 
 ## Protocolo de Arranque
 Antes de cualquier operación, valida:
-1. Disponibilidad del archivo fuente `../Genealogia_Villanueva/arbol_Villanueva_Rivera.ged`.
+1. Disponibilidad del archivo fuente `$GENEALOGIA_ROOT/arbol_Villanueva_Rivera.ged` (resolver con `config.ruta_gedcom()`; si la variable no está definida, detenerse y reportar).
 2. Respaldo previo de archivos objetivo en `Antiguo\`.
 3. Carga el contexto de los documentos listados en el Índice Maestro.
 - **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.

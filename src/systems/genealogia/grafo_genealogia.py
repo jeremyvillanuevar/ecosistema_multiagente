@@ -11,6 +11,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from src.core.guardrails_llm import llamar_bionic_seguro
 from src.systems.genealogia.ontologia import CategoriaFuente, PropuestaActa, Certeza, Persona, FuenteDocumental, EventoGenealogico
 
 
@@ -26,12 +27,15 @@ class State(TypedDict):
     logs: Annotated[list[str], operator.add]
 
 # Inicialización del Checkpoint
-checkpoint_path = "shared/db/genealogia_checkpoints.db"
+# Rutas ancladas a la raiz del repo: no dependen del CWD del proceso (misma clase de
+# bug que el circuito de localizacion del GEDCOM).
+_RAIZ_REPO = Path(__file__).resolve().parents[3]
+checkpoint_path = str(_RAIZ_REPO / "shared" / "db" / "genealogia_checkpoints.db")
 os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
 conn = sqlite3.connect(checkpoint_path, check_same_thread=False)
 memory = SqliteSaver(conn)
 
-DB_FINOPS = "shared/db/ecosistema.db"
+DB_FINOPS = str(_RAIZ_REPO / "shared" / "db" / "ecosistema.db")
 
 def registrar_costo(sistema: str, agente: str, modelo: str, tokens_in: int, tokens_out: int, costo: float):
     with sqlite3.connect(DB_FINOPS) as conn:
@@ -88,7 +92,9 @@ def auditor_homonimos(state: State):
             if evento.quay > 2:
                 raise ValueError("IA detectada intentando establecer verdad absoluta (QUAY 3). Bloqueo de seguridad.")
             
-    return {"propuestas": propuestas}
+    # NO devolver 'propuestas': el canal usa operator.add y reenviar la misma lista
+    # la duplicaria en cada pasada (bug de contrato de estado del grafo).
+    return {}
 
 def aprobacion_hitl(state: State):
     # Interrupt final

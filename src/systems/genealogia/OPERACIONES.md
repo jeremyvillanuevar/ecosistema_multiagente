@@ -3,7 +3,7 @@
 Guía de flujo de trabajo para el agente genealogista.
 
 1. **Arranque:**
-   - Verificar existencia del archivo `.ged` fuente.
+   - Verificar existencia del archivo `.ged` fuente resuelto por `config.ruta_gedcom()` (SSOT: `.env` -> `GENEALOGIA_ROOT`; nunca rutas hardcodeadas).
    - Validar acceso a directorios.
 
 2. **Procesamiento de datos:**

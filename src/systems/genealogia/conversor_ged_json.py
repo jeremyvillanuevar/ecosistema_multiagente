@@ -1,12 +1,15 @@
 import json
-from pathlib import Path
 import sys
-sys.path.append(r"C:\Proyectos\Ecosistema_Multiagente")
+from pathlib import Path
+
+from src.systems.genealogia.config import ruta_gedcom
 from src.systems.genealogia.guardrails_genealogia import validar_ruta_lectura
 
 # Configuración
-RUTA_GEDCOM = Path(r"G:\Mi unidad\Desarrollo\Genealogia_Villanueva\arbol_Villanueva_Rivera.ged")
-RUTA_SALIDA = Path(r"Reciclaje_Ecosistema\archivos_legacy\sys2_genealogia_web_prototipo\app\data\db.json")
+# El GEDCOM NO se hardcodea: se resuelve desde GENEALOGIA_ROOT (.env) via config.py.
+# Rutas ancladas a la raiz del repo (no dependen del CWD del proceso).
+_RAIZ_REPO = Path(__file__).resolve().parents[3]
+RUTA_SALIDA = _RAIZ_REPO / "Reciclaje_Ecosistema" / "archivos_legacy" / "sys2_genealogia_web_prototipo" / "app" / "data" / "db.json"
 
 def parsear_gedcom(ruta_ged):
     # Parser simplificado para GEDCOM (Líneas Nivel Tag Valor)
@@ -31,10 +34,11 @@ def parsear_gedcom(ruta_ged):
 
 def main():
     try:
-        validar_ruta_lectura(RUTA_GEDCOM)
-        print(f"Leyendo: {RUTA_GEDCOM}")
-        
-        datos = parsear_gedcom(RUTA_GEDCOM)
+        ruta_ged = ruta_gedcom()
+        validar_ruta_lectura(ruta_ged)
+        print(f"Leyendo: {ruta_ged}")
+
+        datos = parsear_gedcom(ruta_ged)
         
         # Guardar JSON
         RUTA_SALIDA.parent.mkdir(parents=True, exist_ok=True)

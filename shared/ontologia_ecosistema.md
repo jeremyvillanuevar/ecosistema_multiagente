@@ -32,6 +32,6 @@ Para evitar dependencias de rutas absolutas, usar estas rutas relativas a la ra�
 - QA: Ver ./shared/ESTADO_PROYECTO.md para roadmap y ./src/core/qa_verificador.py para gate de calidad
 - Genealogía: 
   - Bloqueo G2: Prohibido ejecutar gen.py o gen_copia.py
-  - Fuente verdad: ../Genealogia_Villanueva/arbol_Villanueva_Rivera.ged
+  - Fuente verdad (SSOT): `$GENEALOGIA_ROOT/arbol_Villanueva_Rivera.ged`. La raíz se define ÚNICAMENTE en la variable de entorno `GENEALOGIA_ROOT` (`.env`); prohibido hardcodear rutas de unidad (G:, C:, H:) en código o docs. Resolución en código: `./src/systems/genealogia/config.py` -> `ruta_gedcom()`.
   - Guardrails: Todas las operaciones de Genealogía usan ./src/systems/genealogia/guardrails_genealogia.py
   - Bionic: Toda llamada a Bionic pasa por ./src/core/guardrails_llm.py -> llamar_bionic_seguro
