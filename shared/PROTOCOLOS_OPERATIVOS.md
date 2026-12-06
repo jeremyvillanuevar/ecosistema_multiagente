@@ -22,5 +22,12 @@ Durante la ejecución:
 Al terminar:
 1. **Marcar como completa:** Utilizar `team_task complete --taskId=ID`.
 2. **Limpiar:** Asegurarse de que el workspace quede ordenado para la siguiente tarea.
+## 5. Protocolo de Entorno y Shell (Windows PowerShell)
+El entorno de ejecución es **Windows + PowerShell**. Antes de emitir cualquier comando:
+1. **Prohibido sintaxis CMD** para listar/buscar: nada de `dir /s /b`, `/s`, `/b`, `for /f`.
+2. **Usar cmdlets nativos:** `Get-ChildItem -Path <ruta> -Recurse | Select-Object -ExpandProperty FullName` (rutas) o `Get-ChildItem -Path <ruta> -Name` (nombres).
+3. **Si un script exige CMD**, invocarlo explícitamente: `cmd /c 'dir /s /b "<ruta>"'`.
+4. **Verificación:** el comando debe terminar sin `PositionalParameterNotFound` ni `PathNotFound`; si aparece, corregir la sintaxis antes de continuar.
+
 ---
 *Cumplimiento obligatorio.*

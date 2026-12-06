@@ -24,6 +24,7 @@ Para evitar dependencias de rutas absolutas, usar estas rutas relativas a la raí
   - US (Productivo, alerta en US)
 
 ## 4. Reglas Operativas
+- **Entorno/Shell (Windows PowerShell):** El entorno es Windows. PROHIBIDO usar sintaxis CMD para listar o buscar (`dir /s /b`, `/s`, `/b`, `for /f`); genera `PositionalParameterNotFound`/`PathNotFound`. Usar cmdlets nativos: `Get-ChildItem -Recurse` (rutas: `| Select-Object -ExpandProperty FullName`; nombres: `-Name`). Si un script exige CMD, invocarlo explicitamente con `cmd /c '...'`.
 - Seguridad: Cero secretos en código; usar .env
 - Restricciones: Prohibido scraping a familysearch.org
 - Datos: Append histórico con backup; esquemas SQLite desde ./src/core/init_db.py
