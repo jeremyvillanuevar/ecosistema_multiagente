@@ -1,21 +1,21 @@
-# Ontología del Ecosistema Multiagente
+# OntologÃ­a del Ecosistema Multiagente
 
 ## 1. REGISTRO DE ACTIVOS (ACCESO RELATIVO)
-Para evitar dependencias de rutas absolutas, usar estas rutas relativas a la raíz del proyecto:
+Para evitar dependencias de rutas absolutas, usar estas rutas relativas a la raÃ­z del proyecto:
 | Activo | Ruta Relativa |
 | :--- | :--- |
 | Root | . |
 | Skills | ./src/skills |
-| Ontología | ./shared/ontologia_ecosistema.md |
+| OntologÃ­a | ./shared/ontologia_ecosistema.md |
 | Estado | ./shared/ESTADO_PROYECTO.md |
 | Database | ./shared/db |
-| Sys2 Genealogía | ./src/systems/genealogia |
+| Sys2 GenealogÃ­a | ./src/systems/genealogia |
 | Sys3 Radar | ./src/systems/radar |
 
 ## 2. Capas y Sistemas
-- Capa 0 (Núcleo): ./src/core/, ./shared/db/ecosistema.db, ./src/skills/
+- Capa 0 (NÃºcleo): ./src/core/, ./shared/db/ecosistema.db, ./src/skills/
 - Sistema 2 (Escriba/Admin): ./src/systems/genealogia/, ./src/skills/rol-admin/, ./src/skills/rol-genealogia/
-- Sistema 3 (Vigía): ./src/systems/radar/
+- Sistema 3 (VigÃ­a): ./src/systems/radar/
 
 ## 3. Infraestructura y FinOps
 - Bionic Local: http://localhost:1235/v1 (Qwen 7B, uso libre, prompts cortos)
@@ -25,13 +25,13 @@ Para evitar dependencias de rutas absolutas, usar estas rutas relativas a la raí
 
 ## 4. Reglas Operativas
 - **Entorno/Shell (Windows PowerShell):** El entorno es Windows. PROHIBIDO usar sintaxis CMD para listar o buscar (`dir /s /b`, `/s`, `/b`, `for /f`); genera `PositionalParameterNotFound`/`PathNotFound`. Usar cmdlets nativos: `Get-ChildItem -Recurse` (rutas: `| Select-Object -ExpandProperty FullName`; nombres: `-Name`). Si un script exige CMD, invocarlo explicitamente con `cmd /c '...'`.
-- Seguridad: Cero secretos en código; usar .env
+- Seguridad: Cero secretos en cÃ³digo; usar .env
 - Restricciones: Prohibido scraping a familysearch.org
-- Datos: Append histórico con backup; esquemas SQLite desde ./src/core/init_db.py
-- **Arquitectura Multiagente:** El Ecosistema opera mediante agentes especializados. Cline (Admin) actúa como orquestador, delegando tareas a agentes específicos mediante team_run_task. Cada agente carga exclusivamente el contexto de su SKILL.md y GUARDRAILS.md
+- Datos: Append histÃ³rico con backup; esquemas SQLite desde ./src/core/init_db.py
+- **Arquitectura Multiagente:** El Ecosistema opera mediante agentes especializados. Cline (Admin) actÃºa como orquestador, delegando tareas a agentes especÃ­ficos mediante team_run_task. Cada agente carga exclusivamente el contexto de su SKILL.md y GUARDRAILS.md
 - QA: Ver ./shared/ESTADO_PROYECTO.md para roadmap y ./src/core/qa_verificador.py para gate de calidad
-- Genealogía: 
+- GenealogÃ­a: 
   - Bloqueo G2: Prohibido ejecutar gen.py o gen_copia.py
   - Fuente verdad: ../Genealogia_Villanueva/arbol_Villanueva_Rivera.ged
-  - Guardrails: Todas las operaciones de Genealogía usan ./src/systems/genealogia/guardrails_genealogia.py
+  - Guardrails: Todas las operaciones de GenealogÃ­a usan ./src/systems/genealogia/guardrails_genealogia.py
   - Bionic: Toda llamada a Bionic pasa por ./src/core/guardrails_llm.py -> llamar_bionic_seguro
