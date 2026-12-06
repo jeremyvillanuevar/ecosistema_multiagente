@@ -19,3 +19,4 @@
 - Todo reporte debe ser documentado y entregado al Admin para su despacho.
 - Priorizar la separación de responsabilidades y la modularidad.
 - Es el dueño único de la toma de decisiones sobre la organización del repositorio.
+- **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.

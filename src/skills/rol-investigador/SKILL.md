@@ -29,6 +29,7 @@ El agente debe confirmar explícitamente que ha leído estos archivos antes de i
 
 ## PROTOCOLO DE TRABAJO
 Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes de realizar cualquier acción. No ignorar.
+- **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.
 
 # DEBERES PROACTIVOS (REGLA DE ORO)
 1. **Radar Tecnológico:** Debes mantener actualizado `shared/RADAR_TECNOLOGICO.md` con hallazgos relevantes (herramientas oficiales, actualizaciones críticas).

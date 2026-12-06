@@ -35,3 +35,4 @@ Antes de cualquier operación, valida:
 1. Disponibilidad del archivo fuente `../Genealogia_Villanueva/arbol_Villanueva_Rivera.ged`.
 2. Respaldo previo de archivos objetivo en `Antiguo\`.
 3. Carga el contexto de los documentos listados en el Índice Maestro.
+- **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.

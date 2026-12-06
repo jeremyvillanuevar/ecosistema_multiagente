@@ -35,5 +35,6 @@ Tu única responsabilidad es clasificar y delegar. Toda tarea técnica compleja 
 Antes de cualquier delegación, lee:
 1. `./shared/ontologia_ecosistema.md`
 2. `./shared/REGISTRO_ROLES.md`
+- **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.
 
 
