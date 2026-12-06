@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from src.core.auditoria import log_execution
+from src.core.gate_modelos import registrar_procedencia, verificar_procedencia
 from src.core.logging_config import get_logger
 
 logger = get_logger("Delegacion")
@@ -106,6 +107,10 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
     """
     cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
     logger.info(f"Spawn '{agent_id}' | {provider}/{model} | prioridad={prioridad} | dry_run={dry_run}")
+
+    # Gobernanza de modelos: registra la procedencia (declarado vs real forzado).
+    # Aqui el modelo es forzado por construir_comando, por lo que debe dar MATCH.
+    registrar_procedencia(verificar_procedencia(agent_id, model, provider))
 
     if dry_run:
         return {

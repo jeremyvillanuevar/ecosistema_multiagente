@@ -33,6 +33,7 @@ shared/db/*.db
 
 # Logs & Data (Agregado para seguridad)
 logs/*.log
+logs/*.jsonl
 local/
 reportes/
 !logs/.gitkeep
