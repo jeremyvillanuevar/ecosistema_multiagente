@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from src.core.auditoria import log_execution
@@ -55,6 +57,55 @@ def entorno_hijo(profundidad: int | None = None) -> dict:
     """Entorno para el hijo con la profundidad incrementada (cortacircuito)."""
     base = profundidad_actual() if profundidad is None else profundidad
     return {**os.environ, _ENV_PROFUNDIDAD: str(base + 1)}
+
+
+# --- Idempotencia de despacho (anti-duplicados) ---
+# Misma consulta al mismo rol dentro de la ventana TTL no se vuelve a despachar.
+# El cortacircuito limita la PROFUNDIDAD; esto limita los DUPLICADOS del nivel raiz.
+# Ledger append-only (jsonl) en logs/.
+_ENV_LEDGER = "ECOSISTEMA_DELEGATION_LEDGER"
+_LEDGER_DEFAULT = _ROOT / "logs" / "delegacion_idempotencia.jsonl"
+IDEMPOTENCIA_TTL_SEGUNDOS = 300
+
+
+def ruta_ledger() -> Path:
+    """Ruta del ledger de idempotencia (override por env para tests/entornos)."""
+    return Path(os.environ.get(_ENV_LEDGER, str(_LEDGER_DEFAULT)))
+
+
+def clave_idempotencia(agent_id: str, task: str) -> str:
+    """Clave estable de despacho: misma (rol, tarea) => misma clave."""
+    return hashlib.sha256(f"{agent_id}\x00{task}".encode()).hexdigest()
+
+
+def despacho_reciente(clave: str, panel: Path, ahora: float | None = None) -> bool:
+    """True si `clave` ya se despacho dentro de la ventana TTL."""
+    if not panel.exists():
+        return False
+    ahora = time.time() if ahora is None else ahora
+    try:
+        with open(panel, encoding="utf-8") as f:
+            for linea in f:
+                try:
+                    registro = json.loads(linea)
+                except json.JSONDecodeError:
+                    continue
+                if (
+                    registro.get("clave") == clave
+                    and (ahora - float(registro.get("ts", 0))) < IDEMPOTENCIA_TTL_SEGUNDOS
+                ):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def anotar_despacho(clave: str, panel: Path, ahora: float | None = None) -> None:
+    """Registra la clave en el ledger append-only."""
+    ahora = time.time() if ahora is None else ahora
+    panel.parent.mkdir(parents=True, exist_ok=True)
+    with open(panel, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"clave": clave, "ts": ahora}, ensure_ascii=False) + "\n")
 
 
 def _ruta_cline_cli():
@@ -158,6 +209,24 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
             f"Delegacion bloqueada (fail-closed): profundidad {profundidad} >= {MAX_DEPTH}. "
             "Un agente terminal no puede re-delegar."
         )
+
+    # Idempotencia: no repetir el MISMO despacho dentro de la ventana TTL.
+    # dry_run no aplica (no genera proceso ni efectos).
+    if not dry_run:
+        clave = clave_idempotencia(agent_id, task)
+        panel = ruta_ledger()
+        if despacho_reciente(clave, panel):
+            logger.info(
+                f"Idempotencia: despacho omitido para '{agent_id}' "
+                f"(clave={clave[:12]}...) dentro de {IDEMPOTENCIA_TTL_SEGUNDOS}s"
+            )
+            return {
+                "agent_id": agent_id,
+                "omitido": True,
+                "motivo": "idempotencia",
+                "clave": clave,
+            }
+        anotar_despacho(clave, panel)
 
     cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
     logger.info(

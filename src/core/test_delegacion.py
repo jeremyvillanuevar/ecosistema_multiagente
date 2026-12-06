@@ -1,15 +1,25 @@
+import json
 from pathlib import Path
 
 import pytest
 
 from src.core.delegacion import (
     DelegacionBloqueadaError,
+    clave_idempotencia,
     construir_comando,
     entorno_hijo,
     lanzar_agente_rol,
     profundidad_actual,
     resolver_modelo_rol,
 )
+
+
+class _ProcFalso:
+    """Proceso falso para probar el despacho sin lanzar cline-cli real."""
+
+    returncode = 0
+    stdout = ""
+    stderr = ""
 
 
 def test_resolver_modelo_rol_registrado():
@@ -122,3 +132,54 @@ def test_clinerules_apunta_a_la_via_forzada_y_prohibe_team_tools():
     for linea in reglas.splitlines():
         if "team_run_task" in linea or "spawn_agent" in linea:
             assert "PROHIBIDO" in linea, f"Linea sin PROHIBIDO: {linea}"
+
+
+# --- Idempotencia de despacho (anti-duplicados) ---
+
+
+def test_clave_idempotencia_es_estable_y_discrimina():
+    assert clave_idempotencia("rol-genealogia", "x") == clave_idempotencia("rol-genealogia", "x")
+    assert clave_idempotencia("rol-genealogia", "x") != clave_idempotencia("rol-genealogia", "y")
+    assert clave_idempotencia("rol-genealogia", "x") != clave_idempotencia("rol-otro", "x")
+
+
+def test_idempotencia_omite_despacho_repetido(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+
+    primero = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=False)
+    assert primero.get("omitido") is not True
+    assert panel.exists()
+
+    segundo = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=False)
+    assert segundo.get("omitido") is True
+    assert segundo.get("motivo") == "idempotencia"
+
+
+def test_idempotencia_no_aplica_en_dry_run(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+
+    resultado = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=True)
+    assert resultado.get("omitido") is None
+    assert not panel.exists()
+
+
+def test_idempotencia_expira_por_ttl(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    # Entrada vieja (ts=0 => fuera de la ventana TTL)
+    panel.write_text(
+        json.dumps({"clave": clave_idempotencia("rol-genealogia", "consulta"), "ts": 0.0}) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+
+    resultado = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=False)
+    assert resultado.get("omitido") is not True  # TTL expirado => se vuelve a despachar

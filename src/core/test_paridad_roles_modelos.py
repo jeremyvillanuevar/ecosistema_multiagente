@@ -127,3 +127,24 @@ def test_registro_roles_md_cubre_todos_los_roles():
         f"Solo en REGISTRO_ROLES.md: {sorted(en_md - registrados)} | "
         f"Solo en config_roles_modelos.json: {sorted(registrados - en_md)}"
     )
+
+
+def test_registro_roles_md_coincide_con_el_ssot():
+    """REGISTRO_ROLES.md debe ser EXACTAMENTE lo que genera el SSOT (artefacto derivado)."""
+    from src.core.gen_registro_roles import _normalizar, render
+
+    actual = _REGISTRO_ROLES_MD.read_text(encoding="utf-8")
+    assert _normalizar(actual) == _normalizar(render()), (
+        "shared/REGISTRO_ROLES.md esta desactualizado respecto a config_roles_modelos.json. "
+        "Regenerar: python -m src.core.gen_registro_roles"
+    )
+
+
+def test_clinerules_marca_agentes_hoja_como_terminal():
+    """La regla de enrutamiento vive en .clinerules (alcance workspace): debe ser SOLO nivel raiz.
+
+    Si un hijo hereda la regla sin esta salvaguarda, puede re-delegar => spawn storm.
+    """
+    reglas = (_RAIZ_REPO / ".clinerules").read_text(encoding="utf-8")
+    assert "TERMINAL" in reglas
+    assert "PROHIBIDO re-delegar" in reglas
