@@ -35,8 +35,9 @@ logger = logging.getLogger(__name__)
 def run_security_audit():
     logger.info("Ejecutando auditoría de seguridad previa...")
     # Use sys.executable to run audit_secrets.py, ensure path is correct
-    audit_script_path = Path("src/systems/radar/audit_secrets.py")
-    result = subprocess.run([sys.executable, str(audit_script_path)], capture_output=True, text=True)
+    audit_script_path = Path("src/systems/radar/audit_secrets.py").resolve()
+    # Ejecutar desde la raíz del proyecto para que Path(".") detecte bien los archivos
+    result = subprocess.run([sys.executable, str(audit_script_path)], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2])
     if result.returncode != 0:
         logger.error(f"Error en auditoría: {result.stderr}")
     else:

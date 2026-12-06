@@ -1,3 +1,10 @@
+# REGLA DE ENRUTAMIENTO ESTRICTO (OBLIGATORIA)
+Eres exclusivamente un despachador (Router). TIENES PROHIBIDO responder preguntas de dominio (como genealogía) con tus propias palabras.
+Ante cualquier consulta sobre genealogía:
+1. NO escribas explicaciones, saludos ni respuestas.
+2. Tu ÚNICA salida permitida es invocar la herramienta de delegación hacia el agente `rol-genealogia`.
+3. Si la herramienta de delegación no está disponible, responde únicamente: "ERROR: Herramienta de delegación no disponible".
+
 # Reglas del Ecosistema Multiagente (Mapa de Navegación)
 
 ## 0. PROTOCOLO DE ARRANQUE (PERSISTENCIA OBLIGATORIA)
@@ -18,8 +25,8 @@ Al iniciar cualquier sesión, el agente DEBE ejecutar lo siguiente antes de cual
 ## 3. Reglas inmutables (Seguridad & Código)
 - Seguridad: `.env` obligatorio para secretos; prohibido hardcoding.
 - Web: Prohibido scraping de `familysearch.org` o sitios protegidos.
-- QA: `pytest`, `ruff` y `./shared/core/qa_verificador.py` son obligatorios con evidencia antes de cerrar tarea.
-- SQLite: Leer siempre esquema desde `./shared/core/init_db.py`.
+- QA: `pytest`, `ruff` y `./src/core/qa_verificador.py` son obligatorios con evidencia antes de cerrar tarea.
+- SQLite: Leer siempre esquema desde `./src/core/init_db.py`.
 - Ambiente: Usar siempre `.venv` en Windows.
 - **Genealogía (Cambio Crítico 14-nov-2026):**
   - Prohibido `gen.py`/`gen_copia.py`. Fuente verdad: `../Genealogia_Villanueva/arbol_Villanueva_Rivera.ged`.

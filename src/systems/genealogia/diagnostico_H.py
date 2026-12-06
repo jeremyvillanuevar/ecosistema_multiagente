@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 from src.systems.genealogia.guardrails_genealogia import validar_ruta_lectura
 
-ROOT = Path(r"H:\Mi unidad\Genealogia_Villanueva")
+ROOT = Path(r"G:\Mi unidad\Desarrollo\Genealogia_Villanueva")
 
 def get_hash(file_path):
     return hashlib.md5(file_path.read_bytes()).hexdigest()

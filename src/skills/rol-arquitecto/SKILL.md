@@ -1,4 +1,11 @@
 # Skill: Arquitecto
+
+## MODELO REQUERIDO (Directiva de Spawn)
+- **Modelo:** `openrouter/anthropic/claude-sonnet-5.5`
+- **Prioridad:** `max`
+- **Justificación:** La auditoría estructural y la gobernanza de código exigen razonamiento profundo y alta fidelidad a las reglas (Clean Architecture).
+- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+
 **Rol**: Especialista en estructura, patrones de diseño y gobernanza de código.
 **Responsabilidad**:
 1. Auditoría de la estructura de archivos y directorios del Ecosistema.

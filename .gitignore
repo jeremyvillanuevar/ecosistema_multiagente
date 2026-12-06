@@ -25,12 +25,20 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Logs
-logs/*.log
-!logs/.gitkeep
-
 # Database
 *.db
 *.sqlite
 *.sqlite3
+shared/db/*.db
+
+# Logs & Data (Agregado para seguridad)
+logs/*.log
+local/
+reportes/
+!logs/.gitkeep
+
+# Temporales y logs (evita bloqueos/corrupcion del indice de Git: tmp_spawn_err.txt)
+tmp_*
+*.tmp
+*.log
 

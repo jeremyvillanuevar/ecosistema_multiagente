@@ -1,0 +1,6 @@
+# Normalizacion de fin de linea (gobernanza de repositorio)
+# Politica: el indice almacena SIEMPRE LF; el working tree en Windows trabaja con CRLF.
+# Coherente con core.autocrlf=true y con el estado verificado del indice (0 archivos i/crlf).
+# No se fijan eol por extension a proposito: el 84% de los .md ya esta en CRLF en el
+# working tree y forzar eol=lf generaria un flip masivo de convencion sin valor real.
+* text=auto

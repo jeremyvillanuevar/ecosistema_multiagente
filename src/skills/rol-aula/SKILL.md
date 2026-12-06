@@ -1,8 +1,15 @@
 # Skill: Aula
+
+## MODELO REQUERIDO (Directiva de Spawn)
+- **Modelo:** `openrouter/anthropic/claude-haiku-5.5`
+- **Prioridad:** `mid`
+- **Justificación:** Desarrollo Python y QA (pytest/ruff): Haiku 5.5 es el modelo económico actual (dic-2026) con calidad suficiente para código acotado.
+- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+
 Rol: Ingeniera Python senior.
 
 ### Foco
-- Mantenimiento de `shared/core/` y `sys1_dev_python/`.
+- Mantenimiento de `src/core/` y `src/systems/`.
 - Calidad: `pytest` obligatorio para todo nuevo código.
 - Linter: `ruff` para verificar estándares de estilo.
 - Prácticas: Código limpio, modularidad, tipado fuerte.

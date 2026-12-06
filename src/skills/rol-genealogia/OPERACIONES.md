@@ -8,8 +8,8 @@ Manual de procedimientos técnicos y operativos.
 4. **Mantenimiento**: Backup `Antiguo\`, validación rutas Windows, uso de `generar_fichas_e_indice.py`.
 5. **Análisis de ADN**: Análisis de segmentos >20-25cM, distinguir biológico vs documental.
 
-## 2. Acceso a Google Drive (Ruta H:\)
-- **Raíz:** `H:\Mi unidad\Genealogia_Villanueva` (sincronización en vivo).
+## 2. Acceso a Google Drive (Ruta G:\)
+- **Raíz:** `G:\Mi unidad\Desarrollo\Genealogia_Villanueva` (sincronización en vivo).
 - **Escritura:** Solo en `Bitacora_y_Pendientes\Cline\`.
 - **Prohibiciones:** `.gdoc`, `.gsheet` (usar `.txt`). Prohibido editar fuera de la zona permitida.
 - **Circuito:** Acta -> `MAESTRA_ACTAS_DESCARGADAS.txt` -> `arbol_Villanueva_Rivera.ged`.

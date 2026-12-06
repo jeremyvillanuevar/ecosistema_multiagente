@@ -1,9 +1,16 @@
 # Skill: Vigía
+
+## MODELO REQUERIDO (Directiva de Spawn)
+- **Modelo:** `openrouter/anthropic/claude-haiku-5.5`
+- **Prioridad:** `mid`
+- **Justificación:** Monitoreo, QA y reportes: tareas repetitivas donde prima el costo sobre el razonamiento profundo.
+- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+
 Rol: Especialista en Radar IA y Auditor de Calidad Transversal.
 
 ### Foco
 - Operación de `sys3_radar_ia/`.
-- QA Transversal: Exigir salida real de `shared/core/qa_verificador.py` (evidencia) antes de emitir `APROBADO`.
+- QA Transversal: Exigir salida real de `src/core/qa_verificador.py` (evidencia) antes de emitir `APROBADO`.
 - Monitoreo de consumos (FinOps).
 - Reportes técnicos.
 - **Auditoría Genealogía:** Verificar bloqueos G2 y escrituras en `H:\` mediante `sys2_genealogia/guardrails_genealogia.py`.

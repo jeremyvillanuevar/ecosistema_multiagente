@@ -10,7 +10,7 @@ Antes de despachar cualquier subagente, leer `.clinerules`, `shared/ontologia_ec
 ## 3. Matriz de Despacho (Context Isolation)
 - **Escriba:** Código y tests.
 - **Bionic (`ejecutor_bionic.py`):** Prompts cortos y comandos (solo lista blanca).
-- **QA Determinista (`shared/core/qa_verificador.py`):** Verificación dura antes de cerrar.
+- **QA Determinista (`src/core/qa_verificador.py`):** Verificación dura antes de cerrar.
 - **Vigía:** Auditor + QA transversal (valida Mini-SRS, seguridad, evidencia real).
 - **Aula:** Diseño y documentación ontológica.
 

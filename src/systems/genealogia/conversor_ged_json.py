@@ -5,7 +5,7 @@ sys.path.append(r"C:\Proyectos\Ecosistema_Multiagente")
 from src.systems.genealogia.guardrails_genealogia import validar_ruta_lectura
 
 # Configuración
-RUTA_GEDCOM = Path(r"H:\Mi unidad\Genealogia_Villanueva\arbol_Villanueva_Rivera.ged")
+RUTA_GEDCOM = Path(r"G:\Mi unidad\Desarrollo\Genealogia_Villanueva\arbol_Villanueva_Rivera.ged")
 RUTA_SALIDA = Path(r"sys2_genealogia_web_prototipo\app\data\db.json")
 
 def parsear_gedcom(ruta_ged):

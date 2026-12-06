@@ -4,7 +4,7 @@
 Este documento actúa como la fuente única de verdad para la estructura de datos genealógicos (Villanueva-Rivera). 
 
 ### 1. Modelo de Datos
-- **Fuente primaria:** `H:\Mi unidad\Genealogia_Villanueva\arbol_Villanueva_Rivera.ged`
+- **Fuente primaria:** `G:\Mi unidad\Desarrollo\Genealogia_Villanueva\arbol_Villanueva_Rivera.ged`
 - **Esquema:** Definido en la ontología del ecosistema y exportaciones validadas.
 
 ### 2. Integridad y Modificaciones

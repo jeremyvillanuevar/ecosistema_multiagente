@@ -3,15 +3,17 @@ import sys
 from pathlib import Path
 
 # Configurar ruta de logs
-LOG_DIR = Path(__file__).resolve().parents[2] / "local" / "logs"
+LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 LOG_FILE = LOG_DIR / "ecosistema.log"
 
 def get_logger(name: str):
     logger = logging.getLogger(name)
     if not logger.handlers:
-        logger.setLevel(logging.INFO)
-        # Formato detallado
+        # Cambiado a DEBUG para mayor visibilidad
+        logger.setLevel(logging.DEBUG)
+        
+        # Formato detallado para diagnostico
         formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
         
         # Handler para archivo

@@ -1,8 +1,8 @@
 # BACKLOG DEL ECOSISTEMA
 
 ## FASE 1: Profesionalización (Foundation)
-- [ ] Migración a GitHub.
-- [ ] CI/CD: GitHub Actions (ruff y pytest).
+- [x] Migración a GitHub.
+- [x] CI/CD: GitHub Actions (ruff y pytest).
 - [ ] Gestión de Secretos: GitHub Secrets (Cifrado).
 
 ## FASE 2: Arquitectura Event-Driven (Cerebro)

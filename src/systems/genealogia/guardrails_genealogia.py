@@ -8,7 +8,7 @@ config_path = Path(__file__).parent.parent.parent / "core" / "config_guardrails.
 with open(config_path, "r") as f:
     CONFIG_GUARDRAILS = json.load(f)
 
-RUTA_DRIVE_RAIZ = Path(r"H:\Mi unidad\Genealogia_Villanueva")
+RUTA_DRIVE_RAIZ = Path(r"G:\Mi unidad\Desarrollo\Genealogia_Villanueva")
 ZONA_ESCRITURA_LIBRE = "Bitacora_y_Pendientes/Cline"
 EXTENSIONES_BLOQUEADAS = {".gdoc", ".gsheet"}
 

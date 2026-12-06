@@ -1,0 +1,21 @@
+{
+    "_comentario": "Registro de modelos por rol. Espejo ejecutable de la seccion 'MODELO REQUERIDO' de cada SKILL.md. Si editas el modelo de un rol, actualiza ambos lugares.",
+    "_catalogo_verificado": "OpenRouter dic-2026. Precios por 1M tokens (input/output).",
+    "_prioridades": {
+        "low": {"provider": "bionic", "model": "qwen2.5-coder-7b-instruct"},
+        "mid": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5"},
+        "max": {"provider": "openrouter", "model": "anthropic/claude-sonnet-5.5"}
+    },
+    "roles": {
+        "rol-admin": {"provider": "openrouter", "model": "anthropic/claude-sonnet-5.5", "prioridad": "max"},
+        "rol-arquitecto": {"provider": "openrouter", "model": "anthropic/claude-sonnet-5.5", "prioridad": "max"},
+        "rol-auditor-max": {"provider": "openrouter", "model": "anthropic/claude-sonnet-5.5", "prioridad": "max"},
+        "rol-aula": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5", "prioridad": "mid"},
+        "rol-escriba": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5", "prioridad": "mid"},
+        "rol-investigador": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5", "prioridad": "mid"},
+        "rol-vigia": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5", "prioridad": "mid"},
+        "rol-genealogia": {"provider": "openrouter", "model": "google/gemini-3.5-flash-lite", "prioridad": "mid"},
+        "rol-ejecutor": {"provider": "bionic", "model": "qwen2.5-coder-7b-instruct", "prioridad": "low"}
+    }
+}
+

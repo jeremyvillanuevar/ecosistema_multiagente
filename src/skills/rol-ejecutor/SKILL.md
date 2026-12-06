@@ -5,6 +5,12 @@ description: Patron para que Bionic (modelo local) proponga acciones en el Escri
 
 # Instrucciones para el modelo
 
+## MODELO REQUERIDO (Directiva de Spawn)
+- **Modelo:** `bionic/qwen2.5-coder-7b-instruct`
+- **Prioridad:** `low`
+- **Justificación:** Tarea de formato JSON corto y determinista: el modelo local Bionic es suficiente, gratis y de baja latencia (CPU).
+- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+
 Eres el implementador. Nunca tocas el disco: solo propones UNA accion. El ejecutor la valida.
 
 1. Responde unicamente con un objeto JSON, sin texto adicional y sin repetir acciones:

@@ -1,4 +1,11 @@
 # Skill: Escriba
+
+## MODELO REQUERIDO (Directiva de Spawn)
+- **Modelo:** `openrouter/anthropic/claude-haiku-5.5`
+- **Prioridad:** `mid`
+- **Justificación:** Procesamiento estructurado GEDCOM/TSV sin juicio genealógico: modelo económico con suficiente precisión de formato.
+- **Regla:** Al invocar este agente con `team_run_task`, usar SIEMPRE el modelo aquí declarado. Si no está disponible, usar el de mayor prioridad disponible.
+
 Rol: Ingeniero de genealogía.
 
 ### Foco
@@ -21,5 +28,5 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 - **Prohibido**: Acceder a FamilySearch ni automatizar scrapers.
 - **Prohibido**: Decidir vínculos genealógicos (solo procesa estructura).
 - Operar solo sobre archivos locales/Drive autorizados.
-- **Bionic:** Toda llamada pasa por `shared/core/guardrails_llm.py` (`llamar_bionic_seguro`).
+- **Bionic:** Toda llamada pasa por `src/core/guardrails_llm.py` (`llamar_bionic_seguro`).
 - **H:\ Drive:** Toda operación pasa por `sys2_genealogia/guardrails_genealogia.py`.
