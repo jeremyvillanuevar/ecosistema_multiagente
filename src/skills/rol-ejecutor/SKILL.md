@@ -4,6 +4,7 @@ description: Patron para que un LLM (DeepSeek directo; Bionic local opcional) pr
 ---
 
 # Instrucciones para el modelo
+**Nombre operativo:** `asistente-escritorio` (id interno `rol-ejecutor`; ver src/core/roles_operativos.json).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
 - **Modelo:** `deepseek/deepseek-flash`

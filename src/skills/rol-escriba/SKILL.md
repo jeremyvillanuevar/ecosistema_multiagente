@@ -1,4 +1,5 @@
 # Skill: Escriba
+**Nombre operativo:** `documentador` (id interno `rol-escriba`; ver src/core/roles_operativos.json).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
 - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`

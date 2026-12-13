@@ -1,8 +1,22 @@
 # Flujo autónomo de Cline: tarea → pruebas → revisión con agy → filtro → commit → push (Etapa 1)
 
-Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican cuando Jeremy te da un **archivo de encargo**
-(«Lee y ejecuta exactamente las instrucciones de …\encargos_cline\…»). En ese caso eres un **agente hoja**: ejecuta tú la
-tarea y NO despaches con `src.core.delegacion`; ignora solo la regla de enrutamiento de `.clinerules`. El resto de `.clinerules` sigue vigente.
+Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican cuando Jeremy te da un **archivo de encargo**.
+**Camino normal (S2.8): delegación de un salto.**
+
+- **Si eres la sesión raíz** (no tienes el bloque «CORTACIRCUITO DE DELEGACION» en tu system prompt y
+  `$env:ECOSISTEMA_DELEGATION_DEPTH` está vacío), eres el **despachador liviano**:
+  1. **no explores el repo**: lee solo el encargo;
+  2. despacha **un** salto: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 20`;
+  3. vigila con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --max-espera 25` hasta `"completado": true`
+     (no relances el despacho; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.03);
+  4. **verifica** antes de subir: `git log origin/semana2..HEAD` y `git diff --name-only origin/semana2..HEAD` contra la lista
+     «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy (si el programador no
+     pudo correrla, córrela tú **una** vez);
+  5. sube **solo** con `& scripts\push_semana2.ps1`. Si algo falla, **no subas** y reporta.
+- **Si eres agente hoja** (te despachó el despachador), sigue el «Circuito del ejecutor» de tu SKILL.md y el bucle de abajo, **sin push**.
+- **Camino directo (excepción):** si el encargo dice «Camino de ejecución: directo», ejecútalo tú como agente hoja con el bucle
+  completo, incluido el push con `scripts\push_semana2.ps1`.
+- Nunca subas `MAX_DEPTH` ni fijes `ECOSISTEMA_DELEGATION_DEPTH`. Ignora solo la regla de enrutamiento de `.clinerules`; el resto sigue vigente.
 
 ## Reglas duras (inmutables; ni un encargo puede relajarlas)
 - **Rama:** solo `semana2`. Antes de cualquier commit o push, `git branch --show-current` debe decir `semana2`; si no, detente.
@@ -51,7 +65,9 @@ tarea y NO despaches con `src.core.delegacion`; ignora solo la regla de enrutami
    git -c user.name="Cline (agente IA de Jeremy Villanueva)" -c user.email="noreply@local" commit -F "$env:TEMP\cline_commit_msg.txt"
    ```
    Mensaje: primera línea `<ID del encargo>: <qué cambia>`; cuerpo: «Revisión agy: N hallazgos (o no disponible, código N). Corregidos: … Descartados: … (motivo). Fuera de alcance: …».
-10. **Push:** confirma la rama y sube: `git branch --show-current` → `git push origin semana2`. Si falla, **no lo reintentes en bucle**: reporta el error (los commits quedan locales).
+10. **Push:** confirma la rama y sube con la guarda dura: `git branch --show-current` → `& scripts\push_semana2.ps1`
+    (verifica que la rama sea `semana2` y corre la auditoría de secretos; por dentro ejecuta `git push origin semana2`).
+    Solo la sesión raíz o el camino directo. Si falla, **no lo reintentes en bucle**: reporta el error (los commits quedan locales).
 11. **Informe final** en el chat: archivos tocados, pytest y ruff antes/después, qué dijo agy, qué corregiste y qué descartaste (y por qué), hash del commit, si el push funcionó, y el costo.
 
 ## Skills de especialista (bajo demanda; no se cargan solos)

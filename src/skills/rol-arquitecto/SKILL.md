@@ -1,4 +1,5 @@
 # Skill: Arquitecto
+**Nombre operativo:** `arquitecto-ecosistema` (id interno `rol-arquitecto`; ver src/core/roles_operativos.json).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
 - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`

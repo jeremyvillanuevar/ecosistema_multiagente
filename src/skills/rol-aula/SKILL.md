@@ -1,4 +1,5 @@
 # Skill: Aula
+**Nombre operativo:** `programador` (id interno `rol-aula`; ver src/core/roles_operativos.json).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
 - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
@@ -29,3 +30,12 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 ### Restricciones
 - Nunca modificar lógica fuera de su dominio sin consultar ontología.
 - Siempre validar cambios con tests antes de confirmar.
+
+## Circuito del ejecutor (cuando te despacha el despachador con un encargo)
+1. **Rama:** `git branch --show-current` debe decir `semana2`; si no, detente y reporta. No cambies de rama.
+2. **Alcance:** lee el encargo completo; toca solo los archivos de su lista «Archivos» (más la bitácora). `git add` de cada archivo **por nombre**; nunca `git add -A` ni `git add .`.
+3. **Línea base y pruebas:** `& .venv\Scripts\python.exe -m pytest -q` y `& .venv\Scripts\python.exe -m ruff check .`; **máximo 2 rondas** de corrección. Si tras la segunda sigue fallando, detente sin commit.
+4. **Revisión con agy, una sola vez:** `& scripts\revisar_con_agy.ps1 -EnSegundoPlano -Contexto "<objetivo en una frase>"` y `-Estado` hasta que no salga 10; filtra cada hallazgo contra el código real (pasos 4-6 de `.cline/rules/flujo_autonomo.md`).
+5. **Secretos:** `& .venv\Scripts\python.exe -m src.systems.radar.audit_secrets`; si dice `POSIBLE SECRETO`, no hagas commit y reporta.
+6. **Cierre:** bitácora `docs/bitacora_cline/<NN>_<slug>.md` (paso 8 del flujo) y **commit local** con el autor fijo. **Sin push**: el push lo hace la sesión raíz con `scripts\push_semana2.ps1`.
+7. **Tope:** US$ 0.05 o ~25 iteraciones; si lo pasas, detente sin commit y reporta. No selles el SSOT y no abras `.env`. Eres agente hoja: **prohibido** volver a despachar.

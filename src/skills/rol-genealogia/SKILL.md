@@ -1,4 +1,5 @@
 # Skill: Agente Genealogista
+**Nombre operativo:** `consulta-genealogia` (id interno `rol-genealogia`; ver src/core/roles_operativos.json).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
 - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`

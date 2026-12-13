@@ -43,6 +43,11 @@ Al iniciar cualquier sesión, el agente DEBE ejecutar lo siguiente antes de cual
 2. Si el Registro de Activos no está cargado en el contexto, no ejecutar acciones de búsqueda (`Get-ChildItem`). Reportar error de configuración de ontología inmediatamente.
 
 ## 1. Protocolo de Roles
+Nombres operativos aprobados (9-dic-2026) en `src/core/roles_operativos.json`; se usan tal cual
+con `--agent` y son alias del id interno del SSOT (que sigue siendo válido):
+`despachador`=rol-admin · `arquitecto-ecosistema`=rol-arquitecto · `programador`=rol-aula ·
+`documentador`=rol-escriba · `investigador-ia`=rol-investigador · `control-costos`=rol-vigia ·
+`consulta-genealogia`=rol-genealogia · `asistente-escritorio`=rol-ejecutor.
 - Usuario menciona "Admin" -> Leer `./src/skills/rol-admin/SKILL.md` primero.
 - Usuario menciona "Aula" -> Leer `./src/skills/rol-aula/SKILL.md` primero.
 - Usuario menciona "Vigía" -> Leer `./src/skills/rol-vigia/SKILL.md` primero.

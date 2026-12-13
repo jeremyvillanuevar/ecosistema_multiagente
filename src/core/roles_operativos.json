@@ -1,0 +1,13 @@
+{
+  "_comentario": "Nombres operativos aprobados por Jeremy (9-dic-2026) y skills de .cline/skills/ que cada rol puede cargar bajo demanda. NO es el SSOT: el SSOT sellado sigue siendo config_roles_modelos.json, cuyas claves (id_ssot) no se renombran hasta que Jeremy lo selle.",
+  "roles": {
+    "despachador": {"id_ssot": "rol-admin", "skills": ["cline-cli", "agy-antigravity"]},
+    "arquitecto-ecosistema": {"id_ssot": "rol-arquitecto", "skills": ["cline-cli", "openrouter", "python-pytest-ruff"]},
+    "programador": {"id_ssot": "rol-aula", "skills": ["python-pytest-ruff", "sqlite", "openrouter", "agy-antigravity", "bionic-local"]},
+    "documentador": {"id_ssot": "rol-escriba", "skills": ["cline-cli"]},
+    "investigador-ia": {"id_ssot": "rol-investigador", "skills": ["openrouter", "cline-cli"]},
+    "control-costos": {"id_ssot": "rol-vigia", "skills": ["openrouter", "sqlite", "python-pytest-ruff"]},
+    "consulta-genealogia": {"id_ssot": "rol-genealogia", "skills": ["sqlite"]},
+    "asistente-escritorio": {"id_ssot": "rol-ejecutor", "skills": ["bionic-local"]}
+  }
+}

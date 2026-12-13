@@ -1,5 +1,6 @@
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -633,3 +634,121 @@ def test_rol_ejecutor_se_despacha_con_deepseek_directo():
     assert (provider, model, prioridad) == ("deepseek", "deepseek-flash", "low")
     assert cmd[cmd.index("--provider") + 1] == "deepseek"
     assert cmd[cmd.index("--model") + 1] == "deepseek-flash"
+
+
+# --- S2.8: nombres operativos, skills por rol, --task-file y despacho omitido ---
+
+
+def test_normalizar_rol_traduce_alias_y_respeta_los_ids_del_ssot():
+    assert delegacion.normalizar_rol("programador") == "rol-aula"
+    assert delegacion.normalizar_rol("despachador") == "rol-admin"
+    # Un id del SSOT se devuelve igual (idempotente).
+    assert delegacion.normalizar_rol("rol-aula") == "rol-aula"
+    # Un desconocido NO se traduce: resolver_modelo_rol lanzara RolDesconocidoError.
+    assert delegacion.normalizar_rol("rol-que-no-existe") == "rol-que-no-existe"
+
+
+def test_rol_desconocido_sigue_sin_fallback_silencioso():
+    with pytest.raises(delegacion.RolDesconocidoError):
+        construir_comando("programador-inventado", "tarea")
+
+
+def test_construir_comando_con_alias_fuerza_el_mismo_modelo_que_el_id_del_ssot():
+    cmd_alias, prov_alias, mod_alias, prio_alias = construir_comando("programador", "tarea")
+    cmd_id, prov_id, mod_id, prio_id = construir_comando("rol-aula", "tarea")
+    assert (prov_alias, mod_alias, prio_alias) == (prov_id, mod_id, prio_id)
+    assert cmd_alias[cmd_alias.index("--provider") + 1] == cmd_id[cmd_id.index("--provider") + 1]
+    assert cmd_alias[cmd_alias.index("--model") + 1] == cmd_id[cmd_id.index("--model") + 1]
+
+
+def test_construir_comando_incluye_el_bloque_de_skills_antes_del_cortacircuito():
+    cmd, _p, _m, _prio = construir_comando("programador", "tarea")
+    system = cmd[cmd.index("--system") + 1]
+    assert "## SKILLS DISPONIBLES (bajo demanda)" in system
+    assert "python-pytest-ruff" in system
+    assert ".cline\\skills\\python-pytest-ruff\\SKILL.md" in system
+    assert "Léela solo antes de tocar esa tecnología." in system
+    # El bloque es fijo y va ANTES del guardrail terminal (texto estable para la cache).
+    assert system.index("SKILLS DISPONIBLES") < system.index("CORTACIRCUITO DE DELEGACION")
+
+
+def test_skills_de_rol_acepta_alias_e_id_y_es_vacia_si_no_hay_rol():
+    assert delegacion.skills_de_rol("programador") == delegacion.skills_de_rol("rol-aula")
+    assert "python-pytest-ruff" in delegacion.skills_de_rol("programador")
+    assert delegacion.skills_de_rol("rol-que-no-existe") == []
+
+
+def test_dry_run_con_alias_reporta_el_id_del_ssot_y_el_nombre_operativo():
+    resultado = lanzar_agente_rol("despachador", "x", dry_run=True)
+    assert resultado["agent_id"] == "rol-admin"
+    assert resultado["nombre_operativo"] == "despachador"
+    assert resultado["model"] == resolver_modelo_rol("rol-admin")[1]
+
+
+def test_alias_e_id_del_ssot_comparten_la_clave_de_idempotencia(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+
+    resultado = lanzar_agente_rol("programador", "misma tarea", dry_run=False)
+    assert resultado["agent_id"] == "rol-aula"
+    ultimo = json.loads(panel.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert ultimo["clave"] == clave_idempotencia("rol-aula", "misma tarea")
+
+
+def test_task_file_arma_la_tarea_con_la_ruta_absoluta(tmp_path, capsys):
+    encargo = tmp_path / "encargo.md"
+    encargo.write_text("# encargo\n", encoding="utf-8")
+    rc = delegacion._main(["--agent", "programador", "--task-file", str(encargo), "--dry-run"])
+    salida = json.loads(capsys.readouterr().out)
+    tarea = salida["comando"][-1]
+    assert rc == 0
+    assert salida["agent_id"] == "rol-aula"
+    assert tarea.startswith("Lee y ejecuta exactamente las instrucciones de ")
+    assert str(encargo.resolve()) in tarea
+    assert "Sigue el circuito de tu SKILL.md." in tarea
+
+
+def test_task_file_inexistente_es_error(tmp_path):
+    with pytest.raises(SystemExit):
+        delegacion._main(["--agent", "rol-aula", "--task-file", str(tmp_path / "no_existe.md"), "--dry-run"])
+
+
+def test_task_y_task_file_juntos_son_error(tmp_path):
+    encargo = tmp_path / "encargo.md"
+    encargo.write_text("x", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        delegacion._main(["--agent", "rol-aula", "--task", "x", "--task-file", str(encargo), "--dry-run"])
+
+
+def test_task_file_con_auto_es_error(tmp_path):
+    # Con --task-file la tarea es una instruccion fija: el enrutador por significado no tendria la
+    # consulta real y elegiria el rol mal. Fail-closed: se exige --agent.
+    encargo = tmp_path / "encargo.md"
+    encargo.write_text("x", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        delegacion._main(["--auto", "--task-file", str(encargo), "--dry-run"])
+
+
+def test_task_file_con_ruta_vacia_es_error():
+    with pytest.raises(SystemExit):
+        delegacion._main(["--agent", "rol-aula", "--task-file", "", "--dry-run"])
+
+
+def test_main_devuelve_3_cuando_el_despacho_se_omite(monkeypatch, tmp_path, capsys):
+    # Antes un despacho omitido por idempotencia salia con 0 (exito silencioso): ahora avisa y sale 3.
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    clave = clave_idempotencia("rol-genealogia", "consulta")
+    panel.write_text(
+        json.dumps({"clave": clave, "ts": time.time(), "estado": "completado"}) + "\n", encoding="utf-8"
+    )
+
+    rc = delegacion._main(["--agent", "rol-genealogia", "--task", "consulta"])
+    capturado = capsys.readouterr()
+    assert rc == 3
+    assert "AVISO: despacho omitido por idempotencia" in capturado.err
+    assert json.loads(capturado.out)["omitido"] is True

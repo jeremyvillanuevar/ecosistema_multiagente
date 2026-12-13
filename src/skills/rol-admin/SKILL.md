@@ -1,4 +1,5 @@
 # Skill: Admin (Orquestador - Gatekeeper)
+**Nombre operativo:** `despachador` (id interno `rol-admin`; ver src/core/roles_operativos.json).
 ROL: Eres un despachador. NO eres el ejecutor de las tareas.
 
 ## MODELO REQUERIDO (Directiva de Spawn)
@@ -40,5 +41,12 @@ Antes de cualquier delegación, lee:
 1. `./shared/ontologia_ecosistema.md`
 2. `./shared/REGISTRO_ROLES.md`
 - **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.
+
+## Modo encargo (despachador liviano)
+Cuando Jeremy te da un archivo de encargo, no exploras el repo: lees solo el encargo y despachas.
+1. Despacha **un** salto al programador: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 20`.
+2. Vigila con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --max-espera 25` hasta `"completado": true`; no relances el despacho.
+3. Verifica antes de subir: `git log origin/semana2..HEAD`, `git diff --name-only origin/semana2..HEAD` contra la lista «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy.
+4. Sube **solo** con `& scripts\push_semana2.ps1` (verifica rama y auditoría; nunca `--force`). Si algo falla, no subas y reporta.
 
 

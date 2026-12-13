@@ -24,6 +24,9 @@ logger = get_logger("Delegacion")
 _ROOT = Path(__file__).resolve().parents[2]
 # Registro de modelos por rol (espejo de la seccion "MODELO REQUERIDO" de cada SKILL.md)
 _CONFIG_ROLES = Path(__file__).resolve().parent / "config_roles_modelos.json"
+# Nombres operativos aprobados (alias) + skills de .cline/skills/ por rol. Archivo NO sellado:
+# el SSOT sigue siendo config_roles_modelos.json y sus claves (id_ssot) NO se renombran.
+_ROLES_OPERATIVOS = Path(__file__).resolve().parent / "roles_operativos.json"
 # Directorio de skills (system prompt de cada rol)
 _SKILLS_DIR = _ROOT / "src" / "skills"
 
@@ -173,6 +176,74 @@ def cargar_config_roles():
         return json.load(f)
 
 
+def cargar_roles_operativos() -> dict:
+    """Carga el mapa de nombres operativos (alias -> id del SSOT + skills) desde roles_operativos.json.
+
+    Este archivo NO es el SSOT: solo traduce nombres aprobados por Jeremy y declara que skills de
+    `.cline/skills/` puede cargar cada rol bajo demanda.
+    """
+    with open(_ROLES_OPERATIVOS, "r", encoding="utf-8") as f:
+        return json.load(f).get("roles", {})
+
+
+def normalizar_rol(agent_id):
+    """Traduce un nombre operativo a su id del SSOT; deja igual un id del SSOT.
+
+    Un id desconocido se devuelve igual a proposito: `resolver_modelo_rol` lanza
+    `RolDesconocidoError` (fail-closed, sin fallback silencioso).
+    """
+    if not isinstance(agent_id, str):
+        return agent_id
+    entrada = cargar_roles_operativos().get(agent_id)
+    if entrada is None:
+        return agent_id
+    return entrada.get("id_ssot", agent_id)
+
+
+def nombre_operativo(agent_id):
+    """Nombre operativo aprobado de un rol (acepta alias o id del SSOT); None si no tiene."""
+    roles = cargar_roles_operativos()
+    if agent_id in roles:
+        return agent_id
+    for nombre, entrada in roles.items():
+        if entrada.get("id_ssot") == agent_id:
+            return nombre
+    return None
+
+
+def skills_de_rol(agent_id) -> list:
+    """Skills de `.cline/skills/` que el rol puede cargar bajo demanda (acepta alias o id del SSOT).
+
+    Lista vacia si el rol no esta en roles_operativos.json o no declara skills.
+    """
+    id_ssot = normalizar_rol(agent_id)
+    for entrada in cargar_roles_operativos().values():
+        if entrada.get("id_ssot") == id_ssot:
+            return list(entrada.get("skills", []))
+    return []
+
+
+def _bloque_skills(agent_id) -> str:
+    """Bloque FIJO de skills disponibles para el rol (mismo texto siempre: no rompe la cache)."""
+    skills = skills_de_rol(agent_id)
+    if not skills:
+        return ""
+    lineas = [
+        "\n\n## SKILLS DISPONIBLES (bajo demanda)",
+        *[f"- {nombre}: Get-Content -Encoding UTF8 .cline\\skills\\{nombre}\\SKILL.md" for nombre in skills],
+        "Léela solo antes de tocar esa tecnología.",
+    ]
+    return "\n".join(lineas)
+
+
+def _con_nombre_operativo(resultado, agent_id):
+    """Agrega 'nombre_operativo' al dict de salida cuando el rol tiene alias aprobado."""
+    alias = nombre_operativo(agent_id)
+    if alias is not None and isinstance(resultado, dict):
+        return {**resultado, "nombre_operativo": alias}
+    return resultado
+
+
 class RolDesconocidoError(ValueError):
     """El id del rol no esta en config_roles_modelos.json (fail-closed, sin fallback)."""
 
@@ -211,9 +282,11 @@ def construir_comando(agent_id, task, timeout=0, json_output=True, yolo=True):
     No incluye secretos: el CLI usa su propia autenticacion (cline auth). Cumple la
     regla de seguridad del ecosistema (cero secretos en codigo).
     """
+    # Acepta el nombre operativo aprobado (p.ej. 'programador') o el id del SSOT ('rol-aula').
+    agent_id = normalizar_rol(agent_id)
     provider, model, prioridad = resolver_modelo_rol(agent_id)
-    # Cortacircuito: marca al hijo como agente TERMINAL (no re-delega).
-    system_prompt = cargar_system_prompt(agent_id) + _GUARDRAIL_TERMINAL
+    # Bloque de skills ANTES del cortacircuito (texto fijo: apto para la cache del prompt).
+    system_prompt = cargar_system_prompt(agent_id) + _bloque_skills(agent_id) + _GUARDRAIL_TERMINAL
 
     cmd = [
         _ruta_cline_cli(),
@@ -611,6 +684,9 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
     devuelve su `pid` + las rutas de salida (`salida`/`error`) para consultarlo. Evita
     que el limite del shell (~30s) mate un despacho de larga duracion (timeout observado).
     """
+    # Nombre operativo aprobado -> id del SSOT: `--agent programador` y `--agent rol-aula` son
+    # el MISMO despacho (misma clave de idempotencia). Antes del cortacircuito y del ledger.
+    agent_id = normalizar_rol(agent_id)
     profundidad = profundidad_actual()
     # Cortacircuito fail-closed: bloquea la re-entrada por encima de MAX_DEPTH.
     # dry_run no genera proceso, por lo que se permite inspeccionar el comando.
@@ -638,12 +714,15 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
                 f"Idempotencia: despacho omitido para '{agent_id}' "
                 f"(clave={clave[:12]}...) dentro de {IDEMPOTENCIA_TTL_SEGUNDOS}s"
             )
-            return {
-                "agent_id": agent_id,
-                "omitido": True,
-                "motivo": "idempotencia",
-                "clave": clave,
-            }
+            return _con_nombre_operativo(
+                {
+                    "agent_id": agent_id,
+                    "omitido": True,
+                    "motivo": "idempotencia",
+                    "clave": clave,
+                },
+                agent_id,
+            )
 
     cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
     logger.info(
@@ -656,20 +735,26 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
     registrar_procedencia(verificar_procedencia(agent_id, model, provider))
 
     if dry_run:
-        return {
-            "agent_id": agent_id,
-            "provider": provider,
-            "model": model,
-            "prioridad": prioridad,
-            "profundidad": profundidad,
-            "dry_run": True,
-            "comando": cmd,
-        }
+        return _con_nombre_operativo(
+            {
+                "agent_id": agent_id,
+                "provider": provider,
+                "model": model,
+                "prioridad": prioridad,
+                "profundidad": profundidad,
+                "dry_run": True,
+                "comando": cmd,
+            },
+            agent_id,
+        )
 
     # Modo segundo plano: evita que el limite del shell (~30s) mate el despacho.
     if detach:
-        return _despachar_en_segundo_plano(
-            agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera
+        return _con_nombre_operativo(
+            _despachar_en_segundo_plano(
+                agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera
+            ),
+            agent_id,
         )
 
     # Via sincrona (legado): bloquea hasta que el hijo termina.
@@ -688,14 +773,17 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
         # Idempotencia: SOLO se marca COMPLETADO cuando el despacho tuvo exito.
         # Un despacho interrumpido no se registra => los reintentos no se omiten.
         anotar_despacho(clave, panel)
-    return {
-        "agent_id": agent_id,
-        "provider": provider,
-        "model": model,
-        "returncode": proc.returncode,
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
-    }
+    return _con_nombre_operativo(
+        {
+            "agent_id": agent_id,
+            "provider": provider,
+            "model": model,
+            "returncode": proc.returncode,
+            "stdout": proc.stdout,
+            "stderr": proc.stderr,
+        },
+        agent_id,
+    )
 
 
 # --- Compatibilidad: gateway de delegacion legado ---
@@ -754,6 +842,15 @@ def _main(argv=None):
         ),
     )
     parser.add_argument("--task", metavar="TAREA", help="Tarea a delegar (obligatoria con --agent/--auto)")
+    parser.add_argument(
+        "--task-file",
+        metavar="RUTA",
+        default=None,
+        help=(
+            "Archivo con el encargo: la tarea pasa a ser 'Lee y ejecuta exactamente las instrucciones "
+            "de <ruta absoluta>. Sigue el circuito de tu SKILL.md.' (excluyente con --task)"
+        ),
+    )
     parser.add_argument("--timeout", type=int, default=0, help="Timeout en segundos (0 = sin limite)")
     parser.add_argument("--dry-run", action="store_true", help="No ejecuta; imprime el comando construido")
     parser.add_argument("--act", action="store_true", help="Modo act (requiere aprobacion) en vez de yolo")
@@ -802,8 +899,25 @@ def _main(argv=None):
     # Validacion de los modos de despacho (--agent / --auto).
     if not (args.agent or args.auto):
         parser.error("Debe indicar --agent, --auto o --monitor")
+    # --task y --task-file son mutuamente excluyentes; el archivo debe existir.
+    if args.task is not None and args.task_file is not None:
+        parser.error("--task y --task-file son mutuamente excluyentes")
+    if args.task_file is not None:
+        if not args.task_file.strip():
+            parser.error("--task-file: la ruta no puede estar vacia")
+        if args.auto:
+            # El enrutamiento por significado necesita la CONSULTA, no la ruta de un archivo:
+            # con --task-file la tarea es una instruccion fija y el ruteo elegiria mal (fail-closed).
+            parser.error("--task-file requiere --agent (con --auto la consulta no estaria en la tarea)")
+        ruta_encargo = Path(args.task_file).resolve()
+        if not ruta_encargo.is_file():
+            parser.error(f"--task-file: no existe el archivo '{args.task_file}'")
+        args.task = (
+            f"Lee y ejecuta exactamente las instrucciones de {ruta_encargo}. "
+            "Sigue el circuito de tu SKILL.md."
+        )
     if not args.task:
-        parser.error("--task es obligatorio para --agent/--auto")
+        parser.error("--task o --task-file es obligatorio para --agent/--auto")
 
     agent_id = args.agent
     decision = None
@@ -830,6 +944,14 @@ def _main(argv=None):
     if decision is not None:
         resultado = {**resultado, "enrutamiento": decision.a_dict()}
     print(json.dumps(resultado, ensure_ascii=False, indent=2))
+    # Despacho omitido por idempotencia: NO es un exito silencioso (antes salia con 0).
+    if resultado.get("omitido"):
+        print(
+            "AVISO: despacho omitido por idempotencia "
+            f"(clave={resultado.get('clave')}); no se lanzo ningun proceso.",
+            file=sys.stderr,
+        )
+        return 3
     rc = resultado.get("returncode", 0)
     return 0 if rc == 0 else int(rc)
 

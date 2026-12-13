@@ -1,4 +1,5 @@
 # Skill: Vigía
+**Nombre operativo:** `control-costos` (id interno `rol-vigia`; ver src/core/roles_operativos.json).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
 - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`

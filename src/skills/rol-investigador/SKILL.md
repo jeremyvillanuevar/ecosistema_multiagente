@@ -4,6 +4,7 @@ description: Evalúa lanzamientos de IA, frameworks y modelos.
 ---
 
 # Instrucciones
+**Nombre operativo:** `investigador-ia` (id interno `rol-investigador`; ver src/core/roles_operativos.json).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
 - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
