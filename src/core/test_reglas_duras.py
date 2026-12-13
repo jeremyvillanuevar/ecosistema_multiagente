@@ -6,7 +6,7 @@ Cada prueba reemplaza una regla escrita en .clinerules / PROTOCOLOS_OPERATIVOS.m
   3. Cada SKILL.md con frontmatter cumple agentskills.io: name == carpeta.
 """
 
-import re  # noqa: F401 - pedido por S2.2b; aun sin uso directo en este archivo
+import re
 from pathlib import Path
 
 import pytest
@@ -65,3 +65,43 @@ def test_no_hay_secretos_en_archivos_rastreados():
         + ", ".join(f"{r}:{n}" for r, n in hallazgos)
         + ". Muevelos a .env; no pegues el valor en el chat."
     )
+
+
+_SKILLS_DIR = _RAIZ / "src" / "skills"
+_PATRON_NAME_SPEC = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+# --- 3. SKILL.md: name == carpeta (agentskills.io) ---
+
+def _frontmatter(texto: str) -> dict[str, str] | None:
+    lineas = texto.lstrip("\ufeff").splitlines()
+    if not lineas or lineas[0].strip() != "---":
+        return None
+    datos: dict[str, str] = {}
+    for linea in lineas[1:]:
+        if linea.strip() == "---":
+            return datos
+        clave, sep, valor = linea.partition(":")
+        if sep:
+            datos[clave.strip()] = valor.strip()
+    return None  # frontmatter sin cierre
+
+
+def _skills_con_frontmatter():
+    out = []
+    for ruta in sorted(_SKILLS_DIR.glob("*/SKILL.md")):
+        datos = _frontmatter(ruta.read_text(encoding="utf-8"))
+        if datos is not None:
+            out.append((ruta.parent.name, datos))
+    return out
+
+
+def test_hay_skills_con_frontmatter():
+    assert _skills_con_frontmatter(), "ningun SKILL.md con frontmatter: la prueba no vigila nada"
+
+
+@pytest.mark.parametrize(("carpeta", "datos"), _skills_con_frontmatter())
+def test_skill_name_coincide_con_su_carpeta(carpeta, datos):
+    nombre = datos.get("name", "")
+    assert nombre == carpeta, f"{carpeta}/SKILL.md: name={nombre!r} debe ser {carpeta!r}"
+    assert _PATRON_NAME_SPEC.match(nombre) and len(nombre) <= 64
+    assert datos.get("description"), f"{carpeta}/SKILL.md: falta description"

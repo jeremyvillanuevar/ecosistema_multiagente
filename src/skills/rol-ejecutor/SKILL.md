@@ -1,5 +1,5 @@
 ---
-name: ejecutar-tarea-escritorio
+name: rol-ejecutor
 description: Patron para que un LLM (DeepSeek directo; Bionic local opcional) proponga acciones en el Escritorio y la terminal; un ejecutor en Python las valida y las ejecuta.
 ---
 

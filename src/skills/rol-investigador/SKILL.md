@@ -1,5 +1,5 @@
 ---
-name: evaluar-herramienta-ia
+name: rol-investigador
 description: Evalúa lanzamientos de IA, frameworks y modelos.
 ---
 
