@@ -173,23 +173,23 @@ def cargar_config_roles():
         return json.load(f)
 
 
-def resolver_modelo_rol(agent_id):
-    """Devuelve (provider, model, prioridad) para un rol.
+class RolDesconocidoError(ValueError):
+    """El id del rol no esta en config_roles_modelos.json (fail-closed, sin fallback)."""
 
-    Si el rol no esta registrado, aplica fallback al tier de mayor prioridad ("max").
-    Esto garantiza que un agente desconocido nunca herede un modelo debil por accidente.
+
+def resolver_modelo_rol(agent_id):
+    """Devuelve (provider, model, prioridad) para un rol registrado.
+
+    Un rol no registrado lanza RolDesconocidoError: antes caia en silencio al tier "max",
+    lo que ocultaba errores de tipeo y alias viejos (ver Semana 2, S2.2).
     """
     config = cargar_config_roles()
     rol = config.get("roles", {}).get(agent_id)
-
     if rol is None:
-        fallback = config["_prioridades"]["max"]
-        logger.warning(
-            f"Rol '{agent_id}' no registrado. Aplicando fallback max -> "
-            f"{fallback['provider']}/{fallback['model']}"
+        raise RolDesconocidoError(
+            f"Rol '{agent_id}' no registrado en config_roles_modelos.json "
+            f"(registrados: {sorted(config.get('roles', {}))})"
         )
-        return fallback["provider"], fallback["model"], "max"
-
     return rol["provider"], rol["model"], rol.get("prioridad", "mid")
 
 

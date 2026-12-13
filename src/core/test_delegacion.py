@@ -8,6 +8,7 @@ from src.core import delegacion
 from src.core.delegacion import (
     DelegacionBloqueadaError,
     buscar_evento_done,
+    cargar_system_prompt,
     clave_idempotencia,
     construir_comando,
     entorno_hijo,
@@ -57,14 +58,6 @@ def test_resolver_modelo_rol_arquitecto_es_max():
     assert prioridad == "max"
 
 
-def test_resolver_modelo_rol_desconocido_aplica_fallback_max():
-    # Un rol no registrado nunca debe heredar un modelo debil
-    provider, model, prioridad = resolver_modelo_rol("rol-inexistente")
-    assert provider == "openrouter"
-    assert model == "deepseek/deepseek-v4.1-flash"
-    assert prioridad == "max"
-
-
 def test_construir_comando_fuerza_modelo_y_provider():
     cmd, provider, model, _prioridad = construir_comando("rol-genealogia", "tarea de prueba")
     assert "--provider" in cmd
@@ -100,7 +93,7 @@ def test_lanzar_agente_rol_dry_run_no_ejecuta():
 
 def test_rol_sin_skill_falla():
     with pytest.raises(FileNotFoundError):
-        construir_comando("rol-que-no-existe", "tarea")
+        cargar_system_prompt("rol-que-no-existe")
 
 
 # --- Cortacircuito de delegacion (anti-"tormenta de spawns") ---
