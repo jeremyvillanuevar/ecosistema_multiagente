@@ -1,0 +1,7 @@
+# Índice de bitácoras de Cline
+
+- `09_revisor_agy_y_reglas.md` — Bitácora — Encargo 09 (S2.5): revisor con agy (script + auditoría de diff) y reglas del flujo autónomo (Etapa 1)
+- `10_piloto_robustez_etapa4.md` — Bitácora — Encargo 10 (S2.6): piloto del flujo autónomo — robustez de la etapa 4 del radar
+- `11_skills_especialista.md` — Bitácora — Encargo 11 (S2.7): skills cortos de especialista (uno por tecnología)
+- `12_roles_skills_delegacion.md` — Bitácora — Encargo 12 (S2.8): nombres de rol aprobados, varias skills por rol, delegación como camino normal y guarda de push
+- `13_humo_delegacion.md` — Bitácora — Encargo 13 (S2.9): índice de bitácoras y prueba de humo del camino de delegación
