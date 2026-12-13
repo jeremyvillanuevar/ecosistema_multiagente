@@ -54,6 +54,17 @@ tarea y NO despaches con `src.core.delegacion`; ignora solo la regla de enrutami
 10. **Push:** confirma la rama y sube: `git branch --show-current` → `git push origin semana2`. Si falla, **no lo reintentes en bucle**: reporta el error (los commits quedan locales).
 11. **Informe final** en el chat: archivos tocados, pytest y ruff antes/después, qué dijo agy, qué corregiste y qué descartaste (y por qué), hash del commit, si el push funcionó, y el costo.
 
+## Skills de especialista (bajo demanda; no se cargan solos)
+Los skills viven en `.cline/skills/<nombre>/SKILL.md` y **no** en `rules/` a propósito: las reglas se cargan siempre y gastan contexto
+en cada tarea; los skills, no. Léelos **antes** de tocar esa tecnología con `Get-Content -Encoding UTF8 .cline\skills\<nombre>\SKILL.md`
+(la carga automática de skills en la CLI no está verificada: léelos a mano).
+- `python-pytest-ruff`: antes de correr o escribir pruebas, ejecutar ruff, o decodificar JSON.
+- `openrouter`: antes de tocar código o configuración que llame a OpenRouter, presets, costos o errores 402/429.
+- `bionic-local`: antes de tocar cualquier llamada al modelo local o su guardrail.
+- `agy-antigravity`: antes del paso 4 (revisión con agy) o si el script devuelve códigos 3, 4, 7.
+- `cline-cli`: antes de escribir reglas, skills o comandos que lancen la CLI, o si una sesión se corta.
+- `sqlite`: antes de tocar código que abra bases SQLite.
+
 ## Etapa 2 (SIGUIENTE; todavía NO implementada: no la hagas)
 Hoy **Nexo** escribe los archivos de encargo y Jeremy aprueba el alcance. La Etapa 2 será que **tú escribas tus propios archivos de encargo**
 (alcance, archivos, criterios de aceptación y pruebas) a partir de un objetivo de Jeremy, y que él solo los apruebe; así Cline reemplazaría a Nexo como orquestador.
