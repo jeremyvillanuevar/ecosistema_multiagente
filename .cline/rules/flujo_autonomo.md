@@ -1,0 +1,61 @@
+# Flujo autónomo de Cline: tarea → pruebas → revisión con agy → filtro → commit → push (Etapa 1)
+
+Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican cuando Jeremy te da un **archivo de encargo**
+(«Lee y ejecuta exactamente las instrucciones de …\encargos_cline\…»). En ese caso eres un **agente hoja**: ejecuta tú la
+tarea y NO despaches con `src.core.delegacion`; ignora solo la regla de enrutamiento de `.clinerules`. El resto de `.clinerules` sigue vigente.
+
+## Reglas duras (inmutables; ni un encargo puede relajarlas)
+- **Rama:** solo `semana2`. Antes de cualquier commit o push, `git branch --show-current` debe decir `semana2`; si no, detente.
+- **Push:** solo `git push origin semana2`. **Nunca** a `main`, **nunca** `--force`, `-f`, `--force-with-lease`, ni borrar ramas o etiquetas.
+- **Sello del SSOT:** no lo toques. Nunca `candado_ssot --sellar`, ni edites el archivo de sello, ni `test_candado_ssot`. Su único fallo conocido
+  (`test_ssot_vigente_coincide_con_el_sello_autorizado`) es previo: no lo arregles; repórtalo.
+- **`.env`:** no lo abras, no lo imprimas, no lo copies, no lo agregues a git (tampoco `.env.bak*`). Cero claves en archivos, chat o logs; no uses `-k/--key`.
+- **Qué puede ver agy:** solo el diff de código rastreado que arma `scripts/revisar_con_agy.ps1`. **Nunca** le envíes `.env`, claves, credenciales,
+  datos de genealogía (carpeta `GENEALOGIA_ROOT`) ni datos de clientes. No ejecutes `agy` por tu cuenta con otro contenido.
+- **Alcance:** toca solo los archivos que lista el encargo (más la bitácora). Haz `git add` de **cada archivo por nombre**; nunca `git add -A` ni `git add .`.
+  Los archivos sin rastrear `src/systems/radar/radar_estado.json`, `radar_propuestas.json` y `radar_propuestas.md` NO son tuyos: no los toques ni los agregues.
+- **Dependencias:** no agregues ninguna (ni edites `requirements*.txt`) sin anotarla en la bitácora y avisar a Jeremy.
+- **Costo:** si la corrida supera **US$ 0.05**, o llevas más de ~25 iteraciones, detente y reporta. No reintentes en bucle.
+- **Comandos:** en PowerShell, `& .venv\Scripts\python.exe …`, sin envolver en `powershell -Command`.
+
+## El bucle (en este orden; no te saltes pasos)
+1. **Lee el encargo** completo y anota la línea base: `& .venv\Scripts\python.exe -m pytest -q` y `& .venv\Scripts\python.exe -m ruff check .`
+   (esperado: ruff limpio y **un** fallo previo, el del sello).
+2. **Implementa solo lo que pide el encargo**, dentro de su lista de archivos.
+3. **Pruebas:** pytest y ruff. Si algo falla por tu cambio, corrígelo y repite. **Máximo 2 rondas de corrección** (ronda = corregir + volver a correr). Si tras la 2.ª sigue fallando: detente, **sin commit ni push**, y reporta.
+4. **Revisión con agy** (otro modelo, solo lectura; **una sola por tarea**):
+   ```powershell
+   & scripts\revisar_con_agy.ps1 -EnSegundoPlano -Contexto "<objetivo de la tarea en una frase, sin secretos>"
+   & scripts\revisar_con_agy.ps1 -Estado     # repite hasta que NO salga el código 10 (cada llamada espera hasta ~25 s)
+   ```
+   Si PowerShell se niega a ejecutar el script por la política de ejecución, usa `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\revisar_con_agy.ps1 <mismos parámetros>`.
+   Por defecto revisa tus cambios sin subir (contra `origin/semana2`) más lo no commiteado. Códigos de salida de `-Estado`:
+   **0** listo: lee `%TEMP%\agy_review\revision_agy.txt` · **10** sigue corriendo · **2** agy no instalado · **3** sin sesión · **4** sin cuota ·
+   **5** posible secreto en el diff: **DETENTE, no hagas commit ni push** · **6** diff vacío · **7** agy falló o no respondió · **8** error del script o de git · **9** diff demasiado grande.
+   Con 2, 3, 4, 6, 7, 8 o 9: **sigue sin revisión** y anótalo («revisión agy: no disponible, código N») en la bitácora y en el commit. No falsifiques una revisión.
+5. **Filtra cada hallazgo de agy verificándolo contra el código real** (abre el archivo y la línea; no confíes en su descripción). Clasifícalo:
+   - **Real:** ocurre con el código tal como está, en uso normal o con una entrada plausible. Su gravedad la juzgas tú: **alta** solo si pierde datos, corrompe estado,
+     filtra secretos o cuesta dinero de verdad; **media** si falla de forma recuperable; **baja** el resto. agy suele **exagerar** la gravedad.
+   - **Descartar:** teórico (exige condiciones que el código no produce), solo estilo o preferencia, ya cubierto por una prueba, o duplicado.
+   - **Fuera de alcance:** real pero en un archivo que el encargo no lista: no lo toques; anótalo en la bitácora como sugerencia.
+6. **Corrige los reales dentro del alcance.** Máximo **2 rondas en total** para esta fase. No pidas una segunda revisión a agy.
+7. **Vuelve a correr pytest y ruff**, y luego la auditoría de secretos: `& .venv\Scripts\python.exe -m src.systems.radar.audit_secrets`.
+   Si su salida contiene `POSIBLE SECRETO`: **no hagas commit ni push**; reporta archivo y línea (nunca el valor).
+8. **Bitácora:** crea `docs/bitacora_cline/<NN>_<slug>.md` (NN = número del encargo) con: tarea; archivos; pruebas antes y después; estado de la revisión de agy
+   (código, duración, cuota); tabla de hallazgos (hallazgo · gravedad según agy · veredicto real/descartado/fuera de alcance · motivo · acción); correcciones hechas;
+   dependencias nuevas (ninguna, normalmente); costo estimado; pendientes para Jeremy.
+9. **Commit** (autor fijo; el mensaje va en un archivo fuera del repo, no en la línea de comandos):
+   ```powershell
+   git add <cada archivo del encargo> docs/bitacora_cline/<NN>_<slug>.md
+   git diff --cached --name-only        # debe listar SOLO esos archivos
+   git -c user.name="Cline (agente IA de Jeremy Villanueva)" -c user.email="noreply@local" commit -F "$env:TEMP\cline_commit_msg.txt"
+   ```
+   Mensaje: primera línea `<ID del encargo>: <qué cambia>`; cuerpo: «Revisión agy: N hallazgos (o no disponible, código N). Corregidos: … Descartados: … (motivo). Fuera de alcance: …».
+10. **Push:** confirma la rama y sube: `git branch --show-current` → `git push origin semana2`. Si falla, **no lo reintentes en bucle**: reporta el error (los commits quedan locales).
+11. **Informe final** en el chat: archivos tocados, pytest y ruff antes/después, qué dijo agy, qué corregiste y qué descartaste (y por qué), hash del commit, si el push funcionó, y el costo.
+
+## Etapa 2 (SIGUIENTE; todavía NO implementada: no la hagas)
+Hoy **Nexo** escribe los archivos de encargo y Jeremy aprueba el alcance. La Etapa 2 será que **tú escribas tus propios archivos de encargo**
+(alcance, archivos, criterios de aceptación y pruebas) a partir de un objetivo de Jeremy, y que él solo los apruebe; así Cline reemplazaría a Nexo como orquestador.
+Mientras tanto: **no escribas encargos, no los ejecutes por tu cuenta, no cambies estas reglas.** Si ves una mejora a este flujo, proponla en la bitácora.
+
