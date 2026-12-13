@@ -18,6 +18,9 @@ from src.systems.radar import etapa1_curador_bionic as e1
 from src.systems.radar import notificador_telegram
 from src.systems.radar.etapa1_curador_bionic import obtener_noticias_rss
 
+# Clave falsa por variable: un literal tras `api_key=` dispararia el detector de secretos (S2.2).
+CLAVE_FALSA = "clave-falsa-de-prueba"
+
 
 @pytest.fixture
 def temp_db(monkeypatch):
@@ -119,15 +122,33 @@ def test_rss_trae_resumen_desde_summary_o_content():
 def test_evaluar_manda_el_resumen_al_modelo(monkeypatch):
     capturado = {}
 
-    def falso(messages, model, timeout):
+    def falso_chat(messages, *, api_key, max_tokens, modelo=None, timeout=60):
         capturado["messages"] = messages
-        return {"content": '{"capa": "AGENTE", "relevante": true, "razon_corta": "ok"}'}
+        capturado["modelo"] = modelo
+        capturado["max_tokens"] = max_tokens
+        return (
+            '{"capa": "AGENTE", "relevante": true, "razon_corta": "ok"}',
+            {"prompt_tokens": 10, "completion_tokens": 5},
+            0.0001,
+        )
 
-    monkeypatch.setattr(e1, "llamar_bionic_seguro", falso)
-    e1.evaluar_con_bionic("SKILL", "Cline 4.0", "Agrega modo plan y baja el precio")
+    monkeypatch.setattr(e1.cliente_openrouter, "chat", falso_chat)
+    veredicto, usage, costo = e1.evaluar_item(
+        "SKILL", "Cline 4.0", "Agrega modo plan y baja el precio",
+        api_key=CLAVE_FALSA, modelo="@preset/ejecutor-cohere-fp8", max_tokens=300,
+    )
+    assert veredicto is not None and veredicto.relevante is True
+    assert usage["prompt_tokens"] == 10 and costo == 0.0001
+    assert capturado["modelo"] == "@preset/ejecutor-cohere-fp8"
+    assert capturado["max_tokens"] == 300
     assert capturado["messages"][0]["role"] == "system"  # el prefijo estable va primero
+    assert "SKILL" in capturado["messages"][0]["content"]
+    assert capturado["messages"][1]["role"] == "user"
     assert "Agrega modo plan y baja el precio" in capturado["messages"][1]["content"]
-    e1.evaluar_con_bionic("SKILL", "Cline 4.0", "")
+    e1.evaluar_item(
+        "SKILL", "Cline 4.0", "",
+        api_key=CLAVE_FALSA, modelo="@preset/ejecutor-cohere-fp8", max_tokens=300,
+    )
     assert "no trajo resumen" in capturado["messages"][1]["content"]
 
 
@@ -143,10 +164,17 @@ def test_curador_guarda_el_resumen_en_radar_vistos(tmp_path, monkeypatch):
         e1, "obtener_noticias_rss",
         lambda *_a, **_k: [{"titulo": "T", "url": "http://t", "resumen": "contenido real"}],
     )
+    monkeypatch.setenv("OPENROUTER_API_KEY", "clave-falsa-de-prueba")
     monkeypatch.setattr(
-        e1, "evaluar_con_bionic",
-        lambda skill, titulo, resumen="": e1.VeredictoRadar(capa="AGENTE", relevante=True, razon_corta="ok"),
+        e1, "evaluar_item",
+        lambda skill, titulo, resumen="", *, api_key, modelo, max_tokens: (
+            e1.VeredictoRadar(capa="AGENTE", relevante=True, razon_corta="ok"),
+            {"prompt_tokens": 10, "completion_tokens": 5},
+            0.0001,
+        ),
     )
-    e1.main()
+    resumen_corrida = e1.main()
+    assert resumen_corrida["relevantes"] == 1
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT resumen FROM radar_vistos").fetchone()[0] == "contenido real"
+

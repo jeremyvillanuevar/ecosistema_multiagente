@@ -7,3 +7,4 @@
 - `13_humo_delegacion.md` — Bitácora — Encargo 13 (S2.9): índice de bitácoras y prueba de humo del camino de delegación
 - `14_renombre_ssot_preset.md` — Bitácora — Encargo 14 (S2.10): renombre de roles en el SSOT, fusión del auditor y paso al preset
 - `15_aislamiento_hijo_gitignore_textos.md` — Bitácora — Encargo 15 (S2.11): aislamiento del hijo (directorio de trabajo explícito), .gitignore de radar_* y textos del sello
+- `16_radar_etapa1_deepseek.md` — Bitácora — Encargo 16 (S2.12): etapa 1 del radar sale de Bionic y pasa a DeepSeek V4.1 Flash (OpenRouter), tope compartido y salida con error

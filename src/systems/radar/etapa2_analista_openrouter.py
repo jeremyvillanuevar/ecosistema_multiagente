@@ -19,8 +19,10 @@ load_dotenv()
 # Add project root to sys.path to import drive.shared.modules
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-def run_analyst(_=None):
-    process_radar()
+def run_analyst(data=None):
+    # El tope de US$ 0.05 es compartido con la etapa 1: arranca con lo que ya gasto el curador.
+    gasto_inicial = (data or {}).get("gasto_usd", 0.0)
+    process_radar(gasto_inicial)
     bus.publish("ANALISIS_FINALIZADO", {"status": "success"})
 
 # Suscripción al evento
@@ -100,7 +102,7 @@ def save_report(slug, content):
         f.write(content)
     return filename
 
-def process_radar():
+def process_radar(gasto_inicial: float = 0.0):
     run_security_audit() # Ejecutar auditoría antes de procesar
 
     if not DB_PATH.exists():
@@ -131,8 +133,8 @@ def process_radar():
 
     config = cliente_openrouter.cargar_config()
     model = cliente_openrouter.modelo_analista()
-    tope = config["analista"]["tope_usd_por_corrida"]
-    gasto_corrida = 0.0
+    tope = config["tope_usd_por_corrida"]
+    gasto_corrida = float(gasto_inicial or 0.0)  # tope COMPARTIDO con la etapa 1
 
     for url_hash, titulo, url, resumen in rows:
         if gasto_corrida >= tope:

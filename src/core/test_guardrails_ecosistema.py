@@ -18,6 +18,10 @@ def test_auditoria_estatica_radar():
         content = f.read()
     assert "google/" not in content
     assert "gemini" not in content
+    # S2.12: la etapa 1 ya no habla con Bionic; usa el cliente de OpenRouter.
+    assert "qwen2.5-coder-7b-instruct" not in content
+    assert "llamar_bionic_seguro" not in content
+    assert "cliente_openrouter" in content
 
 def test_auditoria_estatica_genealogia():
     path = "src/systems/genealogia/grafo_genealogia.py"
