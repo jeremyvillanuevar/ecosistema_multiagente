@@ -6,6 +6,9 @@ import sqlite3
 COLUMNAS_RADAR_VISTOS = {
     "analizado": "INTEGER DEFAULT 0",
     "resumen": "TEXT DEFAULT ''",
+    # Anulable y SIN DEFAULT: NULL = pendiente de avisar por Telegram; al enviar se guarda
+    # la fecha/hora de Lima en texto ISO (S2.14, evita avisos duplicados en cada corrida).
+    "notificado": "TEXT",
 }
 
 

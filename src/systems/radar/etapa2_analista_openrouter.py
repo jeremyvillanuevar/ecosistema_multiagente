@@ -102,6 +102,25 @@ def save_report(slug, content):
         f.write(content)
     return filename
 
+def _kwargs_modelo(config: dict) -> dict:
+    """`extra` con el razonamiento del analista solo si la config lo define (si falta, no se manda)."""
+    analista = config.get("analista") or {}
+    if "reasoning" not in analista:
+        return {}
+    return {"extra": {"reasoning": analista["reasoning"]}}
+
+
+def _avisar_salida_vacia(titulo: str, usage: dict) -> None:
+    """La llamada se pago pero no hubo informe: se registra para poder diagnosticarlo. Nunca la clave."""
+    detalles = usage.get("completion_tokens_details") or {}
+    razonamiento = detalles.get("reasoning_tokens", usage.get("reasoning_tokens"))
+    logger.warning(
+        f"Salida vacia del analista para '{titulo}': no se guarda reporte ni se marca analizado "
+        f"(se reintenta la proxima corrida); completion_tokens={usage.get('completion_tokens')}, "
+        f"reasoning_tokens={razonamiento}"
+    )
+
+
 def process_radar(gasto_inicial: float = 0.0):
     run_security_audit() # Ejecutar auditoría antes de procesar
 
@@ -156,19 +175,27 @@ def process_radar(gasto_inicial: float = 0.0):
                 api_key=api_key,
                 max_tokens=config["analista"]["max_tokens"],
                 modelo=model,
+                **_kwargs_modelo(config),
             )
         except RuntimeError as e:
             logger.error(f"Error API: {e}")
             continue
 
         gasto_corrida += costo
-        save_report(slug_seguro(titulo), armar_reporte(titulo, url, True, model, content))
-        cursor.execute("UPDATE radar_vistos SET analizado = 1 WHERE url_hash = ?", (url_hash,))
+        # La llamada se pago: el costo se registra siempre, haya informe o no.
         cursor.execute(
             "INSERT INTO finops_log (timestamp_lima, sistema, agente, modelo, tokens_in, tokens_out, costo_usd) "
             "VALUES (CURRENT_TIMESTAMP, 'radar', 'analista', ?, ?, ?, ?)",
             (model, usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0), costo),
         )
+        if not (content or "").strip():
+            # Sin texto no hay informe: no se guarda ni se marca analizado (se reintenta despues).
+            conn.commit()
+            _avisar_salida_vacia(titulo, usage)
+            continue
+
+        save_report(slug_seguro(titulo), armar_reporte(titulo, url, True, model, content))
+        cursor.execute("UPDATE radar_vistos SET analizado = 1 WHERE url_hash = ?", (url_hash,))
         conn.commit()
         logger.info(f"Analizado: {titulo}")
 

@@ -195,3 +195,40 @@ def test_slug_seguro_para_windows():
 def test_el_analista_no_usa_modelo_ni_precios_fijos_en_el_codigo():
     codigo = Path(cliente_openrouter.__file__).with_name("etapa2_analista_openrouter.py").read_text(encoding="utf-8")
     assert "gpt-4o-mini" not in codigo and "0.00000015" not in codigo
+
+
+# --- S2.14: razonamiento apagado y salida vacía que no se guarda ---
+
+
+def test_process_radar_manda_extra_con_el_razonamiento_apagado(temp_db, monkeypatch):
+    db_path, _conn = temp_db
+    capturado = {}
+
+    def falso_chat(messages, *, api_key, max_tokens, modelo=None, extra=None):
+        capturado["extra"] = extra
+        capturado["max_tokens"] = max_tokens
+        return "Informe", {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0001}, 0.0001
+
+    monkeypatch.setattr(cliente_openrouter, "chat", falso_chat)
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.DB_PATH", db_path)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.REPORT_DIR", db_path.parent / "reportes")
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.run_security_audit", lambda: None)
+
+    process_radar()
+
+    assert capturado["extra"] == {"reasoning": {"enabled": False}}
+    assert capturado["max_tokens"] == 900
+
+
+def test_respuesta_vacia_no_guarda_reporte_ni_marca_analizado_pero_si_registra_el_costo(temp_db, monkeypatch):
+    db_path, conn = temp_db
+    llamadas = _preparar(monkeypatch, db_path, [_ok("   \n  ", cost=0.0003, ct=900)])
+
+    process_radar()
+
+    assert len(llamadas) == 1  # la llamada se hizo y se pagó
+    assert list((db_path.parent / "reportes").glob("*.md")) == []
+    assert conn.execute("SELECT analizado FROM radar_vistos WHERE url_hash = 'hash1'").fetchone()[0] == 0
+    assert conn.execute("SELECT costo_usd FROM finops_log").fetchone()[0] == 0.0003
+
