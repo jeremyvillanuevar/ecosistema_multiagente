@@ -1,5 +1,7 @@
 import hashlib
+import html
 import json
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from src.core.event_bus import bus
 from src.core.guardrails_llm import llamar_bionic_seguro
+from src.systems.radar.esquema import asegurar_columnas
 
 load_dotenv()
 
@@ -33,20 +36,46 @@ class VeredictoRadar(BaseModel):
 def cargar_skill() -> str:
     return SKILL_PATH.read_text(encoding="utf-8")
 
+MAX_CHARS_RESUMEN = 1500  # ~400 tokens: suficiente para juzgar y barato en el analista
+
+
+def limpiar_resumen(texto: str, maximo: int = MAX_CHARS_RESUMEN) -> str:
+    """HTML del feed -> texto plano, espacios colapsados y recortado a `maximo` caracteres."""
+    sin_etiquetas = re.sub(r"<[^>]+>", " ", texto)
+    plano = re.sub(r"\s+", " ", html.unescape(sin_etiquetas)).strip()
+    return plano[:maximo]
+
+
+def _resumen_de_entrada(entrada) -> str:
+    """Contenido que trae el feed (summary o content). Cadena vacia si no hay: nunca inventar."""
+    crudo = getattr(entrada, "summary", "")
+    if not isinstance(crudo, str) or not crudo.strip():
+        contenido = getattr(entrada, "content", None)
+        crudo = ""
+        if isinstance(contenido, list) and contenido:
+            valor = contenido[0].get("value", "") if hasattr(contenido[0], "get") else ""
+            crudo = valor if isinstance(valor, str) else ""
+    return limpiar_resumen(crudo) if crudo else ""
+
+
 def obtener_noticias_rss(url_feed: str, limite: int = 3) -> list[dict]:
     feed = feedparser.parse(url_feed)
     entries = []
     # No filtering by keyword anymore, we trust the feeds provided
     for e in feed.entries[:limite]:
-        entries.append({"titulo": e.title, "url": e.link})
+        entries.append({"titulo": e.title, "url": e.link, "resumen": _resumen_de_entrada(e)})
     return entries
 
 MAX_ITEMS_POR_CORRIDA = 8
 
-def evaluar_con_bionic(skill_md: str, titulo: str) -> VeredictoRadar:
+def evaluar_con_bionic(skill_md: str, titulo: str, resumen: str = "") -> VeredictoRadar:
     messages = [
         {"role": "system", "content": f"Sigue estrictamente este skill:\n{skill_md}"},
-        {"role": "user", "content": f"Evalúa este lanzamiento técnico: {titulo}. Es relevante en el contexto de herramientas tipo Cline, Cline Desktop, OpenCode o alternativas similares?"}
+        {"role": "user", "content": (
+            f"Evalúa este lanzamiento técnico: {titulo}.\n"
+            f"Resumen del feed: {resumen or '(el feed no trajo resumen)'}\n"
+            "Es relevante en el contexto de herramientas tipo Cline, Cline Desktop, OpenCode o alternativas similares?"
+        )}
     ]
     resp = llamar_bionic_seguro(messages, model="qwen2.5-coder-7b-instruct", timeout=60)
     return VeredictoRadar.model_validate_json(resp["content"])
@@ -62,6 +91,7 @@ def main() -> None:
 
     processed_count = 0
     with sqlite3.connect(DB_PATH) as conn:
+        asegurar_columnas(conn)
         for feed_url in rss_sources:
             try:
                 noticias = obtener_noticias_rss(feed_url, limite=3)
@@ -74,11 +104,11 @@ def main() -> None:
                     if ya_existe:
                         continue
 
-                    veredicto = evaluar_con_bionic(skill_md, item["titulo"])
+                    veredicto = evaluar_con_bionic(skill_md, item["titulo"], item.get("resumen", ""))
                     if veredicto.relevante:
                         conn.execute(
-                            "INSERT INTO radar_vistos (url_hash, url, titulo, relevante, fecha_proceso) VALUES (?, ?, ?, ?, ?)",
-                            (url_hash, item["url"], item["titulo"], int(veredicto.relevante), ahora_lima)
+                            "INSERT INTO radar_vistos (url_hash, url, titulo, relevante, fecha_proceso, resumen) VALUES (?, ?, ?, ?, ?, ?)",
+                            (url_hash, item["url"], item["titulo"], int(veredicto.relevante), ahora_lima, item.get("resumen", ""))
                         )
                         conn.execute(
                             "INSERT INTO finops_log (timestamp_lima, sistema, agente, modelo, tokens_in, tokens_out, costo_usd) VALUES (?, ?, ?, ?, ?, ?, ?)",
