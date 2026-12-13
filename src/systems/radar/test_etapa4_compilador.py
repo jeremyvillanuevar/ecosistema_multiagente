@@ -127,3 +127,91 @@ def test_sin_clave_falla_antes_de_llamar_al_modelo(radar, monkeypatch):
         e4.proponer(chat=_chat("[]", registro=llamadas), hoy="2026-12-12")
     assert llamadas == []
 
+
+# ---- S2.6 (piloto del flujo autonomo): robustez de la etapa 4 ----
+def _leer(ruta):
+    return json.loads(ruta.read_text(encoding="utf-8"))
+
+
+def test_parsear_deltas_tolera_corchetes_antes_del_json():
+    texto = "Segun [1] y [LangGraph](http://x) propongo:\n```json\n" + json.dumps(DELTA) + "\n```"
+    validos, errores = e4.parsear_deltas(texto)
+    assert len(validos) == 1 and errores == []
+
+
+def test_extraer_arreglo_vacio_ilegible_y_solo_corchetes_sueltos():
+    assert e4.parsear_deltas("Nada que cambiar: []") == ([], [])
+    assert e4.extraer_arreglo("[1, 2] y luego []") == []
+    assert e4.extraer_arreglo("no hay nada") is None
+    validos, errores = e4.parsear_deltas("[Nota] sin json")
+    assert validos == [] and errores
+
+
+def test_si_chat_falla_se_conserva_lo_ya_procesado(radar):
+    (radar / "reportes" / "1.md").write_text(REPORTE_OK, encoding="utf-8")
+    (radar / "reportes" / "2.md").write_text(REPORTE_OK.replace("1.3", "1.4"), encoding="utf-8")
+    llamadas = []
+
+    def chat_que_falla(messages, *, api_key, max_tokens):
+        llamadas.append(1)
+        if len(llamadas) == 2:
+            raise ConnectionError("sin red")
+        return json.dumps(DELTA), {}, 0.0003
+
+    with pytest.raises(ConnectionError):
+        e4.proponer(chat=chat_que_falla, hoy="2026-12-12")
+    estado = _leer(radar / "estado.json")
+    assert estado["reportes"]["1.md"]["resultado"] == "leido" and "2.md" not in estado["reportes"]
+    assert len(_leer(radar / "prop.json")) == 1
+    segunda = []
+    e4.proponer(chat=_chat("[]", registro=segunda), hoy="2026-12-12")
+    assert len(segunda) == 1  # solo el reporte que fallo; el primero no se vuelve a pagar
+
+
+def test_sin_clave_conserva_lo_omitido(radar, monkeypatch):
+    (radar / "reportes" / "a_legado.md").write_text("Texto sin cabecera", encoding="utf-8")
+    (radar / "reportes" / "b.md").write_text(REPORTE_OK, encoding="utf-8")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
+        e4.proponer(chat=_chat("[]"), hoy="2026-12-12")
+    assert _leer(radar / "estado.json")["reportes"]["a_legado.md"]["resultado"] == "omitido"
+
+
+def test_respuesta_ilegible_se_reintenta_hasta_el_limite(radar):
+    (radar / "reportes" / "r.md").write_text(REPORTE_OK, encoding="utf-8")
+    llamadas = []
+    for intento in range(1, e4.MAX_INTENTOS + 1):
+        res = e4.proponer(chat=_chat("no es json", registro=llamadas), hoy="2026-12-12")
+        info = _leer(radar / "estado.json")["reportes"]["r.md"]
+        assert info["resultado"] == "error" and info["intentos"] == intento
+        assert res["propuestas"] == 0 and res["errores"]
+    e4.proponer(chat=_chat("no es json", registro=llamadas), hoy="2026-12-12")
+    assert len(llamadas) == e4.MAX_INTENTOS  # al llegar al limite deja de reintentar (y de cobrar)
+
+
+def test_ilegible_y_luego_legible_queda_leido_con_el_conteo_real(radar):
+    (radar / "reportes" / "r.md").write_text(REPORTE_OK, encoding="utf-8")
+    e4.proponer(chat=_chat("no es json"), hoy="2026-12-12")
+    invalido = {"tipo": "cambio_estado", "tecnologia": "Nada", "estado": "Adoptado", "razon": "x"}
+    res = e4.proponer(chat=_chat(json.dumps(DELTA + [invalido])), hoy="2026-12-12")
+    info = _leer(radar / "estado.json")["reportes"]["r.md"]
+    assert res["propuestas"] == 1 and info["resultado"] == "leido"
+    assert info["propuestas"] == 1  # cuenta solo las que pasaron validar_delta (no len(deltas))
+
+
+def test_arreglo_vacio_solo_cuenta_si_es_json_suelto():
+    # JSON truncado por MAX_TOKENS: el [] de un campo no es la respuesta del modelo
+    assert e4.extraer_arreglo('```json\n[{"tipo": "cambio_estado", "campo": []') is None
+    assert e4.extraer_arreglo('["ver []"]') is None  # [] dentro de una cadena
+    assert e4.extraer_arreglo("Checklist:\n- [ ] pendiente") is None  # checklist Markdown
+    assert e4.extraer_arreglo("Nada que cambiar:\n[]") == []  # [] suelto si es legible
+
+
+def test_ilegible_no_cuenta_como_leido_en_el_resumen(radar):
+    (radar / "reportes" / "r.md").write_text(REPORTE_OK, encoding="utf-8")
+    res = e4.proponer(chat=_chat("no es json"), hoy="2026-12-12")
+    assert (res["leidos"], res["propuestas"]) == (0, 0) and res["errores"]
+    assert _leer(radar / "estado.json")["reportes"]["r.md"]["resultado"] == "error"
+    res = e4.proponer(chat=_chat("[]"), hoy="2026-12-12")
+    assert (res["leidos"], res["propuestas"]) == (1, 0)
+

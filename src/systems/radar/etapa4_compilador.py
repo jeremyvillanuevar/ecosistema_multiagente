@@ -42,6 +42,7 @@ MAX_REPORTES_POR_CORRIDA = 5
 MAX_CHARS_REPORTE = 6000
 MAX_TOKENS = 1200
 TOPE_USD_POR_CORRIDA = 0.05
+MAX_INTENTOS = 3  # respuestas ilegibles del modelo: se reintenta el reporte hasta este numero de veces
 _CABECERA_HISTORIAL = (
     "# HISTORIAL DEL RADAR TECNOLÓGICO\n*Filas reemplazadas por la etapa 4. Solo se agrega; no se borra.*\n\n"
     "| Fecha | Reporte | Tipo | Razón | Fila anterior |\n| :--- | :--- | :--- | :--- | :--- |\n"
@@ -90,7 +91,9 @@ def reportes_nuevos(estado: dict) -> list[Path]:
         if p.stat().st_size == 0:
             continue
         sha = hashlib.sha256(p.read_bytes()).hexdigest()
-        if vistos.get(p.name, {}).get("sha") != sha:
+        previo = vistos.get(p.name, {})
+        reintentar = previo.get("resultado") == "error" and previo.get("intentos", 0) < MAX_INTENTOS
+        if previo.get("sha") != sha or reintentar:
             out.append(p)
     return out
 
@@ -102,22 +105,72 @@ def construir_mensajes(tabla_md: str, reporte: str) -> list[dict]:
     ]
 
 
-def parsear_deltas(texto: str) -> tuple[list[Delta], list[str]]:
-    """Extrae el primer arreglo JSON de la respuesta. Devuelve (validos, errores); nunca lanza."""
-    inicio = texto.find("[")
-    if inicio < 0:
-        return [], ["la respuesta no contiene un arreglo JSON"]
-    try:
-        crudos, _ = json.JSONDecoder().raw_decode(texto[inicio:])
-    except json.JSONDecodeError as e:
-        return [], [f"JSON invalido: {e.msg}"]
+def _dentro_de_estructura(texto: str, pos: int) -> bool:
+    """True si pos cae dentro de un arreglo/objeto JSON abierto o de una cadena.
+
+    Sirve para no confundir el [] de un JSON truncado ('[{"x": []') ni un [] dentro de una
+    cadena ('["ver []"]') con un arreglo vacio de verdad. Ignora los corchetes de las cadenas.
+    """
+    hondo, en_cadena, escape = 0, False, False
+    for c in texto[:pos]:
+        if en_cadena:
+            if escape:
+                escape = False
+            elif c == "\\":
+                escape = True
+            elif c == '"':
+                en_cadena = False
+        elif c == '"':
+            en_cadena = True
+        elif c in "[{":
+            hondo += 1
+        elif c in "]}":
+            hondo = max(0, hondo - 1)
+    return en_cadena or hondo > 0
+
+
+def extraer_arreglo(texto: str) -> list | None:
+    """Primer arreglo JSON de objetos de la respuesta (o [] si solo hay arreglos vacios).
+
+    Tolera texto antes del JSON, incluso con corchetes ([1], [enlace](url)) o bloques de codigo.
+    Un [] solo cuenta si es un arreglo JSON suelto: no el "- [ ]" de un checklist Markdown, ni el
+    interior de una cadena o de un JSON truncado. None si no hay ningun arreglo utilizable (ilegible).
+    """
+    decoder = json.JSONDecoder()
+    vacio = None
+    pos = texto.find("[")
+    while pos >= 0:
+        try:
+            crudo, fin = decoder.raw_decode(texto, pos)
+        except json.JSONDecodeError:
+            crudo, fin = None, None
+        if isinstance(crudo, list) and all(isinstance(x, dict) for x in crudo):
+            if crudo:
+                return crudo
+            # [] vacio de verdad (exacto y suelto); "[\n]" tambien es legible, pero ante la duda se
+            # prefiere reintentar el reporte antes que darlo por leido sin haberlo entendido.
+            if texto[pos:fin] == "[]" and vacio is None and not _dentro_de_estructura(texto, pos):
+                vacio = crudo
+        pos = texto.find("[", fin if fin is not None else pos + 1)  # no escanear dentro de lo ya decodificado
+    return vacio
+
+
+def deltas_validos(crudos: list) -> tuple[list[Delta], list[str]]:
     validos, errores = [], []
-    for i, crudo in enumerate(crudos if isinstance(crudos, list) else []):
+    for i, crudo in enumerate(crudos):
         try:
             validos.append(Delta.model_validate(crudo))
         except ValidationError as e:
             errores.append(f"delta {i}: {e.errors()[0]['msg']}")
     return validos, errores
+
+
+def parsear_deltas(texto: str) -> tuple[list[Delta], list[str]]:
+    """Extrae el arreglo JSON de la respuesta. Devuelve (validos, errores); nunca lanza."""
+    crudos = extraer_arreglo(texto)
+    if crudos is None:
+        return [], ["la respuesta no contiene un arreglo JSON valido"]
+    return deltas_validos(crudos)
 
 
 def proponer(chat=cliente_openrouter.chat, hoy: str | None = None) -> dict:
@@ -127,38 +180,49 @@ def proponer(chat=cliente_openrouter.chat, hoy: str | None = None) -> dict:
     propuestas = _leer_json(PROPUESTAS_JSON, [])
     tabla_md = TABLA_MD.read_text(encoding="utf-8")
     resumen = {"leidos": 0, "omitidos": 0, "propuestas": 0, "errores": [], "costo_usd": 0.0}
-    for ruta in reportes_nuevos(estado)[:MAX_REPORTES_POR_CORRIDA]:
-        texto = ruta.read_text(encoding="utf-8")
-        marca = {"sha": hashlib.sha256(ruta.read_bytes()).hexdigest()}  # bytes: igual que reportes_nuevos (CRLF)
-        cab = cabecera_reporte(texto)
-        if cab is None or cab.get("estado_fuente") != "verificado":
-            estado["reportes"][ruta.name] = {**marca, "resultado": "omitido"}  # legado o sin fuente
-            resumen["omitidos"] += 1
-            continue
-        if resumen["costo_usd"] >= TOPE_USD_POR_CORRIDA:
-            break  # queda sin marcar: se lee en la proxima corrida
-        if not api_key:
-            raise RuntimeError("OPENROUTER_API_KEY no encontrada (va en .env, nunca en el chat)")
-        salida, _uso, costo = chat(construir_mensajes(tabla_md, texto), api_key=api_key, max_tokens=MAX_TOKENS)
-        resumen["costo_usd"] += costo
-        resumen["leidos"] += 1
-        deltas, errores = parsear_deltas(salida)
-        tabla = leer_tabla(tabla_md)
-        for d in deltas:
-            try:
-                validar_delta(d, tabla)
-            except ValueError as e:
-                errores.append(f"{d.tecnologia}: {e}")
+    try:
+        for ruta in reportes_nuevos(estado)[:MAX_REPORTES_POR_CORRIDA]:
+            texto = ruta.read_text(encoding="utf-8")
+            marca = {"sha": hashlib.sha256(ruta.read_bytes()).hexdigest()}  # bytes: igual que reportes_nuevos (CRLF)
+            cab = cabecera_reporte(texto)
+            if cab is None or cab.get("estado_fuente") != "verificado":
+                estado["reportes"][ruta.name] = {**marca, "resultado": "omitido"}  # legado o sin fuente
+                resumen["omitidos"] += 1
                 continue
-            n = sum(1 for p in propuestas if p["id"].startswith(f"P-{hoy.replace('-', '')}")) + 1
-            propuestas.append({"id": f"P-{hoy.replace('-', '')}-{n:03d}", "estado": "pendiente",
-                               "reporte": ruta.name, "fecha": hoy, "delta": d.model_dump()})
-            resumen["propuestas"] += 1
-        resumen["errores"] += [f"{ruta.name}: {e}" for e in errores]
-        estado["reportes"][ruta.name] = {**marca, "resultado": "leido", "propuestas": len(deltas)}
-    _escribir_json(ESTADO_JSON, estado)
-    _escribir_json(PROPUESTAS_JSON, propuestas)
-    PROPUESTAS_MD.write_text(renderizar(propuestas), encoding="utf-8")
+            if resumen["costo_usd"] >= TOPE_USD_POR_CORRIDA:
+                break  # queda sin marcar: se lee en la proxima corrida
+            if not api_key:
+                raise RuntimeError("OPENROUTER_API_KEY no encontrada (va en .env, nunca en el chat)")
+            salida, _uso, costo = chat(construir_mensajes(tabla_md, texto), api_key=api_key, max_tokens=MAX_TOKENS)
+            resumen["costo_usd"] += costo
+            crudos = extraer_arreglo(salida)
+            if crudos is None:  # ilegible: NO se marca como leido; se reintenta hasta MAX_INTENTOS
+                previo = estado["reportes"].get(ruta.name, {})
+                intentos = previo.get("intentos", 0) + 1 if previo.get("sha") == marca["sha"] else 1
+                estado["reportes"][ruta.name] = {**marca, "resultado": "error", "intentos": intentos}
+                resumen["errores"].append(f"{ruta.name}: respuesta ilegible (intento {intentos}/{MAX_INTENTOS})")
+                continue
+            deltas, errores = deltas_validos(crudos)
+            tabla = leer_tabla(tabla_md)
+            agregadas = 0
+            for d in deltas:
+                try:
+                    validar_delta(d, tabla)
+                except ValueError as e:
+                    errores.append(f"{d.tecnologia}: {e}")
+                    continue
+                n = sum(1 for p in propuestas if p["id"].startswith(f"P-{hoy.replace('-', '')}")) + 1
+                propuestas.append({"id": f"P-{hoy.replace('-', '')}-{n:03d}", "estado": "pendiente",
+                                   "reporte": ruta.name, "fecha": hoy, "delta": d.model_dump()})
+                agregadas += 1
+            resumen["propuestas"] += agregadas
+            resumen["errores"] += [f"{ruta.name}: {e}" for e in errores]
+            resumen["leidos"] += 1  # solo las respuestas legibles cuentan como leidas (igual que estado.json)
+            estado["reportes"][ruta.name] = {**marca, "resultado": "leido", "propuestas": agregadas}
+    finally:  # ante una falla (chat, clave) lo ya procesado y pagado no se pierde
+        _escribir_json(ESTADO_JSON, estado)
+        _escribir_json(PROPUESTAS_JSON, propuestas)
+        PROPUESTAS_MD.write_text(renderizar(propuestas), encoding="utf-8")
     return resumen
 
 
