@@ -9,7 +9,7 @@
 Rol: Especialista en Radar IA y Auditor de Calidad Transversal.
 
 ### Foco
-- Operación de `sys3_radar_ia/`.
+- Operación de `src/systems/radar/`.
 - QA Transversal: Exigir salida real de `src/core/qa_verificador.py` (evidencia) antes de emitir `APROBADO`.
 - Monitoreo de consumos (FinOps).
 - Reportes técnicos.
