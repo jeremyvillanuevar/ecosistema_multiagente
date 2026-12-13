@@ -1,8 +1,12 @@
 """S2.12: la etapa 1 del radar sale de Bionic y pasa a OpenRouter, con tope compartido y salida con error.
 
+S2.13: razonamiento apagado (el modelo gastaba todos los max_tokens razonando y devolvia content
+vacio), `response_format` con degradacion segura y registro de lo ilegible.
+
 Todo con monkeypatch: ninguna prueba usa red (ni OpenRouter, ni feeds, ni Telegram).
 """
 
+import logging
 import sqlite3
 
 import pytest
@@ -10,7 +14,7 @@ import pytest
 from src.core import init_db
 from src.core.event_bus import EventBus
 from src.systems.radar import cliente_openrouter, ejecutar_radar
-from src.systems.radar import etapa1_curador_bionic as e1
+from src.systems.radar import etapa1_curador as e1
 from src.systems.radar import etapa2_analista_openrouter as e2
 
 CLAVE_FALSA = "clave-falsa-de-prueba"
@@ -39,11 +43,19 @@ def _preparar_etapa1(monkeypatch, chat, *, feeds=("http://feed",), noticias=None
 
 
 def _chat_fijo(texto, costo=0.0001, usage=None):
-    """chat falso: registra cada llamada y devuelve (texto, usage, costo)."""
+    """chat falso: registra cada llamada (incluido `extra`) y devuelve (texto, usage, costo)."""
     llamadas = []
 
-    def falso(messages, *, api_key, max_tokens, modelo=None, timeout=60):
-        llamadas.append({"messages": messages, "api_key": api_key, "max_tokens": max_tokens, "modelo": modelo})
+    def falso(messages, *, api_key, max_tokens, modelo=None, timeout=60, extra=None):
+        llamadas.append(
+            {
+                "messages": messages,
+                "api_key": api_key,
+                "max_tokens": max_tokens,
+                "modelo": modelo,
+                "extra": extra,
+            }
+        )
         return texto, usage or {"prompt_tokens": 10, "completion_tokens": 5}, costo
 
     falso.llamadas = llamadas
@@ -69,7 +81,7 @@ def test_corte_por_tope_acumula_costo_y_registra_finops(db, monkeypatch):
     assert resumen["costo_usd"] == pytest.approx(0.06)
     assert resumen["evaluados"] == 2
     assert chat.llamadas[0]["modelo"] == MODELO_CONFIG
-    assert chat.llamadas[0]["max_tokens"] == 300
+    assert chat.llamadas[0]["max_tokens"] == 400
     assert chat.llamadas[0]["api_key"] == CLAVE_FALSA
     with sqlite3.connect(db) as conn:
         filas = conn.execute("SELECT agente, modelo, costo_usd FROM finops_log").fetchall()
@@ -168,4 +180,157 @@ def test_la_etapa2_arranca_con_el_gasto_de_la_etapa1(db, monkeypatch):
     assert chat.llamadas == []  # el tope ya se gasto en la etapa 1: no hay segunda llamada
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT analizado FROM radar_vistos").fetchone()[0] == 0
+
+
+
+# --- S2.13: razonamiento apagado, response_format con degradacion y registro de lo ilegible ---
+
+
+def test_parseo_tolerante_no_lanza_con_vacio_ni_none():
+    assert e1.parsear_veredicto("") is None
+    assert e1.parsear_veredicto("   \n ") is None
+    assert e1.parsear_veredicto(None) is None
+    assert e1.parsear_veredicto("```json\n\n```") is None
+    assert e1.parsear_veredicto("texto sin ningun objeto") is None
+    assert e1.parsear_veredicto(f"```\n{VEREDICTO_RELEVANTE}\n```") is not None
+
+
+def test_evaluar_item_manda_reasoning_y_response_format_de_la_config(monkeypatch):
+    chat = _chat_fijo(VEREDICTO_RELEVANTE)
+    monkeypatch.setattr(cliente_openrouter, "chat", chat)
+    curador_cfg = cliente_openrouter.cargar_config()["curador"]
+
+    veredicto, _usage, _costo = e1.evaluar_item(
+        "SKILL", "Item", "", api_key=CLAVE_FALSA, modelo=MODELO_CONFIG, max_tokens=400
+    )
+
+    assert veredicto is not None and veredicto.relevante is True
+    assert len(chat.llamadas) == 1
+    extra = chat.llamadas[0]["extra"]
+    assert extra["reasoning"] == {"enabled": False}
+    assert extra["reasoning"] == curador_cfg["reasoning"]
+    assert extra["response_format"] == {"type": "json_object"}
+    assert extra["response_format"] == curador_cfg["response_format"]
+
+
+def test_main_manda_reasoning_apagado_y_response_format(db, monkeypatch):
+    """El camino real (main -> evaluar_item -> chat) manda los parametros de config['curador']."""
+    chat = _chat_fijo(VEREDICTO_RELEVANTE)
+    _preparar_etapa1(monkeypatch, chat, noticias=_noticias(1))
+
+    e1.main()
+
+    extra = chat.llamadas[0]["extra"]
+    assert extra["reasoning"] == {"enabled": False}
+    assert extra["response_format"] == {"type": "json_object"}
+    assert chat.llamadas[0]["max_tokens"] == 400
+
+
+def test_respuesta_vacia_se_registra_y_el_costo_queda_en_finops(db, monkeypatch, caplog):
+    usage = {
+        "prompt_tokens": 10,
+        "completion_tokens": 300,
+        "completion_tokens_details": {"reasoning_tokens": 300},
+    }
+    chat = _chat_fijo("", costo=0.0007, usage=usage)
+    _preparar_etapa1(monkeypatch, chat, noticias=_noticias(1))
+
+    with caplog.at_level(logging.WARNING), pytest.raises(RuntimeError):
+        e1.main()
+
+    assert "respuesta vacía" in caplog.text
+    assert "reasoning_tokens=300" in caplog.text
+    with sqlite3.connect(db) as conn:
+        filas = conn.execute("SELECT costo_usd FROM finops_log").fetchall()
+    assert len(filas) == 1
+    assert filas[0][0] == pytest.approx(0.0007)
+
+
+def test_respuesta_ilegible_loguea_solo_los_primeros_200_caracteres(monkeypatch, caplog):
+    basura = "x" * 500
+    chat = _chat_fijo(basura)
+    monkeypatch.setattr(cliente_openrouter, "chat", chat)
+
+    with caplog.at_level(logging.WARNING):
+        veredicto, _usage, _costo = e1.evaluar_item(
+            "SKILL", "Item", "", api_key=CLAVE_FALSA, modelo=MODELO_CONFIG, max_tokens=400
+        )
+
+    assert veredicto is None
+    assert "x" * 200 in caplog.text
+    assert "x" * 201 not in caplog.text
+    assert CLAVE_FALSA not in caplog.text  # nunca se loguea la clave
+
+
+def test_degradacion_si_el_proveedor_rechaza_response_format(monkeypatch, caplog):
+    llamadas = []
+
+    def falso(messages, *, api_key, max_tokens, modelo=None, timeout=60, extra=None):
+        llamadas.append({"extra": extra})
+        if extra and "response_format" in extra:
+            raise RuntimeError("OpenRouter 400: response_format no soportado por el proveedor")
+        return VEREDICTO_RELEVANTE, {"prompt_tokens": 10, "completion_tokens": 20}, 0.0002
+
+    monkeypatch.setattr(cliente_openrouter, "chat", falso)
+
+    with caplog.at_level(logging.WARNING):
+        veredicto, usage, costo = e1.evaluar_item(
+            "SKILL", "Item", "", api_key=CLAVE_FALSA, modelo=MODELO_CONFIG, max_tokens=400
+        )
+
+    assert veredicto is not None and veredicto.relevante is True
+    assert len(llamadas) == 2  # un solo reintento
+    assert "response_format" in llamadas[0]["extra"]
+    assert "response_format" not in llamadas[1]["extra"]
+    assert llamadas[1]["extra"]["reasoning"] == {"enabled": False}
+    assert "degradacion segura" in caplog.text
+    # el 400 no se cobra; el costo pagado de la segunda llamada es el que queda
+    assert costo == pytest.approx(0.0002)
+    assert usage["completion_tokens"] == 20
+
+
+def test_error_500_no_reintenta(monkeypatch):
+    llamadas = []
+
+    def falso(messages, *, api_key, max_tokens, modelo=None, timeout=60, extra=None):
+        llamadas.append(extra)
+        raise RuntimeError("OpenRouter 500: caida del proveedor")
+
+    monkeypatch.setattr(cliente_openrouter, "chat", falso)
+
+    with pytest.raises(RuntimeError, match="OpenRouter 500"):
+        e1.evaluar_item("SKILL", "Item", "", api_key=CLAVE_FALSA, modelo=MODELO_CONFIG, max_tokens=400)
+    assert len(llamadas) == 1
+
+
+def test_cliente_chat_manda_extra_en_el_cuerpo_y_sin_extra_no_cambia(monkeypatch):
+    capturado = {}
+
+    class Respuesta:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.0},
+            }
+
+    def falso_post(url, *, headers, json, timeout):
+        capturado["cuerpo"] = json
+        return Respuesta()
+
+    monkeypatch.setattr(cliente_openrouter.requests, "post", falso_post)
+    monkeypatch.delenv("OPENROUTER_ANALYST_MODEL", raising=False)
+    mensajes = [{"role": "user", "content": "x"}]
+
+    texto, _usage, _costo = cliente_openrouter.chat(
+        mensajes, api_key=CLAVE_FALSA, max_tokens=400, extra={"reasoning": {"enabled": False}}
+    )
+    assert texto == "ok"
+    assert capturado["cuerpo"]["reasoning"] == {"enabled": False}
+    assert capturado["cuerpo"]["model"] == MODELO_CONFIG
+
+    cliente_openrouter.chat(mensajes, api_key=CLAVE_FALSA, max_tokens=400)
+    assert set(capturado["cuerpo"]) == {"model", "messages", "max_tokens"}
 

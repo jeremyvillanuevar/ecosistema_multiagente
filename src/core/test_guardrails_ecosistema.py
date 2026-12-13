@@ -13,7 +13,7 @@ def test_timeout_bajo():
         llamar_bionic_seguro([], model="openai/gpt-4o-mini", timeout=1)
 
 def test_auditoria_estatica_radar():
-    path = "src/systems/radar/etapa1_curador_bionic.py"
+    path = "src/systems/radar/etapa1_curador.py"
     with open(path, "r", encoding="utf-8") as f:
         content = f.read()
     assert "google/" not in content

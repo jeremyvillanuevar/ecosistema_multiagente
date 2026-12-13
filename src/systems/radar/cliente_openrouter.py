@@ -31,13 +31,26 @@ def costo_de_uso(usage: dict, precios: dict) -> float:
     ) / 1_000_000
 
 
-def chat(messages: list[dict], *, api_key: str, max_tokens: int, modelo: str | None = None, timeout: int = 60):
-    """Una llamada. Devuelve (texto, usage, costo_usd); lanza RuntimeError si la API responde mal."""
+def chat(
+    messages: list[dict],
+    *,
+    api_key: str,
+    max_tokens: int,
+    modelo: str | None = None,
+    timeout: int = 60,
+    extra: dict | None = None,
+):
+    """Una llamada. Devuelve (texto, usage, costo_usd); lanza RuntimeError si la API responde mal.
+
+    `extra` (opcional) se mezcla en el cuerpo JSON de la peticion: sirve para parametros del
+    proveedor como `reasoning` o `response_format`. Sin `extra` el cuerpo es el de siempre.
+    """
     cfg = cargar_config()
+    cuerpo = {"model": modelo or modelo_analista(), "messages": messages, "max_tokens": max_tokens}
     respuesta = requests.post(
         f"{os.getenv('OPENROUTER_BASE_URL', cfg['base_url'])}/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "HTTP-Referer": "https://ecosistema.local"},
-        json={"model": modelo or modelo_analista(), "messages": messages, "max_tokens": max_tokens},
+        json={**cuerpo, **(extra or {})},
         timeout=timeout,
     )
     if respuesta.status_code != 200:

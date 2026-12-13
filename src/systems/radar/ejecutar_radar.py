@@ -4,7 +4,7 @@ import sys
 # como efecto lateral al importarse. run_analyst no se usa directamente, pero su
 # import es necesario para que etapa2 quede suscrita a CURACION_FINALIZADA.
 from src.core.event_bus import bus
-from src.systems.radar.etapa1_curador_bionic import run_curator
+from src.systems.radar.etapa1_curador import run_curator
 from src.systems.radar.etapa2_analista_openrouter import run_analyst  # noqa: F401
 from src.systems.radar.notificador_telegram import run_notificador
 

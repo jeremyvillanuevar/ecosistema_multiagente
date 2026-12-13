@@ -49,7 +49,7 @@ def notificar_nuevos_reportes():
     hoy = datetime.now().strftime("%Y-%m-%d")
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT titulo FROM radar_vistos WHERE date(fecha_proceso) = ?", (hoy,))
+        cursor.execute("SELECT titulo FROM radar_vistos WHERE date(fecha_proceso) = ? AND relevante = 1", (hoy,))
         reportes = cursor.fetchall()
         
         if reportes:

@@ -19,6 +19,6 @@ description: Hechos verificados de sqlite3 (transacciones, bloqueos, hilos, WAL)
 - No abras ni modifiques bases reales: trabaja solo con bases temporales (repo: .cline/rules/flujo_autonomo.md).
 
 ## Errores que ya ocurrieron
-- El patrón `with sqlite3.connect(...) as conn:` aparece en `src/core/init_db.py`, `src/systems/radar/etapa1_curador_bionic.py` y `src/systems/radar/notificador_telegram.py`: por el primer hecho de arriba no cierra la conexión (repo: src/core/init_db.py).
+- El patrón `with sqlite3.connect(...) as conn:` aparece en `src/core/init_db.py`, `src/systems/radar/etapa1_curador.py` y `src/systems/radar/notificador_telegram.py`: por el primer hecho de arriba no cierra la conexión (repo: src/core/init_db.py).
 - Desde Python 3.13 ese patrón puede emitir `ResourceWarning`; sugerencia pendiente: envolver con `contextlib.closing()` (bitácora 11).
 - Escribir el esquema en otro sitio que no sea `src/core/init_db.py` deja dos fuentes de verdad para las mismas tablas (repo: shared/ontologia_ecosistema.md).

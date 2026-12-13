@@ -14,9 +14,9 @@ import pytest
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 # Importar usando rutas relativas al root
-from src.systems.radar import etapa1_curador_bionic as e1
+from src.systems.radar import etapa1_curador as e1
 from src.systems.radar import notificador_telegram
-from src.systems.radar.etapa1_curador_bionic import obtener_noticias_rss
+from src.systems.radar.etapa1_curador import obtener_noticias_rss
 
 # Clave falsa por variable: un literal tras `api_key=` dispararia el detector de secretos (S2.2).
 CLAVE_FALSA = "clave-falsa-de-prueba"
@@ -122,10 +122,11 @@ def test_rss_trae_resumen_desde_summary_o_content():
 def test_evaluar_manda_el_resumen_al_modelo(monkeypatch):
     capturado = {}
 
-    def falso_chat(messages, *, api_key, max_tokens, modelo=None, timeout=60):
+    def falso_chat(messages, *, api_key, max_tokens, modelo=None, timeout=60, extra=None):
         capturado["messages"] = messages
         capturado["modelo"] = modelo
         capturado["max_tokens"] = max_tokens
+        capturado["extra"] = extra
         return (
             '{"capa": "AGENTE", "relevante": true, "razon_corta": "ok"}',
             {"prompt_tokens": 10, "completion_tokens": 5},

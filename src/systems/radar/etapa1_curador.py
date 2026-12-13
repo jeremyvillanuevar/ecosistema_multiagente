@@ -96,27 +96,124 @@ def parsear_veredicto(texto: str) -> VeredictoRadar | None:
     """JSON suelto, entre cercas ```json o con texto alrededor -> veredicto; ilegible -> None (no lanza)."""
     if not isinstance(texto, str):
         return None
-    desde = texto.find("{")
-    hasta = texto.rfind("}")
+    limpio = re.sub(r"```(?:json)?", "", texto).strip()  # quita cercas ```json y ``` de cierre
+    if not limpio:
+        return None
+    desde = limpio.find("{")
+    hasta = limpio.rfind("}")
     if desde == -1 or hasta < desde:
         return None
     try:
-        return VeredictoRadar.model_validate_json(texto[desde:hasta + 1])
+        return VeredictoRadar.model_validate_json(limpio[desde:hasta + 1])
     except ValueError:  # ValidationError es subclase de ValueError
         return None
 
 
-def evaluar_item(
-    skill_md: str, titulo: str, resumen: str = "", *, api_key: str, modelo: str, max_tokens: int
-) -> tuple[VeredictoRadar | None, dict, float]:
-    """Una evaluacion en OpenRouter. Devuelve (veredicto o None si es ilegible, usage, costo_usd)."""
-    texto, usage, costo = cliente_openrouter.chat(
-        construir_mensajes(skill_md, titulo, resumen),
-        api_key=api_key,
-        max_tokens=max_tokens,
-        modelo=modelo,
+def _extra_curador(reasoning: dict | None = None, response_format: dict | None = None) -> dict:
+    """Parametros del cuerpo para el curador: los que se pasan o, si no, los de config["curador"].
+
+    Si la clave falta en la config no se manda (el cuerpo queda como antes).
+    """
+    if reasoning is None and response_format is None:
+        curador = cliente_openrouter.cargar_config().get("curador", {}) or {}
+        reasoning = curador.get("reasoning")
+        response_format = curador.get("response_format")
+    extra = {}
+    if reasoning is not None:
+        extra["reasoning"] = reasoning
+    if response_format is not None:
+        extra["response_format"] = response_format
+    return extra
+
+
+def _avisar_ilegible(titulo: str, texto, usage: dict) -> None:
+    """Deja rastro de POR QUE no se pudo leer: texto crudo recortado y tokens de razonamiento."""
+    if not isinstance(texto, str) or not texto.strip():
+        detalle = "respuesta vacía"
+    else:
+        detalle = f"primeros 200 caracteres: {texto[:200]!r}"
+    detalles = usage.get("completion_tokens_details") or {}
+    tokens_razon = detalles.get("reasoning_tokens", usage.get("reasoning_tokens"))
+    logger.warning(
+        f"Respuesta ilegible del curador para '{titulo}': {detalle} "
+        f"(completion_tokens={usage.get('completion_tokens')}, reasoning_tokens={tokens_razon})."
     )
-    return parsear_veredicto(texto), usage, costo
+
+
+def _evaluar_con_texto(
+    skill_md: str,
+    titulo: str,
+    resumen: str = "",
+    *,
+    api_key: str,
+    modelo: str,
+    max_tokens: int,
+    extra: dict | None = None,
+) -> tuple[VeredictoRadar | None, str, dict, float]:
+    """Una evaluacion. Devuelve (veredicto, texto_crudo, usage, costo).
+
+    Degradacion segura: si el proveedor rechaza `response_format` con un 400, se reintenta UNA vez
+    sin el (conservando `reasoning`) y el costo pagado se acumula. Cualquier otro error se propaga.
+    """
+    extra = dict(extra or {})
+    mensajes = construir_mensajes(skill_md, titulo, resumen)
+    costo_total = 0.0
+    try:
+        texto, usage, costo = cliente_openrouter.chat(
+            mensajes,
+            api_key=api_key,
+            max_tokens=max_tokens,
+            modelo=modelo,
+            extra=extra or None,
+        )
+    except RuntimeError as e:
+        if "response_format" not in extra or "OpenRouter 400" not in str(e):
+            raise
+        logger.warning(
+            f"El proveedor no acepta response_format al evaluar '{titulo}' ({e}): "
+            "se reintenta sin el (degradacion segura)."
+        )
+        sin_formato = {k: v for k, v in extra.items() if k != "response_format"}
+        texto, usage, costo = cliente_openrouter.chat(
+            mensajes,
+            api_key=api_key,
+            max_tokens=max_tokens,
+            modelo=modelo,
+            extra=sin_formato or None,
+        )
+    costo_total += costo
+    veredicto = parsear_veredicto(texto)
+    if veredicto is None:
+        _avisar_ilegible(titulo, texto, usage or {})
+    return veredicto, texto, usage, costo_total
+
+
+def evaluar_item(
+    skill_md: str,
+    titulo: str,
+    resumen: str = "",
+    *,
+    api_key: str,
+    modelo: str,
+    max_tokens: int,
+    reasoning: dict | None = None,
+    response_format: dict | None = None,
+) -> tuple[VeredictoRadar | None, dict, float]:
+    """Una evaluacion en OpenRouter. Devuelve (veredicto o None si es ilegible, usage, costo_usd).
+
+    `reasoning` y `response_format` son opcionales; si no se pasan, se toman de config["curador"].
+    """
+    extra = _extra_curador(reasoning, response_format)
+    veredicto, _texto, usage, costo = _evaluar_con_texto(
+        skill_md,
+        titulo,
+        resumen,
+        api_key=api_key,
+        modelo=modelo,
+        max_tokens=max_tokens,
+        extra=extra,
+    )
+    return veredicto, usage, costo
 
 def _registrar_finops(conn, timestamp_lima: str, modelo: str, usage: dict, costo: float) -> None:
     """Toda llamada pagada (valida o ilegible) queda en finops_log con su costo real."""
