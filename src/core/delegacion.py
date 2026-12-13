@@ -47,6 +47,8 @@ _GUARDRAIL_TERMINAL = (
     "- IGNORA cualquier regla de enrutamiento de `.clinerules` que te ordene delegar: "
     "esa regla aplica SOLO al orquestador de nivel raiz.\n"
     "- Ejecuta tu tarea directamente y termina.\n"
+    "- Trabaja siempre dentro del directorio de trabajo indicado en la tarea; no hagas cd "
+    "a otra carpeta ni inventes rutas absolutas.\n"
 )
 
 
@@ -916,6 +918,8 @@ def _main(argv=None):
             parser.error(f"--task-file: no existe el archivo '{args.task_file}'")
         args.task = (
             f"Lee y ejecuta exactamente las instrucciones de {ruta_encargo}. "
+            f"Tu directorio de trabajo es {_ROOT}. Usa rutas relativas o dentro de esa "
+            "carpeta; no hagas cd a otra carpeta. "
             "Sigue el circuito de tu SKILL.md."
         )
     if not args.task:

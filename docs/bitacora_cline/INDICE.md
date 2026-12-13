@@ -5,3 +5,5 @@
 - `11_skills_especialista.md` — Bitácora — Encargo 11 (S2.7): skills cortos de especialista (uno por tecnología)
 - `12_roles_skills_delegacion.md` — Bitácora — Encargo 12 (S2.8): nombres de rol aprobados, varias skills por rol, delegación como camino normal y guarda de push
 - `13_humo_delegacion.md` — Bitácora — Encargo 13 (S2.9): índice de bitácoras y prueba de humo del camino de delegación
+- `14_renombre_ssot_preset.md` — Bitácora — Encargo 14 (S2.10): renombre de roles en el SSOT, fusión del auditor y paso al preset
+- `15_aislamiento_hijo_gitignore_textos.md` — Bitácora — Encargo 15 (S2.11): aislamiento del hijo (directorio de trabajo explícito), .gitignore de radar_* y textos del sello

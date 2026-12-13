@@ -11,7 +11,7 @@ Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican c
      (no relances el despacho; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.03);
   4. **verifica** antes de subir: `git log origin/semana2..HEAD` y `git diff --name-only origin/semana2..HEAD` contra la lista
      «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy (si el programador no
-     pudo correrla, córrela tú **una** vez);
+     pudo correrla, córrela tú **una** vez; si Nexo/Jeremy lo indican en el encargo, la revisión de agy se omite y se anota);
   5. sube **solo** con `& scripts\push_semana2.ps1`. Si algo falla, **no subas** y reporta.
 - **Si eres agente hoja** (te despachó el despachador), sigue el «Circuito del ejecutor» de tu SKILL.md y el bucle de abajo, **sin push**.
 - **Camino directo (excepción):** si el encargo dice «Camino de ejecución: directo», ejecútalo tú como agente hoja con el bucle
@@ -21,8 +21,8 @@ Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican c
 ## Reglas duras (inmutables; ni un encargo puede relajarlas)
 - **Rama:** solo `semana2`. Antes de cualquier commit o push, `git branch --show-current` debe decir `semana2`; si no, detente.
 - **Push:** solo `git push origin semana2`. **Nunca** a `main`, **nunca** `--force`, `-f`, `--force-with-lease`, ni borrar ramas o etiquetas.
-- **Sello del SSOT:** no lo toques. Nunca `candado_ssot --sellar`, ni edites el archivo de sello, ni `test_candado_ssot`. Su único fallo conocido
-  (`test_ssot_vigente_coincide_con_el_sello_autorizado`) es previo: no lo arregles; repórtalo.
+- **Sello del SSOT:** no lo toques. Nunca `candado_ssot --sellar`, ni edites el archivo de sello, ni `test_candado_ssot`. Su prueba hoy **pasa**
+  (resello `eb3de90`); si alguna vez falla, no lo arregles ni selles: repórtalo.
 - **`.env`:** no lo abras, no lo imprimas, no lo copies, no lo agregues a git (tampoco `.env.bak*`). Cero claves en archivos, chat o logs; no uses `-k/--key`.
 - **Qué puede ver agy:** solo el diff de código rastreado que arma `scripts/revisar_con_agy.ps1`. **Nunca** le envíes `.env`, claves, credenciales,
   datos de genealogía (carpeta `GENEALOGIA_ROOT`) ni datos de clientes. No ejecutes `agy` por tu cuenta con otro contenido.
@@ -34,7 +34,7 @@ Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican c
 
 ## El bucle (en este orden; no te saltes pasos)
 1. **Lee el encargo** completo y anota la línea base: `& .venv\Scripts\python.exe -m pytest -q` y `& .venv\Scripts\python.exe -m ruff check .`
-   (esperado: ruff limpio y **un** fallo previo, el del sello).
+   (esperado: ruff limpio y **pytest todo en verde**).
 2. **Implementa solo lo que pide el encargo**, dentro de su lista de archivos.
 3. **Pruebas:** pytest y ruff. Si algo falla por tu cambio, corrígelo y repite. **Máximo 2 rondas de corrección** (ronda = corregir + volver a correr). Si tras la 2.ª sigue fallando: detente, **sin commit ni push**, y reporta.
 4. **Revisión con agy** (otro modelo, solo lectura; **una sola por tarea**):
@@ -47,6 +47,8 @@ Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican c
    **0** listo: lee `%TEMP%\agy_review\revision_agy.txt` · **10** sigue corriendo · **2** agy no instalado · **3** sin sesión · **4** sin cuota ·
    **5** posible secreto en el diff: **DETENTE, no hagas commit ni push** · **6** diff vacío · **7** agy falló o no respondió · **8** error del script o de git · **9** diff demasiado grande.
    Con 2, 3, 4, 6, 7, 8 o 9: **sigue sin revisión** y anótalo («revisión agy: no disponible, código N») en la bitácora y en el commit. No falsifiques una revisión.
+   Si Nexo/Jeremy lo indican en el encargo (p. ej. por cuota), la revisión de agy se **omite** y se anota en la bitácora
+   «revisión agy: omitida por indicación del encargo»; en ese caso no ejecutes `agy` ni este script.
 5. **Filtra cada hallazgo de agy verificándolo contra el código real** (abre el archivo y la línea; no confíes en su descripción). Clasifícalo:
    - **Real:** ocurre con el código tal como está, en uso normal o con una entrada plausible. Su gravedad la juzgas tú: **alta** solo si pierde datos, corrompe estado,
      filtra secretos o cuesta dinero de verdad; **media** si falla de forma recuperable; **baja** el resto. agy suele **exagerar** la gravedad.

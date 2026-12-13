@@ -159,7 +159,7 @@ tuvo costo monetario medido para el proyecto (consumo de cuota Gemini: ~2 % de l
 
 - **Sellar el SSOT**: `python -m src.core.candado_ssot --sellar --rol arquitecto-ecosistema --task "..."` por la vía
   autorizada (Nexo, no esta corrida). Mientras no se selle, `test_ssot_vigente_coincide_con_el_sello_autorizado`
-  seguirá fallando, como estaba previsto.
+  seguirá fallando, como estaba previsto. **Actualización 13-dic:** sellado en `eb3de90`; el test ya pasa.
 - **`_prioridades`** sigue en `deepseek/deepseek-v4.1-flash` (prohibido cambiarlo en este encargo).
 - **`docs/bitacora_cline/INDICE.md`** no lista esta bitácora 14: el encargo no incluye ese archivo en su lista.
   Agregarla cuando corresponda.

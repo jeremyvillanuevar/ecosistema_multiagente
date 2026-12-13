@@ -713,6 +713,29 @@ def test_task_file_arma_la_tarea_con_la_ruta_absoluta(tmp_path, capsys):
     assert "Sigue el circuito de tu SKILL.md." in tarea
 
 
+def test_task_file_declara_el_directorio_de_trabajo_del_hijo(tmp_path, capsys):
+    # Problema B (bitacora 15): el hijo hacia `cd` al repo principal porque su directorio de
+    # trabajo no estaba en la tarea. Ahora la tarea lo fija con la raiz del proyecto.
+    encargo = tmp_path / "encargo.md"
+    encargo.write_text("# encargo\n", encoding="utf-8")
+    rc = delegacion._main(["--agent", "programador", "--task-file", str(encargo), "--dry-run"])
+    salida = json.loads(capsys.readouterr().out)
+    tarea = salida["comando"][-1]
+    assert rc == 0
+    assert f"Tu directorio de trabajo es {delegacion._ROOT}." in tarea
+    assert "no hagas cd a otra carpeta" in tarea
+
+
+def test_system_prompt_incluye_el_guardrail_de_directorio_de_trabajo():
+    # Mismo mecanismo que las pruebas existentes del guardrail: el system prompt viaja en --system.
+    cmd, _p, _m, _prio = construir_comando("programador", "tarea")
+    system = cmd[cmd.index("--system") + 1]
+    assert (
+        "- Trabaja siempre dentro del directorio de trabajo indicado en la tarea; no hagas cd "
+        "a otra carpeta ni inventes rutas absolutas." in system
+    )
+
+
 def test_task_file_inexistente_es_error(tmp_path):
     with pytest.raises(SystemExit):
         delegacion._main(["--agent", "programador", "--task-file", str(tmp_path / "no_existe.md"), "--dry-run"])

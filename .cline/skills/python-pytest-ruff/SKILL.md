@@ -19,7 +19,7 @@ description: Hechos verificados y errores reales de pytest, ruff y JSON en este 
 ## En este proyecto
 - `pytest.ini` fija `testpaths = src tests` y `pythonpath = . src` (repo: pytest.ini).
 - Siempre `& .venv\Scripts\python.exe -m pytest -q`; nunca `python` ni `pytest` a secas (preámbulo, punto 11).
-- Línea base: 1 fallo ajeno, el del sello (`test_candado_ssot::test_ssot_vigente_coincide_con_el_sello_autorizado`); no se arregla (bitácoras 09 y 10).
+- Línea base: pytest todo en verde (310 passed al 13-dic, tras el resello `eb3de90`); el sello ya no falla. Si `test_candado_ssot` falla, no lo arregles ni selles: repórtalo.
 - El `UnicodeEncodeError` de cp1252 se resolvió con UTF-8 en E/S (repo: shared/ESTADO_PROYECTO.md, src/core/consola.py).
 - Los 3 archivos sin rastrear del radar no son tuyos: no los toques ni los agregues (preámbulo, punto 5).
 
