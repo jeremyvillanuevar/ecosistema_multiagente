@@ -1,6 +1,6 @@
 # Arquitectura de la Gobernanza de Modelos por Rol (Circuito de Procedencia)
 
-> Autor: `rol-arquitecto`. Fecha: 2026-12-06.
+> Autor: `arquitecto-ecosistema`. Fecha: 2026-12-06.
 > Fuente de verdad (SSOT): `src/core/config_roles_modelos.json` (espejo ejecutable de la
 > seccion "MODELO REQUERIDO" de cada `SKILL.md`).
 > Verificador fail-closed: `src/core/gate_modelos.py`.
@@ -10,7 +10,7 @@
 
 El runtime de equipos (herramientas integradas `team_spawn_teammate` / `team_run_task`)
 **NO lee** `config_roles_modelos.json`: el subagente **HEREDA** el modelo de la sesion
-padre (medido 28/28). Resultado: `rol-genealogia` nacio en
+padre (medido 28/28). Resultado: `consulta-genealogia` nacio en
 `deepseek/deepseek-v4.1-flash` en vez del declarado `google/gemini-3.5-flash-lite`.
 
 La **unica** via que FUERZA `provider/model` es `delegacion.py::lanzar_agente_rol()`
@@ -63,7 +63,7 @@ flowchart TD
 ## 6. Candado de procedencia del SSOT (ediciones fuera de la via autorizada)
 
 Fallo que cierra (dictamen `session_1796589024471_3iomt`): el orquestador raiz edito el
-SSOT **directamente**, sin despachar a `rol-arquitecto`, eludiendo el control de gobernanza
+SSOT **directamente**, sin despachar a `arquitecto-ecosistema`, eludiendo el control de gobernanza
 de forma repetible (self-modification).
 
 Mecanismo (`src/core/candado_ssot.py` + `src/core/ssot_gobernanza.json`):
@@ -71,7 +71,7 @@ Mecanismo (`src/core/candado_ssot.py` + `src/core/ssot_gobernanza.json`):
 - El SSOT se **sella** con `hash` (SHA-256) + `procedencia` (rol, tarea, ts del despacho).
 - El sellado es **fail-closed**: `sellar()` exige (a) profundidad >= 1 — es decir, ser un
   HIJO de `delegacion` (la via autorizada), no el orquestador raiz — y (b) rol dueno
-  `rol-arquitecto`. El orquestador raiz (profundidad 0) NO puede sellar.
+  `arquitecto-ecosistema`. El orquestador raiz (profundidad 0) NO puede sellar.
 - `test_candado_ssot.py` y `python -m src.core.candado_ssot --check` (exit 2) comparan el
   hash vigente con el sellado: una edicion directa => sello obsoleto => el candado FALLA y
   obliga a RE-AUTORIZAR por la via de despacho.

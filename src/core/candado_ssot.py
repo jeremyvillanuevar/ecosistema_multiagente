@@ -3,7 +3,7 @@
 Motivacion (dictamen `session_1796589024471_3iomt`): el orquestador raiz edito
 `src/core/config_roles_modelos.json` (el SSOT de la gobernanza de modelos) DIRECTAMENTE,
 sin pasar por la via de despacho autorizada
-(`python -m src.core.delegacion --agent rol-arquitecto --task ...`). Ese patron de
+(`python -m src.core.delegacion --agent arquitecto-ecosistema --task ...`). Ese patron de
 self-modification elude el control de gobernanza de forma repetible.
 
 Este candado lo DETECTA sin ser una tabla de palabras ni un candado criptografico:
@@ -13,11 +13,11 @@ candado falla (test/CLI), forzando a RE-AUTORIZAR el cambio por el rol dueno del
 
 Via autorizada = proceso HIJO de `delegacion` (profundidad >= 1; ver
 `delegacion.entorno_hijo`). El orquestador raiz (profundidad 0) NO puede sellar: solo
-`rol-arquitecto`, despachado, sella. Asi el sello solo avanza por la via permitida.
+`arquitecto-ecosistema`, despachado, sella. Asi el sello solo avanza por la via permitida.
 
 Uso:
     python -m src.core.candado_ssot --check    # exit 2 si el SSOT derivo del sello
-    python -m src.core.candado_ssot --sellar --rol rol-arquitecto --task "..."  # via autorizada
+    python -m src.core.candado_ssot --sellar --rol arquitecto-ecosistema --task "..."  # via autorizada
 """
 
 from __future__ import annotations
@@ -42,12 +42,12 @@ RUTA_SSOT = _ROOT / "src" / "core" / "config_roles_modelos.json"
 # Sello de procedencia (artefacto derivado del SSOT; lo escribe SOLO la via autorizada).
 RUTA_SELLO = _ROOT / "src" / "core" / "ssot_gobernanza.json"
 # Rol dueno unico del SSOT (unico autorizado a sellarlo).
-ROL_DUENO_SSOT = "rol-arquitecto"
+ROL_DUENO_SSOT = "arquitecto-ecosistema"
 
 _COMENTARIO_SELLO = (
     "Sello de procedencia del SSOT (src/core/config_roles_modelos.json). "
     "ARTEFACTO DERIVADO: lo escribe solo la via de despacho autorizada "
-    "(python -m src.core.delegacion --agent rol-arquitecto --task ...). "
+    "(python -m src.core.delegacion --agent arquitecto-ecosistema --task ...). "
     "Candado: src/core/test_candado_ssot.py + python -m src.core.candado_ssot --check."
 )
 
@@ -118,14 +118,14 @@ def sellar(
 
     Fail-closed:
         - profundidad < 1  => el orquestador raiz no sella (self-modification prohibida).
-        - rol != rol-arquitecto => solo el dueno del SSOT lo autoriza.
+        - rol != arquitecto-ecosistema => solo el dueno del SSOT lo autoriza.
     """
     prof = profundidad_actual() if profundidad is None else profundidad
     if prof < 1:
         raise SsotFueraDeViaError(
             "Sellado del SSOT bloqueado (fail-closed): el orquestador raiz (profundidad 0) "
             "no puede sellar el SSOT. Usa la via de despacho autorizada: "
-            'python -m src.core.delegacion --agent rol-arquitecto --task "..."'
+            'python -m src.core.delegacion --agent arquitecto-ecosistema --task "..."'
         )
     if rol != ROL_DUENO_SSOT:
         raise SsotFueraDeViaError(
@@ -185,7 +185,7 @@ def _main(argv=None) -> int:
         if not ok:
             print(
                 "SSOT modificado fuera de la via de despacho autorizada. Re-autorizar: "
-                'python -m src.core.delegacion --agent rol-arquitecto --task "..."'
+                'python -m src.core.delegacion --agent arquitecto-ecosistema --task "..."'
             )
             return 2
         return 0

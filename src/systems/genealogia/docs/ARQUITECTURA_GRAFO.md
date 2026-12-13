@@ -1,6 +1,6 @@
 # Arquitectura del Circuito de Genealogía (Grafo de Pensamiento)
 
-> Autor: `rol-arquitecto` (por delegación del Admin). Fecha: 2026-12-06.
+> Autor: `arquitecto-ecosistema` (por delegación del Admin). Fecha: 2026-12-06.
 > Fuente de verdad del circuito: `src/systems/genealogia/grafo_genealogia.py`.
 
 ## 1. ¿Qué es "el circuito de pensamiento"?

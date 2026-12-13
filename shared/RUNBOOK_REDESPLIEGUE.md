@@ -1,6 +1,6 @@
 # RUNBOOK · Redespliegue del Ecosistema Multiagente
 
-> Autor: `rol-arquitecto`. Fecha: 2026-12-06.
+> Autor: `arquitecto-ecosistema`. Fecha: 2026-12-06.
 > Objetivo: reconstruir el entorno en una máquina nueva (o recuperar tras daño) **sin** versionar el venv.
 > Ver también: `shared/PROTOCOLOS_OPERATIVOS.md` §7, `shared/ontologia_ecosistema.md`, `shared/GLOSARIO_MULTIAGENTE.md`.
 
@@ -69,7 +69,7 @@ Evidencia favorable esperada hoy: `85 passed` y ruff limpio.
 ## 5. Smoke test de despacho (modelo forzado, sin ejecución real)
 
 ```powershell
-& '.\.venv\Scripts\python.exe' -m src.core.delegacion --agent rol-genealogia --task 'smoke test' --dry-run
+& '.\.venv\Scripts\python.exe' -m src.core.delegacion --agent consulta-genealogia --task 'smoke test' --dry-run
 ```
 
 Debe imprimir JSON con `"model": "deepseek/deepseek-v4.1-flash"` y `"dry_run": true`, sin errores de

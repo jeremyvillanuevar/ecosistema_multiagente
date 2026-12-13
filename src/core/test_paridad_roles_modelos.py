@@ -1,6 +1,6 @@
 """Auditoria automatica de paridad de modelos por rol (candado de regresion).
 
-Nombre del fallo del incidente session_1796575531144_tdfnn: el rol-genealogia fue
+Nombre del fallo del incidente session_1796575531144_tdfnn: el consulta-genealogia fue
 despachado con un modelo HEREDADO (deepseek/deepseek-v4.1-flash) en vez del DECLARADO
 (google/gemini-3.5-flash-lite), y nadie lo verifico de forma automatica.
 
@@ -29,15 +29,15 @@ _REGISTRO_ROLES_MD = _RAIZ_REPO / "shared" / "REGISTRO_ROLES.md"
 # Formato esperado en cada SKILL.md:  - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
 _PATRON_MODELO = re.compile(r"-\s*\*\*Modelo:\*\*\s*`(?P<ref>[^`]+)`")
 _PATRON_PRIORIDAD = re.compile(r"-\s*\*\*Prioridad:\*\*\s*`(?P<prio>[^`]+)`")
-# ID de rol en REGISTRO_ROLES.md: entre backticks, p.ej. `rol-genealogia`
-_PATRON_ROL = re.compile(r"`(?P<rol>rol-[a-z0-9-]+)`")
+# ID de rol en la 1.ª columna de la tabla de REGISTRO_ROLES.md: | `consulta-genealogia` | ... |
+_PATRON_ROL = re.compile(r"^\|\s*`(?P<rol>[a-z][a-z0-9-]+)`\s*\|", re.MULTILINE)
 
 
 def _skills():
     """Mapa {rol: contenido de su SKILL.md} para cada skill descubierta."""
     return {
         p.parent.name: p.read_text(encoding="utf-8")
-        for p in sorted(_SKILLS_DIR.glob("rol-*/SKILL.md"))
+        for p in sorted(_SKILLS_DIR.glob("*/SKILL.md"))
     }
 
 

@@ -1,11 +1,11 @@
 # Skill: Aula
-**Nombre operativo:** `programador` (id interno `rol-aula`; ver src/core/roles_operativos.json).
+**Rol:** `programador` (antes `rol-aula`).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
-- **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
+- **Modelo:** `openrouter/@preset/ejecutor-cohere-fp8`
 - **Prioridad:** `mid`
-- **Justificación:** Desarrollo Python y QA (pytest/ruff): DeepSeek V4.1 Flash (OpenRouter, dic-2026) es el modelo económico actual con calidad suficiente para código acotado.
-- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-aula --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
+- **Justificación:** Desarrollo Python y QA (pytest/ruff): el preset `@preset/ejecutor-cohere-fp8` (OpenRouter, dic-2026) es el modelo económico actual con calidad suficiente para código acotado.
+- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent programador --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Rol: Ingeniera Python senior.
 

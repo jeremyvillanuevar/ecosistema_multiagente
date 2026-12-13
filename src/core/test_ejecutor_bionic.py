@@ -114,7 +114,7 @@ def test_n1_ejecutar_usa_argv_fijo_sin_texto_del_modelo(monkeypatch):
     assert capturado["argv"] == ["powershell", "-NoProfile", "-NonInteractive", "-Command", "Get-ChildItem"]
 
 
-# --- Backend DeepSeek directo (rol-ejecutor) ---
+# --- Backend DeepSeek directo (asistente-escritorio) ---
 
 
 def test_ejecutor_modelo_por_defecto_coincide_con_el_ssot():
@@ -122,7 +122,7 @@ def test_ejecutor_modelo_por_defecto_coincide_con_el_ssot():
 
     from src.core.gate_modelos import modelo_declarado
 
-    assert modelo_declarado("rol-ejecutor") == ("deepseek", MODELO_DEEPSEEK, "low")
+    assert modelo_declarado("asistente-escritorio") == ("deepseek", MODELO_DEEPSEEK, "low")
 
 
 def test_crear_cliente_deepseek_exige_clave(monkeypatch):

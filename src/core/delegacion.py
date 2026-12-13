@@ -24,8 +24,8 @@ logger = get_logger("Delegacion")
 _ROOT = Path(__file__).resolve().parents[2]
 # Registro de modelos por rol (espejo de la seccion "MODELO REQUERIDO" de cada SKILL.md)
 _CONFIG_ROLES = Path(__file__).resolve().parent / "config_roles_modelos.json"
-# Nombres operativos aprobados (alias) + skills de .cline/skills/ por rol. Archivo NO sellado:
-# el SSOT sigue siendo config_roles_modelos.json y sus claves (id_ssot) NO se renombran.
+# Roles definitivos (claves = SSOT) + skills de .cline/skills/ por rol y alias de ids legados.
+# Archivo NO sellado; el SSOT sigue siendo config_roles_modelos.json.
 _ROLES_OPERATIVOS = Path(__file__).resolve().parent / "roles_operativos.json"
 # Directorio de skills (system prompt de cada rol)
 _SKILLS_DIR = _ROOT / "src" / "skills"
@@ -177,50 +177,52 @@ def cargar_config_roles():
 
 
 def cargar_roles_operativos() -> dict:
-    """Carga el mapa de nombres operativos (alias -> id del SSOT + skills) desde roles_operativos.json.
+    """Carga el mapa de roles definitivos (clave = id del SSOT + skills) desde roles_operativos.json.
 
-    Este archivo NO es el SSOT: solo traduce nombres aprobados por Jeremy y declara que skills de
-    `.cline/skills/` puede cargar cada rol bajo demanda.
+    Este archivo NO es el SSOT: declara que skills de `.cline/skills/` puede cargar cada rol bajo
+    demanda. Sus claves son exactamente las de config_roles_modelos.json.
     """
     with open(_ROLES_OPERATIVOS, "r", encoding="utf-8") as f:
         return json.load(f).get("roles", {})
 
 
+def cargar_alias_legados() -> dict:
+    """Mapa {id legado -> id nuevo} para bitacoras, docs historicos y el ledger de idempotencia."""
+    with open(_ROLES_OPERATIVOS, "r", encoding="utf-8") as f:
+        return json.load(f).get("alias_legados", {})
+
+
 def normalizar_rol(agent_id):
-    """Traduce un nombre operativo a su id del SSOT; deja igual un id del SSOT.
+    """Devuelve el id del SSOT de un rol: id nuevo -> igual; alias legado -> id nuevo.
 
     Un id desconocido se devuelve igual a proposito: `resolver_modelo_rol` lanza
     `RolDesconocidoError` (fail-closed, sin fallback silencioso).
     """
     if not isinstance(agent_id, str):
         return agent_id
-    entrada = cargar_roles_operativos().get(agent_id)
-    if entrada is None:
+    if agent_id in cargar_roles_operativos():
         return agent_id
-    return entrada.get("id_ssot", agent_id)
+    return cargar_alias_legados().get(agent_id, agent_id)
 
 
 def nombre_operativo(agent_id):
-    """Nombre operativo aprobado de un rol (acepta alias o id del SSOT); None si no tiene."""
+    """Nombre definitivo del rol (acepta alias legado o id nuevo); None si no esta registrado."""
     roles = cargar_roles_operativos()
     if agent_id in roles:
         return agent_id
-    for nombre, entrada in roles.items():
-        if entrada.get("id_ssot") == agent_id:
-            return nombre
-    return None
+    nuevo = cargar_alias_legados().get(agent_id)
+    return nuevo if nuevo in roles else None
 
 
 def skills_de_rol(agent_id) -> list:
-    """Skills de `.cline/skills/` que el rol puede cargar bajo demanda (acepta alias o id del SSOT).
+    """Skills de `.cline/skills/` que el rol puede cargar bajo demanda (acepta alias o id nuevo).
 
     Lista vacia si el rol no esta en roles_operativos.json o no declara skills.
     """
-    id_ssot = normalizar_rol(agent_id)
-    for entrada in cargar_roles_operativos().values():
-        if entrada.get("id_ssot") == id_ssot:
-            return list(entrada.get("skills", []))
-    return []
+    entrada = cargar_roles_operativos().get(normalizar_rol(agent_id))
+    if entrada is None:
+        return []
+    return list(entrada.get("skills", []))
 
 
 def _bloque_skills(agent_id) -> str:
@@ -282,7 +284,7 @@ def construir_comando(agent_id, task, timeout=0, json_output=True, yolo=True):
     No incluye secretos: el CLI usa su propia autenticacion (cline auth). Cumple la
     regla de seguridad del ecosistema (cero secretos en codigo).
     """
-    # Acepta el nombre operativo aprobado (p.ej. 'programador') o el id del SSOT ('rol-aula').
+    # Acepta el id nuevo ('programador') o un alias legado ('rol-aula'); normaliza al id del SSOT.
     agent_id = normalizar_rol(agent_id)
     provider, model, prioridad = resolver_modelo_rol(agent_id)
     # Bloque de skills ANTES del cortacircuito (texto fijo: apto para la cache del prompt).
@@ -684,7 +686,7 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
     devuelve su `pid` + las rutas de salida (`salida`/`error`) para consultarlo. Evita
     que el limite del shell (~30s) mate un despacho de larga duracion (timeout observado).
     """
-    # Nombre operativo aprobado -> id del SSOT: `--agent programador` y `--agent rol-aula` son
+    # Alias legado -> id del SSOT: `--agent rol-aula` y `--agent programador` son
     # el MISMO despacho (misma clave de idempotencia). Antes del cortacircuito y del ledger.
     agent_id = normalizar_rol(agent_id)
     profundidad = profundidad_actual()
@@ -817,7 +819,7 @@ def _main(argv=None):
     Es la via que el orquestador DEBE usar en lugar de la herramienta de equipos
     integrada. Motivo (incidente session_1796575531144_tdfnn): el runtime de equipos
     hereda el modelo de la sesion padre y NO puede fijar el del rol; por eso
-    `rol-genealogia` corria en deepseek en vez de gemini-3.5-flash-lite.
+    `consulta-genealogia` corria en deepseek en vez de gemini-3.5-flash-lite.
     """
     import argparse
 
@@ -827,7 +829,7 @@ def _main(argv=None):
         description="Despacho de roles con modelo forzado (gobernanza de modelos)."
     )
     grupo = parser.add_mutually_exclusive_group(required=False)
-    grupo.add_argument("--agent", metavar="ROL", help="ID del rol (p.ej. rol-genealogia)")
+    grupo.add_argument("--agent", metavar="ROL", help="ID del rol (p.ej. consulta-genealogia)")
     grupo.add_argument(
         "--auto",
         action="store_true",

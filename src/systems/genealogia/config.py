@@ -1,6 +1,6 @@
 """SSOT (Single Source Of Truth) de la ruta de la fuente de verdad genealogica.
 
-Regla de arquitectura (rol-arquitecto, 14-nov-2026):
+Regla de arquitectura (arquitecto-ecosistema, 14-nov-2026):
     La raiz del corpus genealogico se resuelve EXCLUSIVAMENTE desde la variable de
     entorno GENEALOGIA_ROOT (.env). Prohibido hardcodear unidades (G:, C:, H:) en
     codigo o documentacion: al migrar la carpeta (Drive -> disco local) solo cambia

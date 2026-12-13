@@ -1,8 +1,8 @@
 """Enrutador dinamico intencion -> rol (sin disparadores de palabra clave).
 
 Problema (incidente "el orquestador respondio en vez de despachar"): el enrutamiento vivia
-en `.clinerules`/`rol-admin/SKILL.md` como una lista de palabras (`triggers`) solo de
-genealogia; `rol-investigador` estaba registrado pero NINGUNA regla llevaba hacia el.
+en `.clinerules`/`despachador/SKILL.md` como una lista de palabras (`triggers`) solo de
+genealogia; `investigador-ia` estaba registrado pero NINGUNA regla llevaba hacia el.
 Agregar otra palabra por rol perpetua el antipatron palabra=agente.
 
 Solucion: el SSOT (`config_roles_modelos.json`) describe cada rol por SIGNIFICADO
@@ -12,9 +12,9 @@ consulta al rol cuyo perfil se le parece mas. Para cubrir una intencion nueva se
 FRASE de ejemplo al SSOT; nunca una tabla palabra->agente ni codigo.
 
 Contrato fail-closed (sin degradacion silenciosa):
-    - Solo se enrutan roles registrados Y `enrutable != false` (rol-admin = orquestador, no).
+    - Solo se enrutan roles registrados Y `enrutable != false` (despachador = orquestador, no).
     - Confianza insuficiente o empate sin margen => `metodo="fallback"` hacia
-      `rol_fallback` (rol-arquitecto): el orquestador NUNCA responde por su cuenta.
+      `rol_fallback` (arquitecto-ecosistema): el orquestador NUNCA responde por su cuenta.
     - Etapa 2 OPCIONAL (`clasificador`): un clasificador acotado (p.ej. LLM Bionic) solo
       puede ELEGIR entre los `top_k` candidatos de la etapa 1; cualquier salida fuera del
       conjunto cerrado se descarta (se mantiene el fallback).
@@ -43,7 +43,7 @@ _CONFIG_ROLES = Path(__file__).resolve().parent / "config_roles_modelos.json"
 # Valores por defecto si el SSOT omite el bloque `_enrutamiento` (el SSOT manda).
 _UMBRAL_DEFECTO = 0.12
 _RATIO_MARGEN_DEFECTO = 1.15
-_FALLBACK_DEFECTO = "rol-arquitecto"
+_FALLBACK_DEFECTO = "arquitecto-ecosistema"
 _TOP_K_DEFECTO = 3
 
 METODO_SEMANTICO = "semantico"
@@ -118,7 +118,7 @@ def parametros(registro: dict) -> dict:
 
 
 def roles_enrutables(registro: dict) -> dict[str, dict]:
-    """Roles registrados y marcados enrutables (por defecto True; rol-admin => False)."""
+    """Roles registrados y marcados enrutables (por defecto True; despachador => False)."""
     return {
         rol: meta
         for rol, meta in registro.get("roles", {}).items()

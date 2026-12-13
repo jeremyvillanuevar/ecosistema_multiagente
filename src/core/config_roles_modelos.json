@@ -1,11 +1,11 @@
 {
-    "_comentario": "Registro de modelos por rol. Espejo ejecutable de la seccion 'MODELO REQUERIDO' de cada SKILL.md. Si editas el modelo de un rol, actualiza ambos lugares. shared/REGISTRO_ROLES.md se GENERA desde aqui (python -m src.core.gen_registro_roles). SSOT GOBERNADO: toda edicion debe pasar por la via de despacho autorizada (python -m src.core.delegacion --agent rol-arquitecto --task ...) y sellarse (python -m src.core.candado_ssot --sellar); candado: src/core/test_candado_ssot.py.",
+    "_comentario": "Registro de modelos por rol. Espejo ejecutable de la seccion 'MODELO REQUERIDO' de cada SKILL.md. Si editas el modelo de un rol, actualiza ambos lugares. shared/REGISTRO_ROLES.md se GENERA desde aqui (python -m src.core.gen_registro_roles). SSOT GOBERNADO: toda edicion debe pasar por la via de despacho autorizada (python -m src.core.delegacion --agent arquitecto-ecosistema --task ...) y sellarse (python -m src.core.candado_ssot --sellar); candado: src/core/test_candado_ssot.py.",
     "_catalogo_verificado": "OpenRouter dic-2026. Precios por 1M tokens (input/output).",
-    "_enrutamiento_comentario": "SSOT del ENRUTAMIENTO DINAMICO intencion->rol (src/core/enrutador.py). Cada rol enrutable declara su 'descripcion' + 'ejemplos' (frases naturales de INTENCION, no palabras clave): el enrutador las vectoriza (TF-IDF) y asigna la consulta al rol mas parecido POR SIGNIFICADO. Para sumar un rol o ampliar cobertura se agregan FRASES de ejemplo aqui; jamas una tabla palabra->agente. 'enrutable': false excluye al rol (rol-admin es el propio orquestador). Fail-closed: sin senal suficiente => rol_fallback (nunca responde el orquestador). Candado: src/core/test_enrutador.py.",
+    "_enrutamiento_comentario": "SSOT del ENRUTAMIENTO DINAMICO intencion->rol (src/core/enrutador.py). Cada rol enrutable declara su 'descripcion' + 'ejemplos' (frases naturales de INTENCION, no palabras clave): el enrutador las vectoriza (TF-IDF) y asigna la consulta al rol mas parecido POR SIGNIFICADO. Para sumar un rol o ampliar cobertura se agregan FRASES de ejemplo aqui; jamas una tabla palabra->agente. 'enrutable': false excluye al rol (despachador es el propio orquestador). Fail-closed: sin senal suficiente => rol_fallback (nunca responde el orquestador). Candado: src/core/test_enrutador.py.",
     "_enrutamiento": {
         "umbral_confianza": 0.12,
         "ratio_margen": 1.15,
-        "rol_fallback": "rol-arquitecto",
+        "rol_fallback": "arquitecto-ecosistema",
         "top_k": 3
     },
     "_prioridades": {
@@ -14,14 +14,18 @@
         "max": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"}
     },
     "roles": {
-        "rol-admin": {
-            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "max",
+        "despachador": {
+            "provider": "openrouter",
+            "model": "@preset/ejecutor-cohere-fp8",
+            "prioridad": "max",
             "descripcion": "Orquestación, QA y gestión de sistema.",
             "enrutable": false
         },
-        "rol-arquitecto": {
-            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "max",
-            "descripcion": "Arquitectura, estructura y gobernanza de código.",
+        "arquitecto-ecosistema": {
+            "provider": "openrouter",
+            "model": "@preset/ejecutor-cohere-fp8",
+            "prioridad": "max",
+            "descripcion": "Arquitectura, estructura y gobernanza de código, incluida la auditoría de seguridad de agentes.",
             "enrutable": true,
             "ejemplos": [
                 "revisa la arquitectura del ecosistema y propón mejoras de diseño",
@@ -35,14 +39,7 @@
                 "qué falla en el diseño del despacho de agentes y cómo se corrige",
                 "cambia la configuración de modelos de todos los roles y su gobernanza",
                 "cambia todos los modelos de los roles a deepseek flash y actualiza su gobernanza",
-                "asigna un modelo distinto a cada rol del orquestador y documenta la decisión"
-            ]
-        },
-        "rol-auditor-max": {
-            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "max",
-            "descripcion": "Auditoría de seguridad y arquitectura de agentes.",
-            "enrutable": true,
-            "ejemplos": [
+                "asigna un modelo distinto a cada rol del orquestador y documenta la decisión",
                 "audita la seguridad de los guardrails y busca vulnerabilidades",
                 "revisa riesgos de inyección de prompts y de escalada de permisos en los agentes",
                 "evalúa si hay fugas de secretos o credenciales expuestas en el código",
@@ -51,8 +48,10 @@
                 "es seguro que un agente ejecute comandos sin aprobación humana"
             ]
         },
-        "rol-aula": {
-            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+        "programador": {
+            "provider": "openrouter",
+            "model": "@preset/ejecutor-cohere-fp8",
+            "prioridad": "mid",
             "descripcion": "Desarrollo de software, Python y aprendizaje.",
             "enrutable": true,
             "ejemplos": [
@@ -64,8 +63,10 @@
                 "agrega un test unitario que cubra este caso de error"
             ]
         },
-        "rol-escriba": {
-            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+        "documentador": {
+            "provider": "openrouter",
+            "model": "@preset/ejecutor-cohere-fp8",
+            "prioridad": "mid",
             "descripcion": "Documentación y gestión de conocimiento.",
             "enrutable": true,
             "ejemplos": [
@@ -76,8 +77,10 @@
                 "documenta el procedimiento paso a paso para el equipo"
             ]
         },
-        "rol-investigador": {
-            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+        "investigador-ia": {
+            "provider": "openrouter",
+            "model": "@preset/ejecutor-cohere-fp8",
+            "prioridad": "mid",
             "descripcion": "Evaluación de herramientas, investigación técnica.",
             "enrutable": true,
             "ejemplos": [
@@ -91,8 +94,10 @@
                 "vale la pena migrar a un modelo pequeño cuantizado más eficiente"
             ]
         },
-        "rol-vigia": {
-            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+        "control-costos": {
+            "provider": "openrouter",
+            "model": "@preset/ejecutor-cohere-fp8",
+            "prioridad": "mid",
             "descripcion": "Monitoreo, seguridad y análisis de datos.",
             "enrutable": true,
             "ejemplos": [
@@ -104,8 +109,10 @@
                 "cuánto gastamos esta semana en tokens y llamadas a la API"
             ]
         },
-        "rol-genealogia": {
-            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "mid",
+        "consulta-genealogia": {
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-v4.1-flash",
+            "prioridad": "mid",
             "descripcion": "Gestión de genealogía y fuentes de verdad.",
             "enrutable": true,
             "ejemplos": [
@@ -118,8 +125,10 @@
                 "dónde nació mi bisabuelo y con quién se casó"
             ]
         },
-        "rol-ejecutor": {
-            "provider": "deepseek", "model": "deepseek-flash", "prioridad": "low",
+        "asistente-escritorio": {
+            "provider": "deepseek",
+            "model": "deepseek-flash",
+            "prioridad": "low",
             "descripcion": "Ejecución de tareas automáticas de escritorio.",
             "enrutable": true,
             "ejemplos": [

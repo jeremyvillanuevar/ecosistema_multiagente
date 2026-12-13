@@ -1,4 +1,4 @@
-"""Pruebas del mapa de nombres operativos y de las skills por rol (encargo 12, pasos A y C).
+"""Pruebas del mapa de roles definitivos y de las skills por rol (encargo 14, S2.10).
 
 Solo leen archivos: sin red, sin base de datos y sin ejecutar la CLI.
 """
@@ -16,7 +16,7 @@ CONFIG_ROLES = RAIZ / "src" / "core" / "config_roles_modelos.json"
 SKILLS_ROL = RAIZ / "src" / "skills"
 SKILLS_ESPECIALISTA = RAIZ / ".cline" / "skills"
 
-# Mapa aprobado por Jeremy el 9-dic-2026, en el orden de la tabla del encargo.
+# Mapa aprobado por Jeremy el 9-dic-2026 (aplicado el 12-dic), en el orden del SSOT.
 NOMBRES = [
     "despachador",
     "arquitecto-ecosistema",
@@ -28,29 +28,42 @@ NOMBRES = [
     "asistente-escritorio",
 ]
 
+PRESET = "@preset/ejecutor-cohere-fp8"
+# Los seis roles del mapa que pasan al preset (genealogia y escritorio no cambian).
+ROLES_PRESET = [
+    "despachador",
+    "arquitecto-ecosistema",
+    "programador",
+    "documentador",
+    "investigador-ia",
+    "control-costos",
+]
+
 
 def _roles() -> dict:
     return json.loads(ROLES_OPERATIVOS.read_text(encoding="utf-8"))["roles"]
+
+
+def _alias() -> dict:
+    return json.loads(ROLES_OPERATIVOS.read_text(encoding="utf-8")).get("alias_legados", {})
 
 
 def _roles_ssot() -> dict:
     return json.loads(CONFIG_ROLES.read_text(encoding="utf-8"))["roles"]
 
 
-def test_hay_exactamente_los_ocho_nombres_operativos():
+def test_hay_exactamente_los_ocho_roles_definitivos():
     assert list(_roles()) == NOMBRES
 
 
-def test_cada_id_ssot_existe_con_su_skill_y_no_se_repite():
-    roles = _roles()
-    ssot = _roles_ssot()
-    for nombre, entrada in roles.items():
-        id_ssot = entrada["id_ssot"]
-        assert id_ssot in ssot, f"{nombre}: id_ssot '{id_ssot}' no esta en config_roles_modelos.json"
-        skill = SKILLS_ROL / id_ssot / "SKILL.md"
-        assert skill.is_file(), f"{nombre}: falta src/skills/{id_ssot}/SKILL.md"
-    ids = [entrada["id_ssot"] for entrada in roles.values()]
-    assert len(ids) == len(set(ids)), f"dos nombres operativos apuntan al mismo id del SSOT: {ids}"
+def test_claves_de_roles_operativos_son_exactamente_las_del_ssot():
+    assert set(_roles()) == set(_roles_ssot())
+
+
+def test_cada_rol_tiene_su_skill_en_src_skills():
+    for nombre in _roles():
+        skill = SKILLS_ROL / nombre / "SKILL.md"
+        assert skill.is_file(), f"{nombre}: falta src/skills/{nombre}/SKILL.md"
 
 
 def test_cada_skill_listada_existe_en_cline_skills():
@@ -69,12 +82,29 @@ def test_cada_rol_tiene_al_menos_una_skill_y_ninguna_repetida():
         assert len(skills) == len(set(skills)), f"{nombre}: tiene skills repetidas: {skills}"
 
 
-def test_consulta_genealogia_apunta_a_rol_genealogia_sin_cambiar_su_modelo():
-    entrada = _roles()["consulta-genealogia"]
-    assert entrada["id_ssot"] == "rol-genealogia"
-    rol_ssot = _roles_ssot()["rol-genealogia"]
-    assert resolver_modelo_rol("rol-genealogia") == (
+def test_cada_alias_legado_apunta_a_una_clave_del_ssot():
+    ssot = set(_roles_ssot())
+    for viejo, nuevo in _alias().items():
+        assert nuevo in ssot, f"alias '{viejo}' apunta a '{nuevo}', ausente del SSOT"
+        assert viejo not in ssot, f"alias '{viejo}' no deberia ser una clave del SSOT"
+    # Los ids viejos de la flota anterior quedan cubiertos.
+    assert "rol-auditor-max" in _alias()
+    assert _alias()["rol-auditor-max"] == "arquitecto-ecosistema"
+
+
+def test_consulta_genealogia_conserva_su_modelo():
+    rol_ssot = _roles_ssot()["consulta-genealogia"]
+    assert resolver_modelo_rol("consulta-genealogia") == (
         rol_ssot["provider"],
         rol_ssot["model"],
         rol_ssot.get("prioridad", "mid"),
     )
+    assert rol_ssot["provider"] == "openrouter"
+    assert rol_ssot["model"] == "deepseek/deepseek-v4.1-flash"
+
+
+def test_los_seis_roles_del_mapa_usan_el_preset():
+    for nombre in ROLES_PRESET:
+        provider, model, _prioridad = resolver_modelo_rol(nombre)
+        assert (provider, model) == ("openrouter", PRESET), f"{nombre} -> {provider}/{model}"
+

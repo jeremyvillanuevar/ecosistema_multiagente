@@ -1,11 +1,11 @@
 # Skill: Escriba
-**Nombre operativo:** `documentador` (id interno `rol-escriba`; ver src/core/roles_operativos.json).
+**Rol:** `documentador` (antes `rol-escriba`).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
-- **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
+- **Modelo:** `openrouter/@preset/ejecutor-cohere-fp8`
 - **Prioridad:** `mid`
 - **Justificación:** Procesamiento estructurado GEDCOM/TSV sin juicio genealógico: modelo económico con suficiente precisión de formato.
-- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-escriba --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
+- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent documentador --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Rol: Ingeniero de genealogía.
 

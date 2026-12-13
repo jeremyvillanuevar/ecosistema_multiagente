@@ -6,7 +6,7 @@ NO existe tabla palabra->agente. El rol se infiere por la INTENCIÓN de la consu
 `src/core/enrutador.py`, que compara la consulta contra la `descripcion` y los `ejemplos`
 de cada rol en el SSOT `src/core/config_roles_modelos.json`. Cubrir una intención nueva =
 agregar una frase de ejemplo al SSOT, nunca una regla aquí. Si la confianza es baja o hay
-empate, el enrutador cae (fail-closed) a `rol-arquitecto`: el orquestador NUNCA responde
+empate, el enrutador cae (fail-closed) a `arquitecto-ecosistema`: el orquestador NUNCA responde
 por su cuenta una consulta de dominio (genealogía, investigación, arquitectura, seguridad,
 código, documentación, monitoreo, escritorio). Sólo se responde sin despachar el saludo o
 la conversación sin tarea.
@@ -43,15 +43,15 @@ Al iniciar cualquier sesión, el agente DEBE ejecutar lo siguiente antes de cual
 2. Si el Registro de Activos no está cargado en el contexto, no ejecutar acciones de búsqueda (`Get-ChildItem`). Reportar error de configuración de ontología inmediatamente.
 
 ## 1. Protocolo de Roles
-Nombres operativos aprobados (9-dic-2026) en `src/core/roles_operativos.json`; se usan tal cual
-con `--agent` y son alias del id interno del SSOT (que sigue siendo válido):
-`despachador`=rol-admin · `arquitecto-ecosistema`=rol-arquitecto · `programador`=rol-aula ·
-`documentador`=rol-escriba · `investigador-ia`=rol-investigador · `control-costos`=rol-vigia ·
-`consulta-genealogia`=rol-genealogia · `asistente-escritorio`=rol-ejecutor.
-- Usuario menciona "Admin" -> Leer `./src/skills/rol-admin/SKILL.md` primero.
-- Usuario menciona "Aula" -> Leer `./src/skills/rol-aula/SKILL.md` primero.
-- Usuario menciona "Vigía" -> Leer `./src/skills/rol-vigia/SKILL.md` primero.
-- Usuario menciona "Escriba" -> Leer `./src/skills/rol-escriba/SKILL.md` primero.
+Nombres definitivos (SSOT, 12-dic-2026) en `src/core/roles_operativos.json`; se usan tal cual
+con `--agent` y son las claves de `src/core/config_roles_modelos.json`:
+`despachador` · `arquitecto-ecosistema` · `programador` · `documentador` ·
+`investigador-ia` · `control-costos` · `consulta-genealogia` · `asistente-escritorio`.
+Los ids viejos de la flota anterior siguen aceptándose como alias legados.
+- Usuario menciona "Admin" -> Leer `./src/skills/despachador/SKILL.md` primero.
+- Usuario menciona "Aula" -> Leer `./src/skills/programador/SKILL.md` primero.
+- Usuario menciona "Vigía" -> Leer `./src/skills/control-costos/SKILL.md` primero.
+- Usuario menciona "Escriba" -> Leer `./src/skills/documentador/SKILL.md` primero.
 
 ## 2. Contexto Global
 - Dudas de carpetas, llaves o arquitectura -> Leer `./shared/ontologia_ecosistema.md`.

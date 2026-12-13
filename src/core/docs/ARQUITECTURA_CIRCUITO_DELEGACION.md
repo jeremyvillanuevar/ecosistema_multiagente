@@ -1,6 +1,6 @@
 # Arquitectura del Circuito de Despacho (Enrutamiento + Cortacircuito)
 
-> Autor: `rol-arquitecto`. Fecha: 2026-12-06.
+> Autor: `arquitecto-ecosistema`. Fecha: 2026-12-06.
 > Origen: dictamen sobre el síntoma "crea varios agentes para una pregunta sencilla".
 > SSOT del circuito: `.clinerules` (router) + `src/core/delegacion.py` (spawn forzado).
 > Candado de regresion: `src/core/test_delegacion.py`.
@@ -8,7 +8,7 @@
 ## 1. El sintoma
 
 Una consulta de una sola linea dispara **varios agentes**. Evidencia en
-`logs/model_provenance.jsonl`: 21 spawns de `rol-genealogia` en ~52 min, con rafagas de
+`logs/model_provenance.jsonl`: 21 spawns de `consulta-genealogia` en ~52 min, con rafagas de
 7-22 s. El modelo NO es la causa (20 `MATCH` vs 2 `MISMATCH`).
 
 ## 2. Causa raiz (control de flujo, no del modelo)
@@ -44,7 +44,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | Router/Admin | `.clinerules` | clasifica y delega | No produce respuesta de dominio |
 | `delegacion.py` | `config_roles_modelos.json` + `SKILL.md` | fija provider/model/system + inyecta guardrail | 1 spawn; bloquea re-entrada |
-| `rol-genealogia` | `$GENEALOGIA_ROOT/arbol.ged` | interpreta datos | Solo su SSOT; no toca otros bots |
+| `consulta-genealogia` | `$GENEALOGIA_ROOT/arbol.ged` | interpreta datos | Solo su SSOT; no toca otros bots |
 | `gate_modelos` | registro + modelo real | MATCH/MISMATCH | escribe `model_provenance.jsonl` |
 | `guardrails_genealogia` | `config_guardrails.json` | permite/bloquea rutas | escritura solo en `Bitacora_y_Pendientes/Cline/` |
 

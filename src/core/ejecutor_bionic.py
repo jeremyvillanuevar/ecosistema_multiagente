@@ -23,12 +23,12 @@ ACCIONES_SISTEMA = {
 
 # ... (rest of file)
 
-# Backend del LLM. SSOT del modelo: rol-ejecutor en src/core/config_roles_modelos.json (paridad en tests).
+# Backend del LLM. SSOT del modelo: asistente-escritorio en src/core/config_roles_modelos.json (paridad en tests).
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 MODELO_DEEPSEEK = "deepseek-flash"
 
 ESCRITORIO = Path(os.path.expanduser("~")) / "Desktop"
-SKILL_PATH = Path(__file__).resolve().parents[1] / "skills" / "rol-ejecutor" / "SKILL.md"
+SKILL_PATH = Path(__file__).resolve().parents[1] / "skills" / "asistente-escritorio" / "SKILL.md"
 
 HERRAMIENTAS = [{
     "type": "function",

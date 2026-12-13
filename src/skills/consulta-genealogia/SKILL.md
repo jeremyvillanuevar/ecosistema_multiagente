@@ -1,11 +1,11 @@
 # Skill: Agente Genealogista
-**Nombre operativo:** `consulta-genealogia` (id interno `rol-genealogia`; ver src/core/roles_operativos.json).
+**Rol:** `consulta-genealogia` (antes `rol-genealogia`).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
 - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
 - **Prioridad:** `mid`
 - **Justificación:** Despacho de genealogía con bajo costo (OpenRouter, dic-2026); el juicio genealógico lo aporta la fuente de verdad, no el modelo.
-- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent rol-genealogia --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
+- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent consulta-genealogia --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Rol: Custodio de la verdad histórica familiar Villanueva–Rivera.
 

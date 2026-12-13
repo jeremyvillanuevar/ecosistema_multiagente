@@ -1,6 +1,6 @@
 """Test de gobernanza del circuito de localizacion del GEDCOM (SSOT).
 
-Regla de arquitectura (rol-arquitecto, 14-nov-2026):
+Regla de arquitectura (arquitecto-ecosistema, 14-nov-2026):
     La raiz del corpus genealogico se resuelve SOLO desde la variable de entorno
     GENEALOGIA_ROOT (.env). Prohibido hardcodear unidades de disco en codigo o
     documentacion, y prohibida la ruta relativa `../Genealogia_Villanueva/...`
@@ -27,10 +27,10 @@ _RAIZ_REPO = Path(__file__).resolve().parents[3]
 # Documentos de gobernanza que fijan la ruta de la fuente de verdad.
 _DOCS_GOBERNANZA = (
     "shared/ontologia_ecosistema.md",
-    "src/skills/rol-genealogia/SKILL.md",
-    "src/skills/rol-genealogia/ESPECIFICACION_DATOS.md",
-    "src/skills/rol-genealogia/OPERACIONES.md",
-    "src/skills/rol-auditor-max/SKILL.md",
+    "src/skills/consulta-genealogia/SKILL.md",
+    "src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md",
+    "src/skills/consulta-genealogia/OPERACIONES.md",
+    "src/skills/arquitecto-ecosistema/SKILL.md",
     "src/systems/genealogia/GUARDRAILS.md",
 )
 

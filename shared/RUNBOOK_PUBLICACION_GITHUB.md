@@ -1,6 +1,6 @@
 # RUNBOOK · Publicación del Ecosistema en GitHub
 
-> Autor: `rol-arquitecto`. Objetivo: subir el repositorio local a GitHub **sin filtrar secretos**.
+> Autor: `arquitecto-ecosistema`. Objetivo: subir el repositorio local a GitHub **sin filtrar secretos**.
 > Ver también: `shared/RUNBOOK_REDESPLIEGUE.md`, `shared/PROTOCOLOS_OPERATIVOS.md` §5 y §7.
 
 ## 0. Veredicto (auditoría de estado)

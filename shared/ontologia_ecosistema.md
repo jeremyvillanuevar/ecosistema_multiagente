@@ -14,7 +14,7 @@ Para evitar dependencias de rutas absolutas, usar estas rutas relativas a la ra�
 
 ## 2. Capas y Sistemas
 - Capa 0 (Núcleo): ./src/core/, ./shared/db/ecosistema.db, ./src/skills/
-- Sistema 2 (Escriba/Admin): ./src/systems/genealogia/, ./src/skills/rol-admin/, ./src/skills/rol-genealogia/
+- Sistema 2 (Escriba/Admin): ./src/systems/genealogia/, ./src/skills/despachador/, ./src/skills/consulta-genealogia/
 - Sistema 3 (Vigía): ./src/systems/radar/
 
 ## 3. Infraestructura y FinOps
