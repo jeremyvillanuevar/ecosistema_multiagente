@@ -38,6 +38,9 @@ def temp_db(tmp_path):
     """)
     cursor.execute("INSERT INTO radar_vistos (url_hash, url, titulo, relevante, fecha_proceso) VALUES ('hash1', 'http://url.com', 'Test Item', 1, '2026-01-01')")
     conn.commit()
+    ensure_db_schema(conn)  # S2.3: agrega 'analizado' y 'resumen'
+    cursor.execute("UPDATE radar_vistos SET resumen = 'Resumen real del feed' WHERE url_hash = 'hash1'")
+    conn.commit()
     return db_path, conn
 
 def test_migration_adds_column(temp_db):
@@ -76,3 +79,119 @@ def test_process_radar_logic(temp_db, monkeypatch):
     
     cursor.execute("SELECT COUNT(*) FROM finops_log")
     assert cursor.fetchone()[0] == 1
+
+
+# --- S2.3b: lee la fuente, NO VERIFICADO sin fuente, modelo/precios desde la config, tope por corrida ---
+from src.systems.radar import cliente_openrouter
+
+
+def _preparar(monkeypatch, db_path, respuestas):
+    """Mock de requests.post: devuelve cada respuesta en orden y registra los payloads."""
+    llamadas = []
+
+    class Resp:
+        status_code = 200
+
+        def __init__(self, cuerpo):
+            self._c = cuerpo
+
+        def json(self):
+            return self._c
+
+    def falso_post(url, **kwargs):
+        llamadas.append(kwargs["json"])
+        return Resp(respuestas[min(len(llamadas) - 1, len(respuestas) - 1)])
+
+    monkeypatch.setattr("requests.post", falso_post)
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.DB_PATH", db_path)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.delenv("OPENROUTER_ANALYST_MODEL", raising=False)
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.REPORT_DIR", db_path.parent / "reportes")
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.run_security_audit", lambda: None)
+    return llamadas
+
+
+def _ok(texto="Informe", cost=None, pt=100, ct=50):
+    uso = {"prompt_tokens": pt, "completion_tokens": ct}
+    if cost is not None:
+        uso["cost"] = cost
+    return {"choices": [{"message": {"content": texto}}], "usage": uso}
+
+
+def test_el_prompt_lleva_la_fuente_y_usa_el_preset(temp_db, monkeypatch):
+    db_path, _conn = temp_db
+    llamadas = _preparar(monkeypatch, db_path, [_ok()])
+    process_radar()
+    payload = llamadas[0]
+    assert payload["model"] == "@preset/ejecutor-cohere-fp8"
+    assert payload["max_tokens"] == 900
+    assert payload["messages"][0]["role"] == "system"  # prefijo estable primero
+    assert "Resumen real del feed" in payload["messages"][1]["content"]
+    assert "NO VERIFICADO" in payload["messages"][0]["content"]
+
+
+def test_sin_fuente_no_llama_al_modelo_y_marca_no_verificado(temp_db, monkeypatch):
+    db_path, conn = temp_db
+    conn.execute("UPDATE radar_vistos SET resumen = ''")
+    conn.commit()
+    llamadas = _preparar(monkeypatch, db_path, [_ok()])
+    process_radar()
+    assert llamadas == []
+    reportes = list((db_path.parent / "reportes").glob("*.md"))
+    assert len(reportes) == 1
+    texto = reportes[0].read_text(encoding="utf-8")
+    assert "estado_fuente: no_verificado" in texto and "NO VERIFICADO" in texto
+    assert conn.execute("SELECT analizado FROM radar_vistos").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM finops_log").fetchone()[0] == 0
+
+
+def test_reporte_verificado_lleva_cabecera_con_fuente_y_modelo(temp_db, monkeypatch):
+    db_path, conn = temp_db
+    _preparar(monkeypatch, db_path, [_ok("Cuerpo del informe", cost=0.0004)])
+    process_radar()
+    texto = next((db_path.parent / "reportes").glob("*.md")).read_text(encoding="utf-8")
+    assert texto.startswith("---\ntitulo: Test Item\nfuente: http://url.com\n")
+    assert "estado_fuente: verificado" in texto and "modelo: @preset/ejecutor-cohere-fp8" in texto
+    assert texto.rstrip().endswith("Cuerpo del informe")
+    assert conn.execute("SELECT costo_usd FROM finops_log").fetchone()[0] == 0.0004  # usage.cost real
+
+
+def test_variable_de_entorno_sobrescribe_el_modelo(temp_db, monkeypatch):
+    db_path, _ = temp_db
+    llamadas = _preparar(monkeypatch, db_path, [_ok()])
+    monkeypatch.setenv("OPENROUTER_ANALYST_MODEL", "@preset/otro")
+    process_radar()
+    assert llamadas[0]["model"] == "@preset/otro"
+
+
+def test_costo_estimado_con_los_precios_de_la_config_si_falta_usage_cost():
+    precios = cliente_openrouter.cargar_config()["precios_usd_por_millon"]
+    uso = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000,
+           "prompt_tokens_details": {"cached_tokens": 500_000}}
+    esperado = 500_000 * 0.045 / 1e6 + 500_000 * 0.0025 / 1e6 + 1_000_000 * 0.27 / 1e6
+    assert cliente_openrouter.costo_de_uso(uso, precios) == pytest.approx(esperado)
+
+
+def test_tope_por_corrida_detiene_las_llamadas(temp_db, monkeypatch):
+    db_path, conn = temp_db
+    for i in (2, 3):
+        conn.execute(
+            "INSERT INTO radar_vistos (url_hash, url, titulo, relevante, fecha_proceso, resumen) "
+            "VALUES (?, 'http://u', ?, 1, '2026-01-01', 'r')", (f"h{i}", f"Item {i}"))
+    conn.commit()
+    llamadas = _preparar(monkeypatch, db_path, [_ok(cost=0.06)])  # cada llamada supera el tope de 0.05
+    process_radar()
+    assert len(llamadas) == 1
+    assert conn.execute("SELECT COUNT(*) FROM radar_vistos WHERE analizado = 0").fetchone()[0] == 2
+
+
+def test_slug_seguro_para_windows():
+    from src.systems.radar.etapa2_analista_openrouter import slug_seguro
+
+    assert slug_seguro('A/B: "x"?') == "a_b_x"
+    assert len(slug_seguro("y" * 300)) == 80
+
+
+def test_el_analista_no_usa_modelo_ni_precios_fijos_en_el_codigo():
+    codigo = Path(cliente_openrouter.__file__).with_name("etapa2_analista_openrouter.py").read_text(encoding="utf-8")
+    assert "gpt-4o-mini" not in codigo and "0.00000015" not in codigo
