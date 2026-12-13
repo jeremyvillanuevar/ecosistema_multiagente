@@ -6,6 +6,7 @@ deepseek/deepseek-v4.1-flash en vez de google/gemini-3.5-flash-lite).
 """
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -93,3 +94,91 @@ def test_registrar_procedencia_escribe_jsonl(tmp_path):
     registro = json.loads(lineas[0])
     assert registro["rol"] == "rol-genealogia"
     assert registro["veredicto"] == "MATCH"
+
+
+# --- H4: procedencia de lo que Cline registro (objeto `model` dentro de un `agent_event`) ---
+
+_FIXTURE_REAL = Path(__file__).resolve().parent / "fixtures" / "deleg_real_muestra.jsonl"
+
+
+def _eventos_fixture():
+    eventos = []
+    for linea in _FIXTURE_REAL.read_text(encoding="utf-8").splitlines():
+        try:
+            eventos.append(json.loads(linea))
+        except json.JSONDecodeError:
+            continue  # linea corrupta: se ignora
+    return eventos
+
+
+def _evento_con_modelo(id_modelo="deepseek/deepseek-v4.1-flash", provider="openrouter", anidado=True):
+    modelo = {"id": id_modelo, "provider": provider, "info": {"id": id_modelo, "name": "x"}}
+    if provider is None:
+        modelo.pop("provider")
+    cuerpo = {"type": "config", "payload": {"cfg": {"model": modelo}}} if anidado else {"type": "config", "model": modelo}
+    return {"ts": "t", "type": "agent_event", "event": cuerpo}
+
+
+def test_h4_fixture_real_run_result_no_trae_modelo_y_agent_event_si():
+    from src.core.gate_modelos import extraer_modelo_agent_event
+
+    eventos = _eventos_fixture()
+    run_results = [e for e in eventos if e.get("type") == "run_result"]
+    assert len(run_results) == 1 and "model" not in run_results[0]
+    hallados = [m for m in (extraer_modelo_agent_event(e) for e in eventos) if m is not None]
+    assert hallados == [("deepseek/deepseek-v4.1-flash", "openrouter")]
+
+
+def test_h4_busqueda_recursiva_encuentra_modelo_anidado_en_cualquier_subtipo():
+    from src.core.gate_modelos import extraer_modelo_agent_event
+
+    assert extraer_modelo_agent_event(_evento_con_modelo(anidado=True)) == ("deepseek/deepseek-v4.1-flash", "openrouter")
+    assert extraer_modelo_agent_event(_evento_con_modelo(anidado=False)) == ("deepseek/deepseek-v4.1-flash", "openrouter")
+
+
+def test_h4_ignora_eventos_que_no_son_agent_event_y_modelos_sin_id():
+    from src.core.gate_modelos import extraer_modelo_agent_event
+
+    assert extraer_modelo_agent_event({"type": "run_result", "model": {"id": "x", "provider": "y"}}) is None
+    assert extraer_modelo_agent_event({"type": "agent_event", "event": {"model": {"name": "sin id"}}}) is None
+    assert extraer_modelo_agent_event({"type": "agent_event", "event": {"model": "texto"}}) is None
+    assert extraer_modelo_agent_event(None) is None
+
+
+def test_h4_procedencia_match_si_id_y_provider_coinciden_con_el_ssot():
+    from src.core.gate_modelos import verificar_procedencia_evento
+
+    proc = verificar_procedencia_evento("rol-genealogia", ("deepseek/deepseek-v4.1-flash", "openrouter"))
+    assert (proc.ok, proc.veredicto, proc.origen) == (True, "MATCH", "agent_event")
+
+
+@pytest.mark.parametrize(
+    "modelo_evento",
+    [
+        ("anthropic/claude-haiku-5.5", "openrouter"),  # otro modelo
+        ("deepseek/deepseek-v4.1-flash", "deepseek"),  # mismo modelo, otro provider
+    ],
+)
+def test_h4_procedencia_mismatch_si_id_o_provider_difieren(modelo_evento):
+    from src.core.gate_modelos import verificar_procedencia_evento
+
+    proc = verificar_procedencia_evento("rol-genealogia", modelo_evento)
+    assert (proc.ok, proc.veredicto) == (False, "MISMATCH")
+
+
+def test_h4_procedencia_unknown_si_no_aparece_el_modelo_o_falta_provider():
+    from src.core.gate_modelos import verificar_procedencia_evento
+
+    sin_nada = verificar_procedencia_evento("rol-genealogia", None)
+    sin_provider = verificar_procedencia_evento("rol-genealogia", ("deepseek/deepseek-v4.1-flash", None))
+    assert (sin_nada.ok, sin_nada.veredicto) == (False, "UNKNOWN")
+    assert (sin_provider.ok, sin_provider.veredicto) == (False, "UNKNOWN")
+
+
+def test_modelo_coincide_tolera_solo_el_prefijo_del_provider():
+    from src.core.gate_modelos import modelo_coincide
+
+    assert modelo_coincide("DeepSeek-Flash", "deepseek-flash")
+    assert modelo_coincide("deepseek/deepseek-flash", "deepseek-flash", "deepseek")
+    assert not modelo_coincide("otra-org/deepseek-flash", "deepseek-flash", "deepseek")
+    assert not modelo_coincide("deepseek-flash-pro", "deepseek-flash")

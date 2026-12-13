@@ -119,7 +119,7 @@
             ]
         },
         "rol-ejecutor": {
-            "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "prioridad": "low",
+            "provider": "deepseek", "model": "deepseek-flash", "prioridad": "low",
             "descripcion": "Ejecución de tareas automáticas de escritorio.",
             "enrutable": true,
             "ejemplos": [

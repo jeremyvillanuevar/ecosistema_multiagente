@@ -1,0 +1,5 @@
+{"ts":"2026-12-06T00:00:00.000Z","type":"agent_event","event":{"type":"iteration_start","iteration":1}}
+{"ts":"2026-12-06T00:00:01.000Z","type":"agent_event","event":{"type":"config","model":{"id":"deepseek/deepseek-v4.1-flash","provider":"openrouter","info":{"id":"deepseek/deepseek-v4.1-flash","name":"DeepSeek V4.1 Flash","contextWindow":1048576,"maxTokens":393216,"capabilities":["prompt-cache"],"reasoningOptions":[{"type":"effort","values":["none","low","high","max"]}]}}}}
+{"ts":"2026-12-06T00:00:02.000Z","type":"agent_event","event":{"type":"usage"
+{"ts":"2026-12-06T00:00:03.000Z","type":"agent_event","event":{"type":"done","reason":"completed","text":"listo","iterations":28}}
+{"ts":"2026-12-06T00:00:04.000Z","type":"run_result","finishReason":"completed","iterations":28,"usage":{"inputTokens":2744258,"outputTokens":16436,"cacheReadTokens":2612864,"cacheWriteTokens":0,"totalCost":0.05218},"aggregateUsage":{"inputTokens":2744258,"outputTokens":16436,"cacheReadTokens":2612864,"cacheWriteTokens":0,"totalCost":0.05218},"durationMs":178288,"text":"listo"}

@@ -36,6 +36,7 @@ _LOG_PROCEDENCIA = _ROOT / "logs" / "model_provenance.jsonl"
 VEREDICTO_MATCH = "MATCH"
 VEREDICTO_MISMATCH = "MISMATCH"
 VEREDICTO_DESCONOCIDO = "ROL_DESCONOCIDO"
+VEREDICTO_UNKNOWN = "UNKNOWN"  # Cline no registro el modelo en ningun agent_event (no se puede verificar)
 
 
 class ModeloNoAutorizadoError(RuntimeError):
@@ -55,6 +56,7 @@ class Procedencia:
     veredicto: str
     ok: bool
     ts: str
+    origen: str = "forzado"  # "forzado" (lo que el despachador pidio) | "agent_event" (lo que Cline registro)
 
 
 def cargar_registro() -> dict:
@@ -71,6 +73,86 @@ def modelo_declarado(rol: str):
     return entrada.get("provider"), entrada.get("model"), entrada.get("prioridad")
 
 
+def _buscar_clave_modelo(obj) -> dict | None:
+    """Busca recursivamente la PRIMERA clave "model" cuyo valor es un objeto con "id" (texto no vacio)."""
+    if isinstance(obj, dict):
+        modelo = obj.get("model")
+        if isinstance(modelo, dict) and isinstance(modelo.get("id"), str) and modelo["id"].strip():
+            return modelo
+        for valor in obj.values():
+            hallado = _buscar_clave_modelo(valor)
+            if hallado is not None:
+                return hallado
+    elif isinstance(obj, list):
+        for valor in obj:
+            hallado = _buscar_clave_modelo(valor)
+            if hallado is not None:
+                return hallado
+    return None
+
+
+def extraer_modelo_agent_event(evento) -> tuple[str, str | None] | None:
+    """(model.id, model.provider) del PRIMER objeto `model` dentro de un `agent_event`; None si no hay.
+
+    Forma real observada en los logs de cline-cli 3.0.76 (9-dic): `run_result` NO trae modelo;
+    el modelo aparece UNA vez, dentro de un `agent_event`, como objeto
+    `{"id": "deepseek/deepseek-v4.1-flash", "provider": "openrouter", "info": {...}}`.
+    El subtipo exacto del evento no esta identificado: por eso la busqueda es recursiva.
+    """
+    if not isinstance(evento, dict) or evento.get("type") != "agent_event":
+        return None
+    modelo = _buscar_clave_modelo(evento)
+    if modelo is None:
+        return None
+    provider = modelo.get("provider")
+    provider = provider.strip() if isinstance(provider, str) and provider.strip() else None
+    return modelo["id"].strip(), provider
+
+
+def modelo_coincide(real: str, declarado: str, provider: str | None = None) -> bool:
+    """Igualdad exacta (sin mayusculas), tolerando solo el prefijo `<provider>/` en el real."""
+    r, d = real.strip().casefold(), declarado.strip().casefold()
+    if r == d:
+        return True
+    p = (provider or "").strip().casefold()
+    return bool(p) and r == f"{p}/{d}"
+
+
+def verificar_procedencia_evento(rol: str, modelo_evento: tuple[str, str | None] | None) -> Procedencia:
+    """Procedencia de lo que Cline PIDIO: compara el modelo/provider DECLARADO del rol (SSOT) con
+    el objeto `model` que Cline registro en un `agent_event` (`model.id` y `model.provider`).
+
+    - No aparece (o aparece sin `provider`) => UNKNOWN, ok=False. No se asume MATCH.
+    - `model.id` o `model.provider` distinto del declarado => MISMATCH, ok=False.
+    - Ambos coinciden => MATCH.
+    Limite: prueba que Cline configuro/pidio ese modelo a traves de ese proveedor (p.ej. OpenRouter),
+    NO cual proveedor/endpoint de OpenRouter respondio realmente la peticion.
+    """
+    declarado = modelo_declarado(rol)
+    if declarado is None:
+        return Procedencia(
+            rol=rol, modelo_declarado=None, modelo_real="", provider_declarado=None,
+            provider_real=None, prioridad=None, veredicto=VEREDICTO_DESCONOCIDO, ok=False,
+            ts=datetime.now(UTC).isoformat(), origen="agent_event",
+        )
+    prov_dec, mod_dec, prio = declarado
+    if modelo_evento is None or modelo_evento[1] is None:
+        id_real = modelo_evento[0] if modelo_evento is not None else ""
+        return Procedencia(
+            rol=rol, modelo_declarado=mod_dec, modelo_real=id_real, provider_declarado=prov_dec,
+            provider_real=None, prioridad=prio, veredicto=VEREDICTO_UNKNOWN, ok=False,
+            ts=datetime.now(UTC).isoformat(), origen="agent_event",
+        )
+    id_real, prov_real = modelo_evento
+    ok = modelo_coincide(id_real, mod_dec, prov_dec) and prov_real.casefold() == prov_dec.casefold()
+    return Procedencia(
+        rol=rol, modelo_declarado=mod_dec, modelo_real=id_real, provider_declarado=prov_dec,
+        provider_real=prov_real, prioridad=prio,
+        veredicto=VEREDICTO_MATCH if ok else VEREDICTO_MISMATCH, ok=ok,
+        ts=datetime.now(UTC).isoformat(), origen="agent_event",
+    )
+
+
 def verificar_procedencia(rol: str, modelo_real: str, provider_real: str | None = None) -> Procedencia:
     """Compara el modelo DECLARADO del rol contra el modelo REAL observado.
 
@@ -83,7 +165,7 @@ def verificar_procedencia(rol: str, modelo_real: str, provider_real: str | None 
         veredicto, ok = VEREDICTO_DESCONOCIDO, False
     else:
         prov_dec, mod_dec, prioridad = declarado
-        ok = modelo_real == mod_dec
+        ok = modelo_coincide(modelo_real, mod_dec, prov_dec)
         veredicto = VEREDICTO_MATCH if ok else VEREDICTO_MISMATCH
 
     return Procedencia(

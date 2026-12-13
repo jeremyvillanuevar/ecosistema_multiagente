@@ -4,7 +4,7 @@ from pathlib import Path
 
 # Configuración
 SEARCH_PATHS = [Path(".")]
-IGNORE_DIRS = {".venv", ".git", "__pycache__", "shared/db", "sys3_radar_ia/reportes"}
+IGNORE_DIRS = {".venv", ".git", "__pycache__", "shared/db", "src/systems/radar/reportes"}
 # Patrones simples para buscar posibles secretos
 SECRET_PATTERNS = [
     re.compile(r"(?i)(api[_-]?key|secret|token|password|auth[_-]?token)[\s:=]+['\"]([a-zA-Z0-9_\-\.]{16,})['\"]"),
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 def audit():
     found_secrets = False
     for path in Path(".").rglob("*"):
-        if any(ignore in str(path) for ignore in IGNORE_DIRS):
+        if any(ignore in path.as_posix() for ignore in IGNORE_DIRS):  # as_posix: en Windows str(path) usa "\\"
             continue
         
         if path.is_file() and path.suffix not in [".db", ".log", ".pyc"]:

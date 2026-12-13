@@ -14,10 +14,11 @@ from src.core.guardrails_llm import llamar_bionic_seguro
 
 load_dotenv()
 
-ROOT = Path(__file__).resolve().parents[1]
+RADAR_DIR = Path(__file__).resolve().parent
+ROOT = RADAR_DIR.parents[2]  # raiz del repo (este archivo vive en src/systems/radar/)
 DB_PATH = ROOT / "shared" / "db" / "ecosistema.db"
-SKILL_PATH = ROOT / "shared" / "skills" / "evaluar-herramienta-ia" / "SKILL.md"
-RSS_CONFIG = ROOT / "sys3_radar_ia" / "fuentes_rss.json"
+SKILL_PATH = RADAR_DIR / "SKILL_evaluar_herramienta_ia.md"
+RSS_CONFIG = RADAR_DIR / "fuentes_rss.json"
 
 # Load sources from JSON
 def get_rss_sources() -> list[str]:

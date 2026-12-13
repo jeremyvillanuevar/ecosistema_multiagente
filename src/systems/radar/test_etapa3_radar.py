@@ -18,13 +18,13 @@ from src.systems.radar.etapa1_curador_bionic import obtener_noticias_rss
 
 
 @pytest.fixture
-def temp_db():
+def temp_db(monkeypatch):
     """Crea una base de datos temporal en un directorio único para evitar bloqueos."""
     with tempfile.TemporaryDirectory() as tmpdir:
         db_path = Path(tmpdir) / "test_ecosistema.db"
         
         # Configurar la ruta de la base de datos
-        notificador_telegram.DB_PATH = db_path
+        monkeypatch.setattr(notificador_telegram, "DB_PATH", db_path)
         
         conn = sqlite3.connect(db_path)
         conn.execute("""

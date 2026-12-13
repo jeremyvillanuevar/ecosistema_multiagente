@@ -104,4 +104,25 @@ encoding (la consola cp1252 está resuelta por `src/core/consola.py`; el log por
 [ ] pytest -q       -> N passed
 [ ] qa_verificador --qa-suite -> Exit 0
 [ ] smoke: delegacion --dry-run -> JSON con modelo forzado, sin encoding errors
+[ ] cline auth openrouter (interactivo, clave nueva para este equipo; ver §9)
 ```
+
+## 9. Clave de OpenRouter para Cline (al cambiar de equipo)
+
+- La clave **no** va en git, ni en `.env`, ni en ningún `.md` del repo. Cline la guarda en su
+  configuración de usuario, **fuera del repo**: `C:\Users\<user>\.cline\data\settings\providers.json`
+  (Cline Desktop y `cline-cli` leen ese mismo archivo).
+- **No copiar** `providers.json` de un equipo a otro: en el equipo nuevo se crea una **clave nueva**
+  en OpenRouter (https://openrouter.ai/settings/keys), con nombre que indique el equipo y límite
+  mensual (hoy `eco-uso-manual`, US$2/mes). La clave solo se muestra una vez al crearla.
+- Registrarla con `cline auth` en modo **interactivo**, sin `-k`/`--apikey` en la línea de comando
+  (queda en el historial):
+
+```powershell
+& "$env:LOCALAPPDATA\Cline\cline-cli.exe" auth openrouter
+```
+
+- Modelo/preset del ejecutor: `@preset/ejecutor-cohere-fp8` (fija el proveedor Cohere fp8, sin fallback).
+- Al retirar el equipo viejo, **revocar** su clave en OpenRouter.
+- Futuro (una clave por rol): cada rol tendrá su propio `--data-dir`, autenticado con
+  `cline auth --data-dir <dir> openrouter`; la clave quedará en `<dir>\settings\providers.json`, también fuera de git.

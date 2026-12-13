@@ -25,8 +25,9 @@ def run_analyst(_=None):
 bus.subscribe("CURACION_FINALIZADA", run_analyst)
 
 # Configuración básica
-DB_PATH = Path("shared/db/ecosistema.db")
-REPORT_DIR = Path("sys3_radar_ia/reportes")
+ROOT = Path(__file__).resolve().parents[3]  # raiz del repo (src/systems/radar/)
+DB_PATH = ROOT / "shared" / "db" / "ecosistema.db"
+REPORT_DIR = Path(__file__).resolve().parent / "reportes"
 FINOPS_ALERT_USD = 7.00
 
 logging.basicConfig(level=logging.INFO)
@@ -35,9 +36,9 @@ logger = logging.getLogger(__name__)
 def run_security_audit():
     logger.info("Ejecutando auditoría de seguridad previa...")
     # Use sys.executable to run audit_secrets.py, ensure path is correct
-    audit_script_path = Path("src/systems/radar/audit_secrets.py").resolve()
+    audit_script_path = Path(__file__).resolve().with_name("audit_secrets.py")
     # Ejecutar desde la raíz del proyecto para que Path(".") detecte bien los archivos
-    result = subprocess.run([sys.executable, str(audit_script_path)], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2], check=False)
+    result = subprocess.run([sys.executable, str(audit_script_path)], capture_output=True, text=True, cwd=ROOT, check=False)
     if result.returncode != 0:
         logger.error(f"Error en auditoría: {result.stderr}")
     else:

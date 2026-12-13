@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]  # raiz del repo (src/systems/radar/)
 DB_PATH = ROOT / "shared" / "db" / "ecosistema.db"
 
 def enviar_mensaje_telegram(mensaje: str):

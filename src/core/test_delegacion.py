@@ -268,14 +268,13 @@ def test_lanzar_agente_rol_detach_completado(monkeypatch, tmp_path):
 
     resultado = lanzar_agente_rol("rol-genealogia", "consulta detach", dry_run=False, detach=True, espera=5)
     assert resultado["detached"] is True
-    assert resultado["completado"] is True
     assert resultado["returncode"] == 0
     assert resultado["pid"] == 4242
-    assert panel.exists()  # exito => registrado (dedupe)
-
-    # El reintento se omite por idempotencia (despacho completado).
-    segundo = lanzar_agente_rol("rol-genealogia", "consulta detach", dry_run=False, detach=True, espera=5)
-    assert segundo.get("omitido") is True
+    # H4: el proceso falso no escribio ningun agent_event con `model` => procedencia UNKNOWN
+    # => NO se anota completado (fail-closed) y el reintento NO se omite.
+    assert resultado["cierre"]["procedencia"] == "UNKNOWN"
+    assert resultado["completado"] is False
+    assert not panel.exists()
 
 
 def test_lanzar_agente_rol_detach_sigue_en_segundo_plano(monkeypatch, tmp_path):
@@ -386,7 +385,6 @@ def test_monitorizar_salida_sale_en_cuanto_aparece_done(tmp_path):
     resultado = monitorizar_salida(
         ruta, max_espera=1000, intervalo=1.0, clave="abc", dormir=dormir_falso, reloj=reloj_falso
     )
-    assert resultado["completado"] is True
     assert resultado["estado"] == "completado"
     assert resultado["clave"] == "abc"
     assert resultado["evento"]["texto"] == "hecho"
@@ -471,3 +469,174 @@ def test_main_monitor_acepta_clave_explicita(tmp_path, capsys):
     assert rc == 0
     assert salida["clave"] == "mi-clave"
 
+
+
+# --- N4: cerrar el ciclo del --detach (meta + monitor + modelo en agent_event + metricas) ---
+
+_MODELO_GENEALOGIA = "deepseek/deepseek-v4.1-flash"  # el declarado en el SSOT para rol-genealogia
+_FIXTURE_REAL = Path(__file__).resolve().parent / "fixtures" / "deleg_real_muestra.jsonl"
+
+
+def _linea_run_result(finish="completed", usage=None, iterations=28, duration=178288):
+    """`run_result` con la forma REAL de cline-cli 3.0.76: NO trae campo `model`."""
+    if usage is None:
+        usage = {
+            "inputTokens": 2744258, "outputTokens": 16436, "cacheReadTokens": 2612864,
+            "cacheWriteTokens": 0, "totalCost": 0.05218,
+        }
+    return json.dumps({
+        "ts": "2026-12-06T00:00:04.000Z", "type": "run_result", "finishReason": finish,
+        "iterations": iterations, "usage": usage, "aggregateUsage": usage,
+        "durationMs": duration, "text": "listo",
+    })
+
+
+def _linea_agent_event_modelo(id_modelo=_MODELO_GENEALOGIA, provider="openrouter"):
+    """`agent_event` que contiene el objeto `model` (forma real; el subtipo no esta identificado)."""
+    modelo = {"id": id_modelo, "info": {"id": id_modelo, "name": "DeepSeek V4.1 Flash"}}
+    if provider is not None:
+        modelo["provider"] = provider
+    return json.dumps({"ts": "t", "type": "agent_event", "event": {"type": "config", "model": modelo}})
+
+
+def _lanzar_detach_vencido(monkeypatch, tmp_path):
+    """Lanza un despacho cuya ventana de espera vence (el hijo sigue corriendo)."""
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
+    res = lanzar_agente_rol("rol-genealogia", "tarea larga N4", dry_run=False, detach=True, espera=1)
+    assert res["completado"] is False
+    return panel, Path(res["salida"]), res["clave"]
+
+
+def _estados(panel):
+    return [json.loads(x)["estado"] for x in panel.read_text(encoding="utf-8").strip().splitlines()]
+
+
+def _ultima_linea(panel):
+    return json.loads(panel.read_text(encoding="utf-8").strip().splitlines()[-1])
+
+
+def test_n4_detach_escribe_meta_para_poder_cerrar_despues(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    meta = json.loads(salida.with_name(salida.name.replace(".out.json", ".meta.json")).read_text(encoding="utf-8"))
+    assert meta["agent_id"] == "rol-genealogia"
+    assert meta["clave"] == clave
+    assert meta["pid"] == 4242
+
+
+def test_n4_monitor_cierra_el_ciclo_y_registra_metricas_en_el_ledger(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    assert _estados(panel)[-1] == "lanzado"
+    # log con la forma real (incluye una linea corrupta): modelo en un agent_event, run_result sin model
+    salida.write_text(_FIXTURE_REAL.read_text(encoding="utf-8"), encoding="utf-8")
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    cierre = res["cierre"]
+    assert res["completado"] is True
+    assert cierre["estado"] == "completado"
+    assert cierre["procedencia"] == "MATCH"
+    assert cierre["modelo_cline"] == _MODELO_GENEALOGIA
+    assert cierre["provider_cline"] == "openrouter"
+    assert (cierre["inputTokens"], cierre["cacheReadTokens"], cierre["outputTokens"]) == (2744258, 2612864, 16436)
+    assert cierre["totalCost"] == 0.05218
+    assert (cierre["iterations"], cierre["durationMs"]) == (28, 178288)
+    assert cierre["tasaCache"] == 0.9521  # 2612864 / 2744258
+
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "completado"
+    assert linea["totalCost"] == 0.05218 and linea["tasaCache"] == 0.9521
+    assert linea["procedencia"] == "MATCH" and linea["agent_id"] == "rol-genealogia"
+
+    n = len(_estados(panel))
+    monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)  # idempotente
+    assert len(_estados(panel)) == n
+
+    # Y el reintento ya se omite por idempotencia.
+    assert lanzar_agente_rol("rol-genealogia", "tarea larga N4", dry_run=False, detach=True, espera=1).get("omitido")
+
+
+def test_n4_espera_gracia_a_run_result_que_llega_despues_de_done(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_linea_agent_event_modelo() + "\n" + _linea_done() + "\n", encoding="utf-8")
+
+    def dormir(_s):  # durante la espera aparece el run_result (llega DESPUES de done)
+        with salida.open("a", encoding="utf-8") as f:
+            f.write(_linea_run_result() + "\n")
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01, dormir=dormir)
+    assert res["cierre"]["totalCost"] == 0.05218
+    assert res["cierre"]["estado"] == "completado"
+
+
+def test_n4_modelo_o_provider_distinto_del_declarado_no_se_marca_completado(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_agent_event_modelo("anthropic/claude-haiku-5.5") + "\n" + _linea_done() + "\n" + _linea_run_result() + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["estado"] == "procedencia_rechazada"
+    assert res["cierre"]["procedencia"] == "MISMATCH"
+    assert res["completado"] is False
+    assert _estados(panel)[-1] == "lanzado"  # no se registro como completado
+
+
+def test_n4_provider_distinto_del_declarado_es_mismatch(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_agent_event_modelo(provider="deepseek") + "\n" + _linea_done() + "\n" + _linea_run_result() + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["procedencia"] == "MISMATCH"
+    assert _estados(panel)[-1] == "lanzado"
+
+
+def test_n4_hijo_fallido_no_se_marca_completado(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_agent_event_modelo() + "\n" + _linea_done(reason="error") + "\n" + _linea_run_result(finish="error") + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["estado"] == "fallido"
+    assert _estados(panel)[-1] == "lanzado"
+
+
+def test_n4_sin_modelo_en_ningun_agent_event_es_unknown_y_no_completa(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_linea_done() + "\n" + _linea_run_result() + "\n", encoding="utf-8")  # run_result sin model
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["procedencia"] == "UNKNOWN"
+    assert res["cierre"]["estado"] == "procedencia_rechazada"
+    assert res["completado"] is False
+    assert _estados(panel)[-1] == "lanzado"
+
+
+def test_n4_metricas_quedan_en_none_si_no_hay_run_result(monkeypatch, tmp_path):
+    from src.core.delegacion import extraer_metricas
+
+    assert extraer_metricas(None) == {
+        "inputTokens": None, "cacheReadTokens": None, "outputTokens": None, "totalCost": None,
+        "iterations": None, "durationMs": None, "tasaCache": None,
+    }
+    assert extraer_metricas({"usage": {"inputTokens": 0, "cacheReadTokens": 0}})["tasaCache"] is None
+
+
+def test_n4_despacho_antiguo_sin_meta_se_comporta_como_antes(tmp_path):
+    ruta = tmp_path / "deleg_viejo.out.json"
+    ruta.write_text(_linea_done() + "\n", encoding="utf-8")
+    res = monitorizar_salida(ruta, max_espera=1, intervalo=0.01)
+    assert res["completado"] is True
+    assert "cierre" not in res
+
+
+def test_rol_ejecutor_se_despacha_con_deepseek_directo():
+    cmd, provider, model, prioridad = construir_comando("rol-ejecutor", "lista el escritorio")
+    assert (provider, model, prioridad) == ("deepseek", "deepseek-flash", "low")
+    assert cmd[cmd.index("--provider") + 1] == "deepseek"
+    assert cmd[cmd.index("--model") + 1] == "deepseek-flash"
