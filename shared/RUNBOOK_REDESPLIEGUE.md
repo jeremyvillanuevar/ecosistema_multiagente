@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-12
+tema: Runbook: redespliegue del entorno
+resumen: Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias).
+---
+
 # RUNBOOK · Redespliegue del Ecosistema Multiagente
 
 > Autor: `arquitecto-ecosistema`. Fecha: 2026-12-06.

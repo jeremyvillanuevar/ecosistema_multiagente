@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-13
+tema: Encargo 17 (S2.13): curador JSON y notificador
+resumen: Curador que devuelve JSON (razonamiento apagado), notificador solo con relevantes y renombre neutro.
+---
+
 # Bitácora — Encargo 17 (S2.13): curador que sí devuelve JSON (razonamiento apagado), notificador solo con relevantes y renombre neutro de la etapa 1
 
 - **Fecha:** 13-dic-2026

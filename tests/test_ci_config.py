@@ -65,3 +65,11 @@ def test_ci_corre_ruff_pytest_y_los_gates_del_ssot():
     assert "src.core.candado_ssot --check" in comandos
     assert "src.core.gen_registro_roles --check" in comandos
 
+
+# --- S2.16: el CI verifica el indice de documentos ---
+
+
+def test_ci_corre_el_check_del_indice_de_documentos():
+    comandos = " ".join(str(p.get("run", "")) for p in _pasos_ci()["steps"])
+    assert "src.core.gen_indice_docs --check" in comandos
+

@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-06
+tema: Arquitectura del grafo de genealogia
+resumen: Circuito de pensamiento en LangGraph (StateGraph) del sistema de genealogia.
+---
+
 # Arquitectura del Circuito de Genealogía (Grafo de Pensamiento)
 
 > Autor: `arquitecto-ecosistema` (por delegación del Admin). Fecha: 2026-12-06.

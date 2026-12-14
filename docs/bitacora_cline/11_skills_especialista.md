@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-12
+tema: Encargo 11 (S2.7): skills de especialista
+resumen: Seis skills cortos (uno por tecnologia) en .cline/skills con hechos verificados del repo.
+---
+
 # Bitácora — Encargo 11 (S2.7): skills cortos de especialista (uno por tecnología)
 
 - **Fecha:** 12-dic-2026

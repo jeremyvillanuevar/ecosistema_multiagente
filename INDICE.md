@@ -1,0 +1,114 @@
+# Indice de documentos del Ecosistema Multiagente
+
+> ARCHIVO GENERADO — NO EDITAR A MANO.
+> Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
+> Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
+
+Total: 38 documentos con ficha, 30 excluidos de la ficha.
+
+## Vigente
+
+### norma
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md) | Bucle autonomo de Cline (encargo, pruebas, push) | Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a semana2. |
+| [docs/CONVENCION_DOCUMENTOS.md](docs/CONVENCION_DOCUMENTOS.md) | Convencion de fichas e indice de documentos | Todo .md rastreado lleva ficha YAML; INDICE.md se genera con gen_indice_docs; exclusiones con motivo. |
+| [shared/PROTOCOLOS_OPERATIVOS.md](shared/PROTOCOLOS_OPERATIVOS.md) | Protocolos operativos del ecosistema | Instrucciones mandatorias para agentes; contenido desactualizado (ver H-8 de la auditoria 2026-12-14). |
+| [shared/guardrails/GENEALOGIA.md](shared/guardrails/GENEALOGIA.md) | Guardrails de genealogia | Reglas inquebrantables del proyecto genealogico: sin FamilySearch, sin gen.py, backup y privacidad. |
+| [src/skills/consulta-genealogia/GUARDRAILS.md](src/skills/consulta-genealogia/GUARDRAILS.md) | Guardrails del agente genealogista | Reglas de seguridad del rol genealogia: sin FamilySearch, sin gen.py y verificacion manual. |
+| [src/skills/despachador/PROTOCOLOS.md](src/skills/despachador/PROTOCOLOS.md) | Protocolos del rol Admin | Reglas de despacho y operativa del rol despachador (identidad, arranque y desafio). |
+
+### referencia
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [BACKLOG.md](BACKLOG.md) | Backlog del ecosistema (fases y pendientes) | Lista de pendientes por fases; sin estado real desde la Fase 1 (ver H-10 de la auditoria 2026-12-14). |
+| [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto (desactualizado) | Foto del estado del ecosistema (22/11/2026); le faltan S2.11-S2.14 (ver H-10 de la auditoria 2026-12-14). |
+| [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
+| [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
+| [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
+| [shared/ontologia_ecosistema.md](shared/ontologia_ecosistema.md) | Ontologia del ecosistema (registro de activos) | Registro de activos con rutas relativas y mapa de navegacion del ecosistema multiagente. |
+| [src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md](src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md) | Arquitectura del circuito de delegacion | Enrutamiento mas cortacircuito anti-spawn: como se despacha un rol con su modelo forzado y sin re-entrada. |
+| [src/core/docs/ARQUITECTURA_ENRUTAMIENTO_DINAMICO.md](src/core/docs/ARQUITECTURA_ENRUTAMIENTO_DINAMICO.md) | Enrutamiento dinamico intencion -> rol | Enrutamiento por significado contra la descripcion y ejemplos de cada rol del SSOT (fail-closed). |
+| [src/core/docs/ARQUITECTURA_GOBERNANZA_MODELOS.md](src/core/docs/ARQUITECTURA_GOBERNANZA_MODELOS.md) | Gobernanza de modelos por rol | Circuito de procedencia del modelo por rol: SSOT, gate_modelos fail-closed y candado de paridad. |
+| [src/skills/consulta-genealogia/ONTOLOGIA.md](src/skills/consulta-genealogia/ONTOLOGIA.md) | Ontologia del agente genealogista | Taxonomia de fuentes y definiciones tecnicas del rol genealogia. |
+| [src/skills/despachador/FINOPS.md](src/skills/despachador/FINOPS.md) | FinOps y cierre del rol Admin | Criterios de recursos, presupuesto y entrega del rol despachador (Admin). |
+| [src/systems/genealogia/ONTOLOGIA.md](src/systems/genealogia/ONTOLOGIA.md) | Ontologia y esquemas de genealogia | Taxonomia y esquemas tecnicos del sistema de genealogia (personas, certeza, ramas). |
+| [src/systems/genealogia/OPERACIONES.md](src/systems/genealogia/OPERACIONES.md) | Operaciones del sistema de genealogia | Flujo de trabajo del agente genealogista y del sistema de genealogia (SSOT por GENEALOGIA_ROOT). |
+| [src/systems/genealogia/docs/ARQUITECTURA_GRAFO.md](src/systems/genealogia/docs/ARQUITECTURA_GRAFO.md) | Arquitectura del grafo de genealogia | Circuito de pensamiento en LangGraph (StateGraph) del sistema de genealogia. |
+| [src/systems/radar/SKILL.md](src/systems/radar/SKILL.md) | Skill de auditoria de seguridad (radar) | Skill del agente auditor que escanea el ecosistema en busca de secretos hardcodeados. |
+
+## Historico
+
+### referencia
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [src/core/docs/EVALUACION_SISTEMA_Y_MULTIPLEXER.md](src/core/docs/EVALUACION_SISTEMA_Y_MULTIPLEXER.md) | Evaluacion del sistema y multiplexer | Evaluacion del sistema multiagente y analisis de si Cline funciona como multiplexer; estado superado. |
+
+### bitacora
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [docs/bitacora_cline/09_revisor_agy_y_reglas.md](docs/bitacora_cline/09_revisor_agy_y_reglas.md) | Encargo 09 (S2.5): revisor agy y reglas | Crea la auditoria de diff y la revision con agy, y deja las reglas del flujo autonomo (Etapa 1). |
+| [docs/bitacora_cline/10_piloto_robustez_etapa4.md](docs/bitacora_cline/10_piloto_robustez_etapa4.md) | Encargo 10 (S2.6): robustez de la etapa 4 | Piloto del flujo autonomo: robustez de la etapa 4 del radar (compilador de propuestas). |
+| [docs/bitacora_cline/11_skills_especialista.md](docs/bitacora_cline/11_skills_especialista.md) | Encargo 11 (S2.7): skills de especialista | Seis skills cortos (uno por tecnologia) en .cline/skills con hechos verificados del repo. |
+| [docs/bitacora_cline/12_roles_skills_delegacion.md](docs/bitacora_cline/12_roles_skills_delegacion.md) | Encargo 12 (S2.8): roles, skills y delegacion | Nombres de rol aprobados, varias skills por rol, delegacion como camino normal y guarda de push. |
+| [docs/bitacora_cline/13_humo_delegacion.md](docs/bitacora_cline/13_humo_delegacion.md) | Encargo 13 (S2.9): indice y humo de delegacion | Indice de bitacoras y prueba de humo del camino de delegacion. |
+| [docs/bitacora_cline/14_renombre_ssot_preset.md](docs/bitacora_cline/14_renombre_ssot_preset.md) | Encargo 14 (S2.10): renombre SSOT y preset | Renombre de roles en el SSOT, fusion del auditor y paso al preset de modelos. |
+| [docs/bitacora_cline/15_aislamiento_hijo_gitignore_textos.md](docs/bitacora_cline/15_aislamiento_hijo_gitignore_textos.md) | Encargo 15 (S2.11): aislamiento del hijo | Directorio de trabajo explicito del hijo, .gitignore de radar_* y textos del sello. |
+| [docs/bitacora_cline/16_radar_etapa1_deepseek.md](docs/bitacora_cline/16_radar_etapa1_deepseek.md) | Encargo 16 (S2.12): etapa 1 a DeepSeek | La etapa 1 del radar pasa de Bionic a DeepSeek V4.1 Flash (OpenRouter), con tope compartido. |
+| [docs/bitacora_cline/17_radar_json_y_notificador.md](docs/bitacora_cline/17_radar_json_y_notificador.md) | Encargo 17 (S2.13): curador JSON y notificador | Curador que devuelve JSON (razonamiento apagado), notificador solo con relevantes y renombre neutro. |
+| [docs/bitacora_cline/18_notificador_sin_duplicados.md](docs/bitacora_cline/18_notificador_sin_duplicados.md) | Encargo 18 (S2.14): notificador sin duplicados | Columna notificado en el notificador y analista sin razonamiento. |
+| [docs/bitacora_cline/19_gates_seguridad.md](docs/bitacora_cline/19_gates_seguridad.md) | Encargo 19 (S2.15): compuertas de seguridad | audit_secrets con exit real, CI en semana2, allowlist en clientes y --force en despachos. |
+| [docs/bitacora_cline/20_indice_documentos.md](docs/bitacora_cline/20_indice_documentos.md) | Encargo 20 (S2.16): indice de documentos | Fichas YAML para todo .md rastreado, INDICE.md generado sin modelo, --check en CI y push, y auditoria movida a docs/auditorias. |
+
+### auditoria
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [docs/auditorias/2026-12-14_auditoria_integral.md](docs/auditorias/2026-12-14_auditoria_integral.md) | Auditoria integral del ecosistema (2026-12-14) | Auditoria de arquitectura, enrutamiento, delegacion, costos, seguridad, QA y documentacion; hallazgos H-1..H-17. |
+| [src/core/docs/DICTAMEN_ENRUTAMIENTO_session_1796589024471_3iomt.md](src/core/docs/DICTAMEN_ENRUTAMIENTO_session_1796589024471_3iomt.md) | Dictamen: enrutamiento y delegacion | Auditoria de una sesion que rompio la separacion de responsabilidades (SSOT y SKILL.md editados por el orquestador). |
+
+### propuesta
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [src/core/docs/PROMPT_INVESTIGACION_MULTIPLEXER.md](src/core/docs/PROMPT_INVESTIGACION_MULTIPLEXER.md) | Prompt: investigacion del multiplexer optimo | Prompt autocontenido para un modelo mayor que investigue el multiplexer optimo (propuesta superada). |
+
+## Excluidos de la ficha
+
+| Documento | Motivo |
+| :--- | :--- |
+| `.cline/skills/agy-antigravity/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
+| `.cline/skills/bionic-local/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
+| `.cline/skills/cline-cli/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
+| `.cline/skills/openrouter/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
+| `.cline/skills/python-pytest-ruff/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
+| `.cline/skills/sqlite/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
+| `INDICE.md` | generado por src.core.gen_indice_docs; no se edita a mano |
+| `README.md` | punto de entrada del repositorio; la tarea 20 indica no tocarlo |
+| `shared/RADAR_TECNOLOGICO.md` | tabla editada y leida por la etapa 4 del radar (artefacto derivado) |
+| `shared/REGISTRO_ROLES.md` | generado por src.core.gen_registro_roles (paridad exacta en test_paridad_roles_modelos) |
+| `src/skills/arquitecto-ecosistema/SKILL.md` | system prompt del rol (src.core.delegacion) |
+| `src/skills/asistente-escritorio/SKILL.md` | system prompt del rol (src.core.delegacion y ejecutor_bionic) |
+| `src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md` | leido como texto por test_config_ssot (candado genealogico) |
+| `src/skills/consulta-genealogia/OPERACIONES.md` | leido como texto por test_config_ssot (candado genealogico) |
+| `src/skills/consulta-genealogia/SKILL.md` | system prompt del rol; test_delegacion verifica su contenido embebido |
+| `src/skills/control-costos/SKILL.md` | system prompt del rol (src.core.delegacion) |
+| `src/skills/despachador/SKILL.md` | system prompt del rol (src.core.delegacion) |
+| `src/skills/documentador/SKILL.md` | system prompt del rol (src.core.delegacion) |
+| `src/skills/investigador-ia/SKILL.md` | system prompt del rol (src.core.delegacion) |
+| `src/skills/programador/SKILL.md` | system prompt del rol (src.core.delegacion) |
+| `src/systems/genealogia/GUARDRAILS.md` | leido como texto por test_config_ssot (candado genealogico) |
+| `src/systems/radar/SKILL_evaluar_herramienta_ia.md` | la etapa 1 del radar lo carga como prompt del modelo (cargar_skill) |
+| `src/systems/radar/reportes/2026-11-22_clai2_bleeding.md` | reporte generado por la etapa 2 del radar |
+| `src/systems/radar/reportes/2026-11-22_langgraph-prebuilt==1.1.3.md` | reporte generado por la etapa 2 del radar |
+| `src/systems/radar/reportes/2026-11-22_langgraph==1.2.23.md` | reporte generado por la etapa 2 del radar |
+| `src/systems/radar/reportes/2026-11-22_langgraph==1.2.24.md` | reporte generado por la etapa 2 del radar |
+| `src/systems/radar/reportes/2026-11-22_test_item.md` | reporte generado por la etapa 2 del radar |
+| `src/systems/radar/reportes/2026-11-22_v2.70.0_(2026-11-17).md` | reporte generado por la etapa 2 del radar |
+| `src/systems/radar/reportes/2026-11-22_v2.71.0_(2026-11-18).md` | reporte generado por la etapa 2 del radar |
+| `src/systems/radar/reportes/2026-11-23_test_item.md` | reporte generado por la etapa 2 del radar |

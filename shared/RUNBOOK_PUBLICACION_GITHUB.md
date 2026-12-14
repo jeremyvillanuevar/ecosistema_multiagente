@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-12
+tema: Runbook: publicacion en GitHub
+resumen: Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist).
+---
+
 # RUNBOOK · Publicación del Ecosistema en GitHub
 
 > Autor: `arquitecto-ecosistema`. Objetivo: subir el repositorio local a GitHub **sin filtrar secretos**.

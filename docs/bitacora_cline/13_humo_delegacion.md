@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-13
+tema: Encargo 13 (S2.9): indice y humo de delegacion
+resumen: Indice de bitacoras y prueba de humo del camino de delegacion.
+---
+
 # Bitácora — Encargo 13 (S2.9): índice de bitácoras y prueba de humo del camino de delegación
 
 - **Fecha:** 13-dic-2026

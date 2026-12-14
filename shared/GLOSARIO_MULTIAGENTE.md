@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-06
+tema: Glosario de conceptos multiagente
+resumen: Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven.
+---
+
 # Glosario Multiagente del Ecosistema
 
 > Catálogo de conceptos (patrones y antipatrones) para leer y auditar este ecosistema.

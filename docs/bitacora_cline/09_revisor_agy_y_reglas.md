@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-12
+tema: Encargo 09 (S2.5): revisor agy y reglas
+resumen: Crea la auditoria de diff y la revision con agy, y deja las reglas del flujo autonomo (Etapa 1).
+---
+
 # Bitácora — Encargo 09 (S2.5): revisor con agy (script + auditoría de diff) y reglas del flujo autónomo (Etapa 1)
 
 - **Fecha:** 12-dic-2026

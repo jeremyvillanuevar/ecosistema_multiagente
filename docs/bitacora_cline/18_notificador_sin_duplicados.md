@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-13
+tema: Encargo 18 (S2.14): notificador sin duplicados
+resumen: Columna notificado en el notificador y analista sin razonamiento.
+---
+
 # Bitácora — Encargo 18 (S2.14): notificador sin duplicados (columna `notificado`) y analista sin razonamiento
 
 - **Fecha:** 13-dic-2026

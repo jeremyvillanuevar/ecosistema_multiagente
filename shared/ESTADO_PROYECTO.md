@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-06
+tema: Estado del proyecto (desactualizado)
+resumen: Foto del estado del ecosistema (22/11/2026); le faltan S2.11-S2.14 (ver H-10 de la auditoria 2026-12-14).
+---
+
 # Estado del Proyecto - Ecosistema Multiagente (22/11/2026)
 
 ## Estado General

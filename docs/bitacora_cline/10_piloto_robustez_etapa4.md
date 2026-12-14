@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-12
+tema: Encargo 10 (S2.6): robustez de la etapa 4
+resumen: Piloto del flujo autonomo: robustez de la etapa 4 del radar (compilador de propuestas).
+---
+
 # Bitácora — Encargo 10 (S2.6): piloto del flujo autónomo — robustez de la etapa 4 del radar
 
 - **Fecha:** 12-dic-2026

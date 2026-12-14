@@ -1,3 +1,11 @@
+---
+tipo: propuesta
+estado: historico
+fecha: 2026-12-06
+tema: Prompt: investigacion del multiplexer optimo
+resumen: Prompt autocontenido para un modelo mayor que investigue el multiplexer optimo (propuesta superada).
+---
+
 # PROMPT — Investigación del multiplexer óptimo para el Ecosistema Multiagente
 
 > Uso: copiar TODO el bloque entre las marcas `--- PROMPT INICIO ---` y `--- PROMPT FIN ---`

@@ -1,3 +1,11 @@
+---
+tipo: norma
+estado: vigente
+fecha: 2026-12-05
+tema: Guardrails de genealogia
+resumen: Reglas inquebrantables del proyecto genealogico: sin FamilySearch, sin gen.py, backup y privacidad.
+---
+
 # GUARDRAILS DE GENEALOGÍA (PROYECTO VILLANUEVA-RIVERA)
 
 1. **PROHIBICIÓN FAMILYSEARCH:** No automatizar accesos.

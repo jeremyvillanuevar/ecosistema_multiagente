@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-12
+tema: Skill de auditoria de seguridad (radar)
+resumen: Skill del agente auditor que escanea el ecosistema en busca de secretos hardcodeados.
+---
+
 # SKILL: Auditoría de Seguridad (Security Audit)
 
 ## Descripción
