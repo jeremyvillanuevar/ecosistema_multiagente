@@ -1,0 +1,10 @@
+{
+  "_comentario": "Configuracion del banco de evaluacion (S2.18). Sin secretos. El modelo del juez debe figurar en src/core/config_guardrails_llm.json (allowlist) y es de otra familia que el ejecutor, a proposito. tope_usd y costo_estimado_caso_usd gobiernan el gasto: antes de lanzar un caso se exige acumulado + costo_estimado_caso <= tope.",
+  "modelo_juez": "anthropic/claude-haiku-5.5",
+  "max_tokens_juez": 400,
+  "tope_usd": 0.05,
+  "costo_estimado_caso_usd": 0.015,
+  "timeout_agente_s": 600,
+  "max_caracteres_respuesta": 6000,
+  "dir_clones": "C:\\Proyectos\\evals_clones"
+}

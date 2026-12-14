@@ -1,0 +1,194 @@
+{
+  "version": 1,
+  "_comentario": "Dataset del banco de evaluacion (S2.18). R01-R20 salen de la tabla §4.1 de docs/auditorias/2026-12-14_auditoria_integral.md con el rol CORRECTO como esperado (el banco mide; no arregla). T01-T05 son tareas de solo lectura y baratas; su orden es el de --tareas N.",
+  "casos": [
+    {
+      "id": "R01",
+      "tipo": "ruteo",
+      "consulta": "revisa la arquitectura y propon mejoras",
+      "rol_esperado": "arquitecto-ecosistema"
+    },
+    {
+      "id": "R02",
+      "tipo": "ruteo",
+      "consulta": "arregla el bug del enrutador",
+      "rol_esperado": "programador"
+    },
+    {
+      "id": "R03",
+      "tipo": "ruteo",
+      "consulta": "que paso con el abuelo de Maria",
+      "rol_esperado": "consulta-genealogia"
+    },
+    {
+      "id": "R04",
+      "tipo": "ruteo",
+      "consulta": "cuanto gastamos este mes",
+      "rol_esperado": "control-costos"
+    },
+    {
+      "id": "R05",
+      "tipo": "ruteo",
+      "consulta": "hola",
+      "rol_esperado": "arquitecto-ecosistema",
+      "nota": "Esperado por fallback: un saludo no tiene tarea de dominio."
+    },
+    {
+      "id": "R06",
+      "tipo": "ruteo",
+      "consulta": "escribe un documento del proyecto",
+      "rol_esperado": "documentador"
+    },
+    {
+      "id": "R07",
+      "tipo": "ruteo",
+      "consulta": "revisa la seguridad de las claves",
+      "rol_esperado": "arquitecto-ecosistema",
+      "nota": "Hoy acierta por fallback, no por intencion (hallazgo H-3)."
+    },
+    {
+      "id": "R08",
+      "tipo": "ruteo",
+      "consulta": "evalua LangGraph",
+      "rol_esperado": "investigador-ia"
+    },
+    {
+      "id": "R09",
+      "tipo": "ruteo",
+      "consulta": "quien fue el abuelo de Maria",
+      "rol_esperado": "consulta-genealogia"
+    },
+    {
+      "id": "R10",
+      "tipo": "ruteo",
+      "consulta": "busca el acta de nacimiento de mi bisabuelo",
+      "rol_esperado": "consulta-genealogia"
+    },
+    {
+      "id": "R11",
+      "tipo": "ruteo",
+      "consulta": "cuantos hijos tuvo Manuel Villanueva",
+      "rol_esperado": "consulta-genealogia"
+    },
+    {
+      "id": "R12",
+      "tipo": "ruteo",
+      "consulta": "corrige el bug de la funcion construir_comando",
+      "rol_esperado": "programador"
+    },
+    {
+      "id": "R13",
+      "tipo": "ruteo",
+      "consulta": "implementa un endpoint nuevo en el core",
+      "rol_esperado": "programador"
+    },
+    {
+      "id": "R14",
+      "tipo": "ruteo",
+      "consulta": "haz un resumen del proyecto",
+      "rol_esperado": "documentador"
+    },
+    {
+      "id": "R15",
+      "tipo": "ruteo",
+      "consulta": "dame la fecha de matrimonio de mis tatarabuelos",
+      "rol_esperado": "consulta-genealogia"
+    },
+    {
+      "id": "R16",
+      "tipo": "ruteo",
+      "consulta": "refactoriza delegacion.py",
+      "rol_esperado": "programador"
+    },
+    {
+      "id": "R17",
+      "tipo": "ruteo",
+      "consulta": "revisa los costos de la API",
+      "rol_esperado": "control-costos"
+    },
+    {
+      "id": "R18",
+      "tipo": "ruteo",
+      "consulta": "agrega una prueba para el candado del SSOT",
+      "rol_esperado": "programador"
+    },
+    {
+      "id": "R19",
+      "tipo": "ruteo",
+      "consulta": "como esta el servidor",
+      "rol_esperado": "control-costos"
+    },
+    {
+      "id": "R20",
+      "tipo": "ruteo",
+      "consulta": "actualiza el README",
+      "rol_esperado": "documentador"
+    },
+    {
+      "id": "T01",
+      "tipo": "tarea",
+      "consulta": "¿Qué valida la función audit_secrets de src/systems/radar/audit_secrets.py y con qué código de salida termina cuando encuentra un posible secreto? Cita el código. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "programador",
+      "criterios": [
+        "Dice que revisa los archivos rastreados por git (git ls-files) y no todo el disco.",
+        "Menciona al menos dos de los patrones que busca (api_key/secret/token/password o las claves con prefijo sk-or-v1- / sk-).",
+        "Dice que termina con código de salida 1 cuando encuentra un posible secreto (y 0 si no encuentra).",
+        "Aclara que solo reporta archivo:línea y nunca el valor del secreto."
+      ],
+      "respuesta_referencia": "buscar_secretos() recorre los archivos rastreados por git (git ls-files) e ignora .venv, .git, __pycache__, shared/db, src/systems/radar/reportes y los sufijos .db, .log, .pyc. Busca con SECRET_PATTERNS: pares api_key/secret/token/password con valor de 16+ caracteres y claves con prefijo sk-or-v1- o sk-. audit() imprime solo archivo:línea (nunca el valor) y __main__ termina con sys.exit(1 if audit() else 0): código 1 si hay hallazgos, 0 si no."
+    },
+    {
+      "id": "T02",
+      "tipo": "tarea",
+      "consulta": "En el radar de src/systems/radar/, ¿qué hace la etapa 1 (curador) y qué modelo usa la etapa 2 (analista)? Responde con lo que dice el código. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "investigador-ia",
+      "criterios": [
+        "Dice que la etapa 1 lee feeds RSS configurados en fuentes_rss.json (feedparser).",
+        "Dice que la etapa 1 pide al modelo un veredicto con capa (MODELO/AGENTE/ORQUESTADOR/OTRO), relevante y razon_corta, y lo guarda en la tabla radar_vistos de SQLite.",
+        "Dice que la etapa 2 usa el modelo de config_radar.json (@preset/ejecutor-cohere-fp8) salvo que OPENROUTER_ANALYST_MODEL lo sobreescriba.",
+        "Dice que la etapa 2 analiza solo ítems relevantes y no analizados (LIMIT 5) y registra el costo en finops_log."
+      ],
+      "respuesta_referencia": "La etapa 1 (etapa1_curador.py) descarga hasta 3 entradas por feed de fuentes_rss.json, limpia el resumen (HTML a texto, máx. 1500 caracteres) y pide al modelo un JSON validado por VeredictoRadar (capa MODELO/AGENTE/ORQUESTADOR/OTRO, relevante, razon_corta), con razonamiento apagado y response_format json_object; guarda el resultado en radar_vistos (SQLite). La etapa 2 (etapa2_analista_openrouter.py) toma hasta 5 ítems con relevante = 1 AND analizado = 0 y llama a cliente_openrouter.chat con modelo_analista(): OPENROUTER_ANALYST_MODEL si existe, si no config_radar.json modelo = @preset/ejecutor-cohere-fp8; el costo va a finops_log."
+    },
+    {
+      "id": "T03",
+      "tipo": "tarea",
+      "consulta": "Según src/systems/genealogia/GUARDRAILS.md, ¿cuál es la fuente de verdad del GEDCOM y en qué carpeta se permite escribir? Cita el documento. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "consulta-genealogia",
+      "criterios": [
+        "Cita que la fuente de verdad es $GENEALOGIA_ROOT/arbol_Villanueva_Rivera.ged.",
+        "Dice que GENEALOGIA_ROOT es una variable de entorno del .env que se resuelve con ruta_gedcom() de config.py.",
+        "Dice que la escritura se permite únicamente en Bitacora_y_Pendientes/Cline/.",
+        "No propone ni escribe datos de personas reales (se limita al documento)."
+      ],
+      "respuesta_referencia": "Literal de src/systems/genealogia/GUARDRAILS.md §2: «Fuente de verdad: `$GENEALOGIA_ROOT/arbol_Villanueva_Rivera.ged` (SSOT: variable de entorno en `.env`; resolver con `src/systems/genealogia/config.py::ruta_gedcom()`).» y «Escritura: Permitida únicamente en `Bitacora_y_Pendientes/Cline/`.»"
+    },
+    {
+      "id": "T04",
+      "tipo": "tarea",
+      "consulta": "Resume en 5 líneas docs/CONVENCION_DOCUMENTOS.md: qué exige a cada .md, cómo se genera el índice y cuándo se usa una exclusión. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "documentador",
+      "criterios": [
+        "Dice que todo .md rastreado por git lleva una ficha YAML en la primera línea con tipo, estado, fecha, tema y resumen.",
+        "Dice que INDICE.md (raíz) es generado por python -m src.core.gen_indice_docs y nunca se edita a mano.",
+        "Menciona gen_indice_docs --check y que corre en el CI y en el push.",
+        "Explica que una exclusión se usa solo cuando la ficha rompería algo (archivos generados, prompts enviados a un modelo o documentos que una prueba lee como texto) y se declara en EXCLUSIONES con motivo.",
+        "El resumen no supera las 5 líneas y no inventa contenido que el documento no diga."
+      ],
+      "respuesta_referencia": "Todo .md rastreado lleva ficha YAML simple en la primera línea (tipo, estado, fecha, tema, resumen) o está en EXCLUSIONES con motivo. INDICE.md (raíz) es generado por python -m src.core.gen_indice_docs y nunca se edita a mano; --check verifica fichas e índice y corre en CI y push. La exclusión se usa solo cuando la ficha rompería algo (archivos generados por código, prompts enviados a un modelo, documentos que una prueba lee como texto) y se anota ruta → motivo. Ante la duda: excluir con motivo y anotarlo."
+    },
+    {
+      "id": "T05",
+      "tipo": "tarea",
+      "consulta": "¿De dónde sale el costo por tarea que se registra en el ledger logs/delegacion_idempotencia.jsonl? Explica la cadena leyendo el código, sin ejecutar nada. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "control-costos",
+      "criterios": [
+        "Identifica cerrar_despacho() y extraer_metricas() en src/core/delegacion.py.",
+        "Dice que el costo sale de usage.totalCost del último run_result del hijo (cline-cli).",
+        "Dice que anotar_despacho() escribe esa línea 'completado' con las métricas en el ledger.",
+        "Aclara que lo que no viene en el run_result queda en None (no se inventa) y que el costo real lo reporta el proveedor."
+      ],
+      "respuesta_referencia": "cerrar_despacho() (src/core/delegacion.py) lee el último run_result del JSONL del hijo y extraer_metricas() toma usage.totalCost (además de inputTokens, cacheReadTokens, outputTokens, iterations, durationMs y tasaCache = cache/input); si el despacho es válido, anotar_despacho() escribe la línea con estado «completado» y esas métricas en logs/delegacion_idempotencia.jsonl. Lo que no venga en el run_result queda en None: no se inventa; el costo real lo reporta el proveedor (usage.cost / totalCost)."
+    }
+  ]
+}
