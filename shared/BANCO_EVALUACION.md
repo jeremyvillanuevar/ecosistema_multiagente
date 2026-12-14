@@ -29,6 +29,20 @@ tarea. Mide la calidad del ecosistema con un puntaje por caso. Vive en
   (`puntaje` 0-10, `cumple_criterios` con un booleano por criterio). Un JSON inválido o
   un error de API deja el caso en `error_juez` **sin romper la corrida** y el costo se
   registra igual.
+- **Captura del despacho (S2.18b):** el despacho usa el circuito real
+  `src.core.delegacion --agent <rol> --task ... --force --detach --espera 20` (el único
+  modo que escribe `logs/deleg_<tag>.out.json`) y, si el hijo no termina dentro de esa
+  ventana, lo vigila con `monitorizar_salida` (misma espera **dentro** de Python) hasta el
+  evento `done` o el timeout del caso. De esa salida se leen el **texto final**, el
+  **costo** (`totalCost`) y el **cierre**. El despacho en primer plano dejaba texto vacío
+  y el juez puntuaba 0 sin datos: eso ya no ocurre.
+- **Respuesta vacía o timeout no se juzgan:** si no existe la salida o el texto final está
+  vacío, el caso queda `sin_respuesta`; si se cumple el timeout del caso con el hijo aún
+  corriendo, queda `timeout` (antes se termina el proceso del clon: solo los procesos cuyo
+  `CommandLine` contenga la ruta del clon). En ambos casos **no** se llama al juez, el
+  `puntaje` es `null` (no cuenta en el promedio) y se cuentan aparte en los totales. Un 0
+  por «el banco no capturó nada» sería un dato falso.
+
 
 ## Cómo correrlo
 
@@ -61,17 +75,21 @@ aborta con mensaje claro (no la modifica: el clon despacha con profundidad 0).
 cabecera (fecha, commit, tope, modelo del juez), el bloque de ruteo (exactitud y
 misroutes) y, por caso de tarea: `id`, `tipo`, `estado`, `puntaje`, `cumple_criterios`,
 `justificacion`, `cierre`, `rc`, `costo_agente_usd`, `costo_juez_usd`, `duracion_s`;
-más totales (puntaje medio, costos y `detenido_por_tope`). En consola se imprime una
-línea por tarea con su justificación.
+más totales (puntaje medio, costos, `sin_respuesta`, `timeout` y `detenido_por_tope`). En
+consola se imprime una línea por tarea con su justificación y los totales (agentes, juez,
+total y tope vigente).
 
 Estados posibles de un caso de tarea: `ok`, `error_juez`, `fallo_despacho`,
-`error_despacho`, `alcance_violado`, `sin_juicio_por_tope`, `omitido_por_tope`.
+`error_despacho`, `alcance_violado`, `sin_respuesta`, `timeout`, `sin_juicio_por_tope`,
+`omitido_por_tope`.
 
 ## Costo típico
 
 **Sin medir.** La capa 1 es gratis. La capa 2 cuesta lo que el despacho real del rol más
 una llamada corta al juez (≈ 400 `max_tokens`); el encargo no corrió `--tareas` con dinero:
-las corridas reales las hace Nexo y el resultado queda en `logs/evals/`.
+las corridas reales las hace Nexo y el resultado queda en `logs/evals/`. Desde S2.18b el
+costo del agente **sí** se suma al acumulado que gobierna el tope (antes, con el despacho
+en primer plano, se leía 0 porque no había salida que capturar).
 
 ## Cómo agregar un caso
 

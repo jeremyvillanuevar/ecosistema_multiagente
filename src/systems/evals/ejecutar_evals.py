@@ -22,7 +22,12 @@ from datetime import datetime
 from pathlib import Path
 
 from src.core.consola import habilitar_utf8
-from src.core.delegacion import buscar_evento_done, buscar_run_result, extraer_metricas
+from src.core.delegacion import (
+    buscar_evento_done,
+    buscar_run_result,
+    extraer_metricas,
+    monitorizar_salida,
+)
 from src.systems.evals import clon as clon_mod
 from src.systems.evals.juez import juzgar as juzgar_real
 from src.systems.evals.juez import obtener_api_key
@@ -30,6 +35,12 @@ from src.systems.evals.ruteo import RUTA_CONFIG, cargar_casos, casos_de, evaluar
 
 RAIZ_PRINCIPAL = clon_mod.RAIZ_PRINCIPAL
 RUTA_RESULTADOS = RAIZ_PRINCIPAL / "logs" / "evals"
+# Ventana de espera del lanzamiento --detach y ritmo de sondeo del monitor.
+ESPERA_DESPACHO_S = 20
+INTERVALO_MONITOREO_S = 2.0
+# Estados de cierre que NO son fallo del caso (procedencia rechazada es un pendiente conocido).
+_CIERRES_NO_FALLIDOS = ("completado", "procedencia_rechazada")
+
 _CLAVES_CONFIG = (
     "modelo_juez",
     "max_tokens_juez",
@@ -71,23 +82,14 @@ def _leer_cierre(ruta_salida: Path) -> dict | None:
         return None
 
 
-def despachar_en_clon(
-    clon,
-    rol: str,
-    consulta: str,
-    timeout_s: int,
-    *,
-    python: str | None = None,
-    ejecutar=subprocess.run,
-) -> dict:
-    """Despacha el rol real dentro del clon y devuelve rc, texto final, costo y cierre.
+def comando_despacho(python: str, rol: str, consulta: str, timeout_s: int, espera_s: int) -> list[str]:
+    """Comando real del despacho: `--detach` (escribe `logs/deleg_<tag>.out.json`) y `--force`.
 
-    Usa la via forzada (`src.core.delegacion --agent <rol> --force`): el hijo corre con el
-    modelo del rol y escribe `logs/deleg_<tag>.out.json` DENTRO del clon. `--force` salta
-    la idempotencia (el banco quiere medir cada caso, no omitirlo).
+    `--force` salta la idempotencia (el banco mide cada caso, no lo omite). El entorno del
+    hijo es `env_limpio()`: sin `ECOSISTEMA_DELEGATION_DEPTH` (nunca se fija).
     """
-    cmd = [
-        python or sys.executable,
+    return [
+        python,
         "-m",
         "src.core.delegacion",
         "--agent",
@@ -97,8 +99,88 @@ def despachar_en_clon(
         "--timeout",
         str(timeout_s),
         "--force",
+        "--detach",
+        "--espera",
+        str(espera_s),
     ]
+
+
+def _json_del_lanzamiento(texto: str) -> dict:
+    """Objeto JSON que imprime `--detach` (ruta de salida, clave, pid, completado).
+
+    El CLI escribe logs en stdout ANTES del JSON final y lo imprime con `indent=2`, y las
+    propias lineas de log llevan llaves (kwargs): por eso se prueba, de derecha a izquierda,
+    cada `{` como inicio de un objeto JSON completo y se exige la clave `salida`.
+    """
+    if not texto:
+        return {}
+    decodificador = json.JSONDecoder()
+    for posicion in range(len(texto) - 1, -1, -1):
+        if texto[posicion] != "{":
+            continue
+        try:
+            datos, _fin = decodificador.raw_decode(texto, posicion)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(datos, dict) and "salida" in datos:
+            return datos
+    return {}
+
+
+def _rc_de_cierre(cierre: dict | None, evento: dict | None, rc_lanzamiento: int | None) -> int | None:
+    """rc efectivo del caso: el cierre manda; `procedencia_rechazada` NO es fallo del caso."""
+    if cierre is not None:
+        return 0 if cierre.get("estado") in _CIERRES_NO_FALLIDOS else 1
+    if evento is not None:
+        return 0 if evento.get("reason") == "completed" else 1
+    return rc_lanzamiento
+
+
+def _vigilar(ruta, clave, limite, monitor, intervalo, reloj) -> bool:
+    """Vigila la salida hasta `done` o el `limite` del caso. True si se cumplio el timeout."""
+    while True:
+        restante = limite - reloj()
+        if restante <= 0:
+            return True
+        estado = monitor(
+            str(ruta), max_espera=max(restante, 0.1), intervalo=intervalo, clave=clave
+        )
+        if estado.get("completado"):
+            return False
+        if reloj() >= limite:
+            return True
+
+
+def despachar_en_clon(
+    clon,
+    rol: str,
+    consulta: str,
+    timeout_s: int,
+    *,
+    python: str | None = None,
+    ejecutar=subprocess.run,
+    monitor=None,
+    terminar=None,
+    espera_s: int = ESPERA_DESPACHO_S,
+    intervalo: float = INTERVALO_MONITOREO_S,
+    reloj=time.monotonic,
+) -> dict:
+    """Despacha el rol real dentro del clon con el circuito `--detach` + monitor y captura
+    texto final, costo (`totalCost`) y cierre.
+
+    `--detach` es el UNICO modo que escribe `logs/deleg_<tag>.out.json`; el despacho en
+    primer plano dejaba el texto vacio (incidente de la primera corrida real). Si el hijo
+    no termina dentro de la ventana de `--detach`, se vigila con `monitorizar_salida`
+    (misma espera DENTRO de Python) hasta el `done` o el timeout del caso. Si el timeout se
+    cumple con el hijo aun corriendo, se marcan los procesos del clon para terminar y el
+    caso queda `estado: timeout` (sin juez y sin puntaje).
+    """
+    clon = Path(clon)
+    monitor = monitor or monitorizar_salida
+    terminar = terminar or clon_mod.terminar_procesos_del_clon
+    cmd = comando_despacho(python or sys.executable, rol, consulta, timeout_s, espera_s)
     inicio = time.monotonic()
+    limite = reloj() + max(1.0, float(timeout_s))
     try:
         proc = ejecutar(
             cmd,
@@ -107,31 +189,52 @@ def despachar_en_clon(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout_s + 120,
+            timeout=espera_s + 120,
             env=clon_mod.env_limpio(),
             check=False,
         )
-        rc = proc.returncode
+        rc_lanzamiento = proc.returncode
         salida = (proc.stdout or "") + (proc.stderr or "")
     except subprocess.TimeoutExpired as exc:
-        rc = -1
-        salida = f"timeout del despacho: {exc}"
-    duracion = round(time.monotonic() - inicio, 1)
-    out = _ultima_salida(Path(clon))
-    texto, cierre, costo = "", None, 0.0
-    if out is not None:
-        evento = buscar_evento_done(out) or {}
-        texto = evento.get("texto") or ""
-        cierre = _leer_cierre(out)
-        costo = float(extraer_metricas(buscar_run_result(out)).get("totalCost") or 0.0)
+        rc_lanzamiento = -1
+        salida = f"timeout del lanzamiento: {exc}"
+    lanzamiento = _json_del_lanzamiento(salida)
+    ruta = Path(lanzamiento["salida"]) if lanzamiento.get("salida") else _ultima_salida(clon)
+    clave = lanzamiento.get("clave")
+    timeout_alcanzado = False
+    if ruta is not None and buscar_evento_done(ruta) is None:
+        timeout_alcanzado = _vigilar(ruta, clave, limite, monitor, intervalo, reloj)
+        if timeout_alcanzado:
+            terminar(clon)
+    elif ruta is None:
+        timeout_alcanzado = reloj() >= limite
+    evento = buscar_evento_done(ruta) if ruta is not None else None
+    cierre = _leer_cierre(ruta) if ruta is not None else None
+    costo = (
+        float(extraer_metricas(buscar_run_result(ruta)).get("totalCost") or 0.0)
+        if ruta is not None
+        else 0.0
+    )
+    texto = (evento or {}).get("texto") or ""
+    if timeout_alcanzado:
+        estado, rc = "timeout", None
+    elif ruta is None:
+        estado, rc = "error", rc_lanzamiento
+    else:
+        rc = _rc_de_cierre(cierre, evento, rc_lanzamiento)
+        estado = "ok" if texto.strip() else "sin_respuesta"
     return {
         "rc": rc,
+        "estado": estado,
         "texto": texto,
         "costo_usd": costo,
         "cierre": cierre,
-        "duracion_s": duracion,
-        "salida": salida[-2000:],
+        "duracion_s": round(time.monotonic() - inicio, 1),
+        "salida": str(ruta) if ruta is not None else "",
+        "clave": clave,
+        "salida_proceso": salida[-2000:],
     }
+
 
 
 def _resultado_base(caso: dict, **extra) -> dict:
@@ -170,7 +273,7 @@ def _juicio_error(exc: Exception) -> dict:
 
 def _linea_tarea(resultado: dict) -> str:
     puntaje = resultado.get("puntaje")
-    puntaje_txt = "-" if puntaje is None else f"{puntaje:g}"
+    puntaje_txt = "sin puntaje" if puntaje is None else f"{puntaje:g}"
     return (
         f"{resultado['id']} {resultado['rol_esperado']} | estado={resultado['estado']} "
         f"| puntaje={puntaje_txt} | {resultado['justificacion'][:120]}"
@@ -282,7 +385,15 @@ def ejecutar_tareas(
                 costo_agente_usd=round(costo_agente, 6),
                 duracion_s=despacho.get("duracion_s"),
             )
-            if despacho.get("rc") != 0:
+            if despacho.get("estado") == "timeout":
+                resultado.update(
+                    estado="timeout",
+                    justificacion=(
+                        "Se cumplio el timeout del caso con el hijo aun corriendo; "
+                        "no pasa al juez y no lleva puntaje."
+                    ),
+                )
+            elif despacho.get("rc") != 0:
                 resultado.update(
                     estado="fallo_despacho",
                     puntaje=0.0,
@@ -293,6 +404,14 @@ def ejecutar_tareas(
                     estado="alcance_violado",
                     puntaje=0.0,
                     justificacion=f"El agente modifico archivos en el clon: {alcance[:300]}",
+                )
+            elif not (despacho.get("texto") or "").strip():
+                resultado.update(
+                    estado="sin_respuesta",
+                    justificacion=(
+                        "El despacho no dejo texto final (salida vacia o inexistente): "
+                        "no se juzga ni se puntua."
+                    ),
                 )
             elif acumulado >= tope:
                 resultado.update(
@@ -315,6 +434,8 @@ def ejecutar_tareas(
     puntajes = [r["puntaje"] for r in resultados if r.get("puntaje") is not None]
     costo_agentes = sum(float(r.get("costo_agente_usd") or 0.0) for r in resultados)
     costo_juez = sum(float(r.get("costo_juez_usd") or 0.0) for r in resultados)
+    sin_respuesta = sum(1 for r in resultados if r.get("estado") == "sin_respuesta")
+    timeouts = sum(1 for r in resultados if r.get("estado") == "timeout")
     return {
         "casos": resultados,
         "tope_usd": tope,
@@ -323,6 +444,8 @@ def ejecutar_tareas(
         "costo_agentes_usd": round(costo_agentes, 6),
         "costo_juez_usd": round(costo_juez, 6),
         "costo_total_usd": round(costo_agentes + costo_juez, 6),
+        "sin_respuesta": sin_respuesta,
+        "timeout": timeouts,
         "puntaje_medio": round(sum(puntajes) / len(puntajes), 2) if puntajes else None,
     }
 
@@ -363,6 +486,7 @@ def _imprimir_totales(tareas: dict, ruta: Path | None, imprimir=print) -> None:
     medio = tareas["puntaje_medio"]
     imprimir(
         f"Tareas: puntaje medio {medio if medio is not None else 'sin puntajes'} | "
+        f"sin respuesta {tareas.get('sin_respuesta', 0)} | timeout {tareas.get('timeout', 0)} | "
         f"agentes US$ {tareas['costo_agentes_usd']:.4f} + juez US$ {tareas['costo_juez_usd']:.4f} "
         f"= US$ {tareas['costo_total_usd']:.4f} (tope US$ {tareas['tope_usd']:.4f})"
     )

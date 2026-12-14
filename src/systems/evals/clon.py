@@ -99,6 +99,32 @@ def preparar_clon(destino, *, origen=None, ejecutar: Ejecutor = sh) -> Path:
     return destino
 
 
+def terminar_procesos_del_clon(clon, *, ejecutar: Ejecutor = sh) -> list[int]:
+    """Termina SOLO los procesos cuyo `CommandLine` contenga la ruta del clon.
+
+    Un caso con `timeout` deja al hijo (`cline-cli`) corriendo dentro del clon: hay que
+    terminarlo antes de borrar el arbol. El filtro es estricto (ruta del clon en la linea
+    de comandos) y excluye al propio PowerShell de la consulta (`$PID`): nunca toca otros
+    procesos ni la aplicacion de Cline del usuario. Devuelve los PID terminados.
+    """
+    clon = Path(clon)
+    if not clon.exists():
+        return []
+    patron = str(clon).replace("'", "''")
+    script = (
+        "$p = Get-CimInstance Win32_Process | Where-Object { "
+        f"$_.CommandLine -like '*{patron}*' -and $_.ProcessId -ne $PID }}; "
+        "$p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; "
+        "$p | ForEach-Object { $_.ProcessId }"
+    )
+    rc, salida = ejecutar(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script], timeout=60
+    )
+    if rc != 0:
+        return []
+    return [int(valor) for valor in salida.split() if valor.isdigit()]
+
+
 def _forzar_permiso(funcion, ruta, _excepcion) -> None:
     try:
         os.chmod(ruta, 0o700)

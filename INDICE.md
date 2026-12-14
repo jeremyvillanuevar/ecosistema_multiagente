@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 41 documentos con ficha, 30 excluidos de la ficha.
+Total: 42 documentos con ficha, 30 excluidos de la ficha.
 
 ## Vigente
 
@@ -67,6 +67,7 @@ Total: 41 documentos con ficha, 30 excluidos de la ficha.
 | [docs/bitacora_cline/20_indice_documentos.md](docs/bitacora_cline/20_indice_documentos.md) | Encargo 20 (S2.16): indice de documentos | Fichas YAML para todo .md rastreado, INDICE.md generado sin modelo, --check en CI y push, y auditoria movida a docs/auditorias. |
 | [docs/bitacora_cline/21_documentacion_vigente.md](docs/bitacora_cline/21_documentacion_vigente.md) | Encargo 21 (S2.17): documentacion vigente | Protocolos operativos reales (sin team_task ni CONTEXTO.md), estado S2.11-S2.17, documentos superados marcados y sin rutas de unidad a mano. |
 | [docs/bitacora_cline/22_banco_evaluacion_juez.md](docs/bitacora_cline/22_banco_evaluacion_juez.md) | Encargo 22 (S2.18): banco de evaluacion con juez | Banco a demanda: capa 1 de ruteo determinista (17/20 medido) y capa 2 con juez Haiku sobre clon desechable y tope de costo. |
+| [docs/bitacora_cline/22b_banco_evaluacion_captura.md](docs/bitacora_cline/22b_banco_evaluacion_captura.md) | Encargo 22b (S2.18b): captura de la salida del despacho | El banco despacha con --detach/--monitor y captura texto, costo y cierre; sin respuesta o timeout no se juzgan ni puntúan. |
 
 ### auditoria
 

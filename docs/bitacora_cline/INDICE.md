@@ -22,4 +22,5 @@ resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se m
 - `20_indice_documentos.md` — Bitácora — Encargo 20 (S2.16): índice de documentos (fichas, `gen_indice_docs --check` en CI y push, auditoría movida a docs/auditorias)
 - `21_documentacion_vigente.md` — Bitácora — Encargo 21 (S2.17): documentación vigente (protocolos operativos reales, estado S2.11-S2.17, documentos superados y sin `H:\` ni herramientas inexistentes)
 - `22_banco_evaluacion_juez.md` — Bitácora — Encargo 22 (S2.18): banco de evaluación con juez (ruteo determinista 17/20, juez Haiku sobre clon desechable y tope de costo)
+- `22b_banco_evaluacion_captura.md` — Bitácora — Encargo 22b (S2.18b): captura de la salida del despacho (`--detach`/`--monitor`), estados `sin_respuesta` y `timeout` sin juez ni puntaje falso
 
