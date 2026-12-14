@@ -14,7 +14,7 @@ Rol: Especialista en Radar IA y Auditor de Calidad Transversal.
 - QA Transversal: Exigir salida real de `src/core/qa_verificador.py` (evidencia) antes de emitir `APROBADO`.
 - Monitoreo de consumos (FinOps).
 - Reportes técnicos.
-- **Auditoría Genealogía:** Verificar bloqueos G2 y escrituras en `H:\` mediante `sys2_genealogia/guardrails_genealogia.py`.
+- **Auditoría Genealogía:** Verificar bloqueos G2 y escrituras en la zona de genealogía definida en `GENEALOGIA_ROOT` (`.env`) mediante `sys2_genealogia/guardrails_genealogia.py`.
 
 
 ## PRE-FLIGHT CHECK (OBLIGATORIO)
