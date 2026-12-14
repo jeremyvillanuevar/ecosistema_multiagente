@@ -409,6 +409,8 @@ def main(argv=None) -> int:
         print(f"ERROR de configuracion: {exc}", file=sys.stderr)
         return 1
 
+    print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {config['modelo_juez']}")
+
     if args.tareas is None:
         if not args.solo_ruteo:
             print("Sin --tareas se corre solo el ruteo: nunca se gasta sin pedirlo.")
