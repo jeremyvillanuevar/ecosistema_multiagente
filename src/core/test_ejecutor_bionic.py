@@ -185,3 +185,25 @@ def test_pedir_accion_envia_modelo_y_extra_body():
     assert accion.comando == "dir"
     assert capturado["model"] == "deepseek-flash"
     assert capturado["extra_body"] == {"thinking": {"type": "disabled"}}
+
+
+# --- S2.15 (H-4/A3): crear_cliente aplica la allowlist antes de construir el cliente ---
+
+
+def test_crear_cliente_rechaza_ejecutor_model_fuera_de_la_allowlist(monkeypatch):
+    from ejecutor_bionic import crear_cliente
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k-test")
+    monkeypatch.setenv("EJECUTOR_BACKEND", "deepseek")
+    monkeypatch.setenv("EJECUTOR_MODEL", "modelo/arbitrario")
+    with pytest.raises(ValueError, match="Modelo no permitido"):
+        crear_cliente()
+
+
+def test_crear_cliente_bionic_rechaza_un_modelo_fuera_de_la_allowlist(monkeypatch):
+    from ejecutor_bionic import crear_cliente
+
+    monkeypatch.setenv("EJECUTOR_BACKEND", "bionic")
+    monkeypatch.setenv("BIONIC_MODEL", "modelo/arbitrario")
+    with pytest.raises(ValueError, match="Modelo no permitido"):
+        crear_cliente()

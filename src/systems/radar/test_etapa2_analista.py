@@ -1,3 +1,4 @@
+import logging
 import sqlite3
 import sys
 from pathlib import Path
@@ -6,7 +7,11 @@ import pytest
 
 # Ajustar path para importar el módulo bajo prueba
 sys.path.append(str(Path(__file__).parent.parent))
-from src.systems.radar.etapa2_analista_openrouter import ensure_db_schema, process_radar
+from src.systems.radar.etapa2_analista_openrouter import (
+    ensure_db_schema,
+    process_radar,
+    run_security_audit,
+)
 
 
 @pytest.fixture
@@ -159,9 +164,9 @@ def test_reporte_verificado_lleva_cabecera_con_fuente_y_modelo(temp_db, monkeypa
 def test_variable_de_entorno_sobrescribe_el_modelo(temp_db, monkeypatch):
     db_path, _ = temp_db
     llamadas = _preparar(monkeypatch, db_path, [_ok()])
-    monkeypatch.setenv("OPENROUTER_ANALYST_MODEL", "@preset/otro")
+    monkeypatch.setenv("OPENROUTER_ANALYST_MODEL", "deepseek/deepseek-v4.1-flash")
     process_radar()
-    assert llamadas[0]["model"] == "@preset/otro"
+    assert llamadas[0]["model"] == "deepseek/deepseek-v4.1-flash"
 
 
 def test_costo_estimado_con_los_precios_de_la_config_si_falta_usage_cost():
@@ -231,4 +236,59 @@ def test_respuesta_vacia_no_guarda_reporte_ni_marca_analizado_pero_si_registra_e
     assert list((db_path.parent / "reportes").glob("*.md")) == []
     assert conn.execute("SELECT analizado FROM radar_vistos WHERE url_hash = 'hash1'").fetchone()[0] == 0
     assert conn.execute("SELECT costo_usd FROM finops_log").fetchone()[0] == 0.0003
+
+
+# --- S2.15 (H-2): la auditoría de secretos es un gate real antes de llamar a OpenRouter ---
+
+
+class _ResultadoAuditoria:
+    def __init__(self, returncode, stdout="", stderr=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def test_run_security_audit_con_codigo_1_lanza_y_no_dice_finalizada_correctamente(monkeypatch, caplog):
+    monkeypatch.setattr(
+        "src.systems.radar.etapa2_analista_openrouter.subprocess.run",
+        lambda *a, **k: _ResultadoAuditoria(1, stdout="config.txt:3\n"),
+    )
+    with (
+        caplog.at_level(logging.INFO),
+        pytest.raises(RuntimeError, match="Auditoría de secretos falló"),
+    ):
+        run_security_audit()
+    assert "finalizada correctamente" not in caplog.text
+    assert "config.txt:3" in caplog.text  # solo archivo:línea, nunca el valor
+
+
+def test_run_security_audit_con_codigo_0_no_lanza_y_lo_registra(monkeypatch, caplog):
+    monkeypatch.setattr(
+        "src.systems.radar.etapa2_analista_openrouter.subprocess.run",
+        lambda *a, **k: _ResultadoAuditoria(0),
+    )
+    with caplog.at_level(logging.INFO):
+        run_security_audit()
+    assert "finalizada correctamente" in caplog.text
+
+
+def test_process_radar_con_auditoria_fallida_no_llama_al_modelo(temp_db, monkeypatch):
+    db_path, _conn = temp_db
+    llamado = {"chat": False}
+
+    def falso_chat(*a, **k):
+        llamado["chat"] = True
+        raise AssertionError("no debe llamar al modelo")
+
+    def auditoria_fallida():
+        raise RuntimeError("Auditoría de secretos falló (código 1): no se procesa el radar")
+
+    monkeypatch.setattr(cliente_openrouter, "chat", falso_chat)
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.DB_PATH", db_path)
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.run_security_audit", auditoria_fallida)
+
+    with pytest.raises(RuntimeError, match="Auditoría de secretos"):
+        process_radar()
+    assert llamado["chat"] is False
+
 

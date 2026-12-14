@@ -11,6 +11,11 @@ from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 
+try:
+    from src.core.guardrails_llm import exigir_modelo_permitido
+except ModuleNotFoundError:  # ejecucion directa (src/core en sys.path)
+    from guardrails_llm import exigir_modelo_permitido
+
 # ... (rest of imports)
 
 # Definir ACCIONES_SISTEMA como diccionario de mapeo
@@ -154,18 +159,24 @@ def crear_cliente(backend: str | None = None) -> tuple[OpenAI, str, dict | None]
     """Devuelve (cliente, modelo, extra_body) segun EJECUTOR_BACKEND: "deepseek" (defecto) | "bionic"."""
     backend = (backend or os.getenv("EJECUTOR_BACKEND", "deepseek")).strip().lower()
     if backend == "bionic":
+        modelo = os.getenv("BIONIC_MODEL", "gemma-4-e2b")
+        # Allowlist fail-closed ANTES de construir el cliente (el default local esta permitido).
+        exigir_modelo_permitido(modelo)
         cliente = OpenAI(
             base_url=os.getenv("BIONIC_BASE_URL", "http://localhost:1235/v1"),
             api_key=os.getenv("BIONIC_API_KEY", "lm-studio"),
         )
-        return cliente, os.getenv("BIONIC_MODEL", "gemma-4-e2b"), None
+        return cliente, modelo, None
     if backend == "deepseek":
         clave = os.getenv("DEEPSEEK_API_KEY")
         if not clave:
             raise ValueError("DEEPSEEK_API_KEY no definida (.env). No la pegues en ningun archivo versionado.")
+        modelo = os.getenv("EJECUTOR_MODEL", MODELO_DEEPSEEK)
+        # Allowlist fail-closed ANTES de construir el cliente (EJECUTOR_MODEL libre se rechaza).
+        exigir_modelo_permitido(modelo)
         cliente = OpenAI(base_url=os.getenv("DEEPSEEK_BASE_URL", DEEPSEEK_BASE_URL), api_key=clave)
         # Tarea JSON corta y determinista: sin razonamiento (el thinking viene activo por defecto).
-        return cliente, os.getenv("EJECUTOR_MODEL", MODELO_DEEPSEEK), {"thinking": {"type": "disabled"}}
+        return cliente, modelo, {"thinking": {"type": "disabled"}}
     raise ValueError(f"EJECUTOR_BACKEND desconocido: {backend!r} (use 'deepseek' o 'bionic')")
 
 

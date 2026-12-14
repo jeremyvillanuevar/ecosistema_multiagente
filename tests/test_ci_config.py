@@ -43,3 +43,25 @@ def test_pytest_ini_pone_la_raiz_en_pythonpath():
     cfg = configparser.ConfigParser()
     cfg.read(RAIZ / "pytest.ini", encoding="utf-8")
     assert "." in cfg["pytest"]["pythonpath"].split()
+
+
+# --- S2.15 (H-1/A1): el CI debe correr en la rama de trabajo y con los gates del SSOT ---
+
+
+def test_ci_dispara_en_main_y_semana2_y_el_pr_en_main():
+    ci = yaml.safe_load((RAIZ / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    # PyYAML lee la clave `on` como el booleano True.
+    on = ci.get("on", ci.get(True))
+    assert on is not None
+    assert set(on["push"]["branches"]) == {"main", "semana2"}
+    assert on["pull_request"]["branches"] == ["main"]
+
+
+def test_ci_corre_ruff_pytest_y_los_gates_del_ssot():
+    pasos = _pasos_ci()["steps"]
+    comandos = " ".join(str(p.get("run", "")) for p in pasos)
+    assert "ruff check ." in comandos
+    assert "pytest" in comandos
+    assert "src.core.candado_ssot --check" in comandos
+    assert "src.core.gen_registro_roles --check" in comandos
+

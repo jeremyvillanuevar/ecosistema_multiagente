@@ -2,7 +2,7 @@ name: CI Pipeline
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, semana2 ]
   pull_request:
     branches: [ main ]
 
@@ -30,3 +30,11 @@ jobs:
       - name: Test with pytest
         run: |
           pytest
+
+      - name: Verify SSOT seal
+        run: |
+          python -m src.core.candado_ssot --check
+
+      - name: Verify roles registry
+        run: |
+          python -m src.core.gen_registro_roles --check

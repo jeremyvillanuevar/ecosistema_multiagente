@@ -10,3 +10,4 @@
 - `16_radar_etapa1_deepseek.md` — Bitácora — Encargo 16 (S2.12): etapa 1 del radar sale de Bionic y pasa a DeepSeek V4.1 Flash (OpenRouter), tope compartido y salida con error
 - `17_radar_json_y_notificador.md` — Bitácora — Encargo 17 (S2.13): curador que sí devuelve JSON (razonamiento apagado), notificador solo con relevantes y renombre neutro de la etapa 1
 - `18_notificador_sin_duplicados.md` — Bitácora — Encargo 18 (S2.14): notificador sin duplicados (columna `notificado`) y analista sin razonamiento
+- `19_gates_seguridad.md` — Bitácora — Encargo 19 (S2.15): compuertas de seguridad (audit_secrets con exit 1, CI en semana2, allowlist en clientes, `--force`)

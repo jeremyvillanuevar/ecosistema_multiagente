@@ -88,3 +88,52 @@ def test_guardrail_deepseek_directo_sin_clave_falla_antes_de_la_red(monkeypatch)
     )
     with pytest.raises(ValueError, match="DEEPSEEK_API_KEY"):
         llamar_bionic_seguro([{"role": "user", "content": "x"}], model="deepseek-flash")
+
+
+# --- S2.15 (H-4/A3): la allowlist se aplica DENTRO de los clientes ---
+
+from src.systems.radar import cliente_openrouter
+
+
+def test_auditoria_estatica_los_clientes_exigen_la_allowlist():
+    for ruta in ("src/systems/radar/cliente_openrouter.py", "src/core/ejecutor_bionic.py"):
+        with open(ruta, "r", encoding="utf-8") as f:
+            assert "exigir_modelo_permitido" in f.read(), ruta
+
+
+def _sin_red(*a, **k):
+    pytest.fail("no debe llamar a requests.post")
+
+
+def test_cliente_openrouter_rechaza_modelo_fuera_de_la_allowlist(monkeypatch):
+    monkeypatch.setattr(cliente_openrouter.requests, "post", _sin_red)
+    with pytest.raises(ValueError, match="Modelo no permitido"):
+        cliente_openrouter.chat([], api_key="k-test", max_tokens=10, modelo="modelo/arbitrario")
+
+
+def test_cliente_openrouter_rechaza_el_modelo_arbitrario_del_entorno(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_ANALYST_MODEL", "modelo/arbitrario")
+    monkeypatch.setattr(cliente_openrouter.requests, "post", _sin_red)
+    with pytest.raises(ValueError, match="Modelo no permitido"):
+        cliente_openrouter.chat([], api_key="k-test", max_tokens=10)
+
+
+def test_cliente_openrouter_acepta_el_preset_y_llama_a_la_red(monkeypatch):
+    capturado = {}
+
+    class _Respuesta:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}], "usage": {}}
+
+    def post(url, **kwargs):
+        capturado["json"] = kwargs["json"]
+        return _Respuesta()
+
+    monkeypatch.setattr(cliente_openrouter.requests, "post", post)
+    texto, _usage, _costo = cliente_openrouter.chat(
+        [], api_key="k-test", max_tokens=10, modelo="@preset/ejecutor-cohere-fp8"
+    )
+    assert texto == "ok"
+    assert capturado["json"]["model"] == "@preset/ejecutor-cohere-fp8"

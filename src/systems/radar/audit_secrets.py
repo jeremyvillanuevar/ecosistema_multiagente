@@ -1,6 +1,7 @@
 import logging
 import re
 import subprocess
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -64,4 +65,6 @@ def audit() -> bool:
 
 
 if __name__ == "__main__":
-    audit()
+    # Gate real (H-2): los consumidores (push_semana2.ps1, run_security_audit) deciden por el
+    # codigo de salida. Sin sys.exit, la auditoria "siempre pasaba".
+    sys.exit(1 if audit() else 0)

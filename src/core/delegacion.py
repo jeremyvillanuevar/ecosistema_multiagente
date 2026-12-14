@@ -675,7 +675,9 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
 
 
 @log_execution
-def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False, yolo=True, detach=False, espera=25):
+def lanzar_agente_rol(
+    agent_id, task, timeout=0, json_output=True, dry_run=False, yolo=True, detach=False, espera=25, forzar=False
+):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
 
     Es la via programatica real: invoca cline-cli.exe con --provider/--model/--system,
@@ -713,7 +715,7 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
     if not dry_run:
         clave = clave_idempotencia(agent_id, task)
         panel = ruta_ledger()
-        if despacho_reciente(clave, panel):
+        if not forzar and despacho_reciente(clave, panel):
             logger.info(
                 f"Idempotencia: despacho omitido para '{agent_id}' "
                 f"(clave={clave[:12]}...) dentro de {IDEMPOTENCIA_TTL_SEGUNDOS}s"
@@ -859,6 +861,11 @@ def _main(argv=None):
     parser.add_argument("--dry-run", action="store_true", help="No ejecuta; imprime el comando construido")
     parser.add_argument("--act", action="store_true", help="Modo act (requiere aprobacion) en vez de yolo")
     parser.add_argument(
+        "--force",
+        action="store_true",
+        help="ignora la idempotencia: despacha aunque el mismo despacho ya se haya completado hace menos de 300 s",
+    )
+    parser.add_argument(
         "--detach",
         action="store_true",
         help="Ejecuta en segundo plano (espera acotada) para no exceder el limite del shell (~30s)",
@@ -946,6 +953,7 @@ def _main(argv=None):
         yolo=not args.act,
         detach=args.detach,
         espera=args.espera,
+        forzar=args.force,
     )
     if decision is not None:
         resultado = {**resultado, "enrutamiento": decision.a_dict()}

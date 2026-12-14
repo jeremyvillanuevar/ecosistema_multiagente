@@ -6,6 +6,8 @@ from pathlib import Path
 
 import requests
 
+from src.core.guardrails_llm import exigir_modelo_permitido
+
 RUTA_CONFIG = Path(__file__).resolve().parent / "config_radar.json"
 
 
@@ -46,7 +48,10 @@ def chat(
     proveedor como `reasoning` o `response_format`. Sin `extra` el cuerpo es el de siempre.
     """
     cfg = cargar_config()
-    cuerpo = {"model": modelo or modelo_analista(), "messages": messages, "max_tokens": max_tokens}
+    modelo = modelo or modelo_analista()
+    # Allowlist fail-closed ANTES de la red (incluye el caso OPENROUTER_ANALYST_MODEL arbitrario).
+    exigir_modelo_permitido(modelo)
+    cuerpo = {"model": modelo, "messages": messages, "max_tokens": max_tokens}
     respuesta = requests.post(
         f"{os.getenv('OPENROUTER_BASE_URL', cfg['base_url'])}/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "HTTP-Referer": "https://ecosistema.local"},

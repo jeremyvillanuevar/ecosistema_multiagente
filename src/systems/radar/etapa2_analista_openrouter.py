@@ -44,9 +44,13 @@ def run_security_audit():
     # Ejecutar desde la raíz del proyecto para que Path(".") detecte bien los archivos
     result = subprocess.run([sys.executable, str(audit_script_path)], capture_output=True, text=True, cwd=ROOT, check=False)
     if result.returncode != 0:
-        logger.error(f"Error en auditoría: {result.stderr}")
-    else:
-        logger.info("Auditoría de seguridad finalizada correctamente.")
+        # stdout/stderr solo traen archivo:linea (nunca el valor hallado): se registran tal cual.
+        detalle = ((result.stdout or "") + (result.stderr or "")).strip()
+        logger.error(f"Auditoría de secretos falló (código {result.returncode}): {detalle}")
+        raise RuntimeError(
+            f"Auditoría de secretos falló (código {result.returncode}): no se procesa el radar"
+        )
+    logger.info("Auditoría de seguridad finalizada correctamente.")
 
 def ensure_db_schema(conn):
     asegurar_columnas(conn)

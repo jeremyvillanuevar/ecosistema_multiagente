@@ -123,3 +123,25 @@ def test_solo_verificar_en_semana2_aborta_si_falta_el_interprete(tmp_path):
     assert proc.returncode != 0, proc.stdout
     assert "ABORTADO" in proc.stdout
     assert "interprete" in proc.stdout
+
+
+# --- S2.15 (H-1): el push corre pytest y ruff antes de subir ---
+
+
+def test_corre_pytest_y_ruff_antes_de_subir():
+    texto = _texto()
+    assert "-m pytest -q" in texto
+    assert "-m ruff check ." in texto
+
+
+def test_el_orden_es_auditoria_pytest_ruff_estado_y_push():
+    texto = _texto()
+    orden = [
+        "& $py -m src.systems.radar.audit_secrets",
+        "& $py -m pytest -q",
+        "& $py -m ruff check .",
+        "& git status --porcelain --untracked-files=no",
+        "& git push origin semana2",
+    ]
+    posiciones = [texto.index(c) for c in orden]
+    assert posiciones == sorted(posiciones), posiciones

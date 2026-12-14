@@ -31,6 +31,12 @@ BIONIC_BASE_URL = "http://localhost:1235/v1/chat/completions"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEEPSEEK_BASE_URL = "https://api.deepseek.com/chat/completions"
 
+def exigir_modelo_permitido(model: str) -> None:
+    """Fail-closed: lanza ValueError si `model` no esta en la allowlist (antes de cualquier red)."""
+    if model not in MODELOS_PERMITIDOS:
+        raise ValueError(f"Modelo no permitido: {model}")
+
+
 class RouterLLM:
     def __init__(self):
         self.api_key = os.getenv("OPENROUTER_API_KEY")
@@ -51,8 +57,7 @@ class RouterLLM:
             model = config["model"]
 
         # Validacion fail-closed ANTES de cualquier peticion de red.
-        if model not in MODELOS_PERMITIDOS:
-            raise ValueError(f"Modelo no permitido: {model}")
+        exigir_modelo_permitido(model)
         if timeout < TIMEOUT_MINIMO:
             raise ValueError(f"Timeout muy bajo: {timeout}s (minimo {TIMEOUT_MINIMO}s)")
 

@@ -289,6 +289,61 @@ def test_lanzar_agente_rol_detach_sigue_en_segundo_plano(monkeypatch, tmp_path):
     assert ultimo["estado"] == "lanzado"
 
 
+# --- S2.15 (H-17/A4): --force salta solo la idempotencia ---
+
+
+def _ledger_reciente(panel, tarea="consulta"):
+    panel.write_text(
+        json.dumps(
+            {
+                "clave": clave_idempotencia("consulta-genealogia", tarea),
+                "ts": time.time(),
+                "estado": "completado",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_forzar_despacha_aunque_el_ledger_marque_reciente(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    _ledger_reciente(panel)
+
+    def no_consultar(*a, **k):
+        raise AssertionError("con forzar=True no debe consultarse despacho_reciente")
+
+    monkeypatch.setattr("src.core.delegacion.despacho_reciente", no_consultar)
+
+    resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False, forzar=True)
+    assert resultado.get("omitido") is not True
+    assert resultado["returncode"] == 0
+
+
+def test_sin_forzar_sigue_omitiendo_el_despacho_reciente(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    _ledger_reciente(panel)
+
+    resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
+    assert resultado.get("omitido") is True
+    assert resultado.get("motivo") == "idempotencia"
+
+
+def test_el_parser_acepta_force(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+
+    rc = delegacion._main(["--agent", "programador", "--task", "x", "--dry-run", "--force"])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["dry_run"] is True
+
+
 # --- Monitoreo acotado de la salida (anti-bucle del arnes) ---
 
 
