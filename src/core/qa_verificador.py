@@ -47,16 +47,18 @@ def bionic_health():
     except requests.RequestException:
         print("Bionic Salud: NO RESPONDE (¿está encendido?)")
 
-def run_qa_suite():
+def run_qa_suite() -> int:
+    """Corre ruff y pytest. Devuelve 0 solo si TODOS los comandos terminan con exit code 0."""
     print("--- QA SUITE ---")
     # Usamos sys.executable para asegurar que usamos el mismo entorno donde corre este script
     python_exe = sys.executable
-    
+
     cmds = [
         [python_exe, "-m", "ruff", "check", "src/core/", "src/systems/genealogia/", "src/systems/radar/"],
         [python_exe, "-m", "pytest", "src/core/", "src/systems/genealogia/", "src/systems/radar/"]
     ]
-    
+
+    fallos = 0
     for cmd in cmds:
         print(f"Ejecutando: {' '.join(cmd)}")
         try:
@@ -67,23 +69,35 @@ def run_qa_suite():
                 print("stdout:", res.stdout[-500:])
             if res.stderr:
                 print("stderr:", res.stderr[-500:])
+            if res.returncode != 0:
+                fallos += 1
         except (OSError, subprocess.SubprocessError) as e:
             print(f"Error al ejecutar comando {cmd}: {e}")
+            fallos += 1
+    return 1 if fallos else 0
 
-if __name__ == "__main__":
+
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bionic-logs", action="store_true")
     parser.add_argument("--bionic-health", action="store_true")
     parser.add_argument("--qa-suite", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
+    codigo = 0
     # Orden forzado: Logs siempre antes de Health
     if args.bionic_logs:
-        # Nota: En un entorno productivo, esto debería venir de una variable de entorno o config
-        # Se mantiene como fallback aquí
-        log_path = os.environ.get("BIONIC_LOG_PATH", r"C:\Users\jeremy.villanueva_bl\.lmstudio\apps\bionic\server-logs\2026-11")
-        bionic_logs(log_path)
+        log_path = os.environ.get("BIONIC_LOG_PATH")
+        if log_path:
+            bionic_logs(log_path)
+        else:
+            print("Defina BIONIC_LOG_PATH (.env) con la carpeta de logs de Bionic.")
     if args.bionic_health:
         bionic_health()
     if args.qa_suite:
-        run_qa_suite()
+        codigo = run_qa_suite()
+    return codigo
+
+
+if __name__ == "__main__":
+    sys.exit(main())

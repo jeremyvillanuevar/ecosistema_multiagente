@@ -1,0 +1,24 @@
+{
+  "_comentario": "Roles definitivos (SSOT, 12-dic-2026) y skills de .cline/skills/ que cada rol puede cargar bajo demanda. Las claves de 'roles' son exactamente las de config_roles_modelos.json. 'alias_legados' traduce los ids viejos (rol-admin, rol-aula, ...) a su nombre nuevo para bitacoras, docs historicos y el ledger de idempotencia.",
+  "roles": {
+    "despachador": {"skills": ["cline-cli", "agy-antigravity"]},
+    "arquitecto-ecosistema": {"skills": ["cline-cli", "openrouter", "python-pytest-ruff"]},
+    "programador": {"skills": ["python-pytest-ruff", "sqlite", "openrouter", "agy-antigravity", "bionic-local"]},
+    "documentador": {"skills": ["cline-cli"]},
+    "investigador-ia": {"skills": ["openrouter", "cline-cli"]},
+    "control-costos": {"skills": ["openrouter", "sqlite", "python-pytest-ruff"]},
+    "consulta-genealogia": {"skills": ["sqlite"]},
+    "asistente-escritorio": {"skills": ["bionic-local"]}
+  },
+  "alias_legados": {
+    "rol-admin": "despachador",
+    "rol-arquitecto": "arquitecto-ecosistema",
+    "rol-auditor-max": "arquitecto-ecosistema",
+    "rol-aula": "programador",
+    "rol-escriba": "documentador",
+    "rol-investigador": "investigador-ia",
+    "rol-vigia": "control-costos",
+    "rol-genealogia": "consulta-genealogia",
+    "rol-ejecutor": "asistente-escritorio"
+  }
+}

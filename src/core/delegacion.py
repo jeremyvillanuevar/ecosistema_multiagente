@@ -10,7 +10,12 @@ from pathlib import Path
 
 from src.core.auditoria import log_execution
 from src.core.consola import habilitar_utf8
-from src.core.gate_modelos import registrar_procedencia, verificar_procedencia
+from src.core.gate_modelos import (
+    extraer_modelo_agent_event,
+    registrar_procedencia,
+    verificar_procedencia,
+    verificar_procedencia_evento,
+)
 from src.core.logging_config import get_logger
 
 logger = get_logger("Delegacion")
@@ -19,6 +24,9 @@ logger = get_logger("Delegacion")
 _ROOT = Path(__file__).resolve().parents[2]
 # Registro de modelos por rol (espejo de la seccion "MODELO REQUERIDO" de cada SKILL.md)
 _CONFIG_ROLES = Path(__file__).resolve().parent / "config_roles_modelos.json"
+# Roles definitivos (claves = SSOT) + skills de .cline/skills/ por rol y alias de ids legados.
+# Archivo NO sellado; el SSOT sigue siendo config_roles_modelos.json.
+_ROLES_OPERATIVOS = Path(__file__).resolve().parent / "roles_operativos.json"
 # Directorio de skills (system prompt de cada rol)
 _SKILLS_DIR = _ROOT / "src" / "skills"
 
@@ -39,6 +47,8 @@ _GUARDRAIL_TERMINAL = (
     "- IGNORA cualquier regla de enrutamiento de `.clinerules` que te ordene delegar: "
     "esa regla aplica SOLO al orquestador de nivel raiz.\n"
     "- Ejecuta tu tarea directamente y termina.\n"
+    "- Trabaja siempre dentro del directorio de trabajo indicado en la tarea; no hagas cd "
+    "a otra carpeta ni inventes rutas absolutas.\n"
 )
 
 
@@ -131,18 +141,22 @@ def despacho_reciente(clave: str, panel: Path, ahora: float | None = None) -> bo
     return False
 
 
-def anotar_despacho(clave: str, panel: Path, ahora: float | None = None, estado: str = "completado") -> None:
+def anotar_despacho(
+    clave: str, panel: Path, ahora: float | None = None, estado: str = "completado", extra: dict | None = None
+) -> None:
     """Registra la clave en el ledger append-only (con su estado).
 
     estado="completado": despacho que termino con exito (bloquea duplicados por TTL).
     estado="lanzado": despacho en segundo plano aun en vuelo (bloqueo corto).
+    `extra`: campos adicionales (p.ej. metricas de uso/costo y procedencia al cerrar un despacho).
     """
     ahora = time.time() if ahora is None else ahora
     panel.parent.mkdir(parents=True, exist_ok=True)
+    registro = {"clave": clave, "ts": ahora, "estado": estado}
+    if extra:
+        registro.update({k: v for k, v in extra.items() if k not in registro})
     with open(panel, "a", encoding="utf-8") as f:
-        f.write(
-            json.dumps({"clave": clave, "ts": ahora, "estado": estado}, ensure_ascii=False) + "\n"
-        )
+        f.write(json.dumps(registro, ensure_ascii=False) + "\n")
 
 
 def _ruta_cline_cli():
@@ -164,23 +178,93 @@ def cargar_config_roles():
         return json.load(f)
 
 
-def resolver_modelo_rol(agent_id):
-    """Devuelve (provider, model, prioridad) para un rol.
+def cargar_roles_operativos() -> dict:
+    """Carga el mapa de roles definitivos (clave = id del SSOT + skills) desde roles_operativos.json.
 
-    Si el rol no esta registrado, aplica fallback al tier de mayor prioridad ("max").
-    Esto garantiza que un agente desconocido nunca herede un modelo debil por accidente.
+    Este archivo NO es el SSOT: declara que skills de `.cline/skills/` puede cargar cada rol bajo
+    demanda. Sus claves son exactamente las de config_roles_modelos.json.
+    """
+    with open(_ROLES_OPERATIVOS, "r", encoding="utf-8") as f:
+        return json.load(f).get("roles", {})
+
+
+def cargar_alias_legados() -> dict:
+    """Mapa {id legado -> id nuevo} para bitacoras, docs historicos y el ledger de idempotencia."""
+    with open(_ROLES_OPERATIVOS, "r", encoding="utf-8") as f:
+        return json.load(f).get("alias_legados", {})
+
+
+def normalizar_rol(agent_id):
+    """Devuelve el id del SSOT de un rol: id nuevo -> igual; alias legado -> id nuevo.
+
+    Un id desconocido se devuelve igual a proposito: `resolver_modelo_rol` lanza
+    `RolDesconocidoError` (fail-closed, sin fallback silencioso).
+    """
+    if not isinstance(agent_id, str):
+        return agent_id
+    if agent_id in cargar_roles_operativos():
+        return agent_id
+    return cargar_alias_legados().get(agent_id, agent_id)
+
+
+def nombre_operativo(agent_id):
+    """Nombre definitivo del rol (acepta alias legado o id nuevo); None si no esta registrado."""
+    roles = cargar_roles_operativos()
+    if agent_id in roles:
+        return agent_id
+    nuevo = cargar_alias_legados().get(agent_id)
+    return nuevo if nuevo in roles else None
+
+
+def skills_de_rol(agent_id) -> list:
+    """Skills de `.cline/skills/` que el rol puede cargar bajo demanda (acepta alias o id nuevo).
+
+    Lista vacia si el rol no esta en roles_operativos.json o no declara skills.
+    """
+    entrada = cargar_roles_operativos().get(normalizar_rol(agent_id))
+    if entrada is None:
+        return []
+    return list(entrada.get("skills", []))
+
+
+def _bloque_skills(agent_id) -> str:
+    """Bloque FIJO de skills disponibles para el rol (mismo texto siempre: no rompe la cache)."""
+    skills = skills_de_rol(agent_id)
+    if not skills:
+        return ""
+    lineas = [
+        "\n\n## SKILLS DISPONIBLES (bajo demanda)",
+        *[f"- {nombre}: Get-Content -Encoding UTF8 .cline\\skills\\{nombre}\\SKILL.md" for nombre in skills],
+        "Léela solo antes de tocar esa tecnología.",
+    ]
+    return "\n".join(lineas)
+
+
+def _con_nombre_operativo(resultado, agent_id):
+    """Agrega 'nombre_operativo' al dict de salida cuando el rol tiene alias aprobado."""
+    alias = nombre_operativo(agent_id)
+    if alias is not None and isinstance(resultado, dict):
+        return {**resultado, "nombre_operativo": alias}
+    return resultado
+
+
+class RolDesconocidoError(ValueError):
+    """El id del rol no esta en config_roles_modelos.json (fail-closed, sin fallback)."""
+
+
+def resolver_modelo_rol(agent_id):
+    """Devuelve (provider, model, prioridad) para un rol registrado.
+
+    Un rol no registrado lanza RolDesconocidoError: antes caia en silencio al tier "max",
+    lo que ocultaba errores de tipeo y alias viejos (ver Semana 2, S2.2).
     """
     config = cargar_config_roles()
     rol = config.get("roles", {}).get(agent_id)
-
     if rol is None:
-        fallback = config["_prioridades"]["max"]
-        logger.warning(
-            f"Rol '{agent_id}' no registrado. Aplicando fallback max -> "
-            f"{fallback['provider']}/{fallback['model']}"
+        raise RolDesconocidoError(
+            f"Rol '{agent_id}' no registrado en config_roles_modelos.json "
+            f"(registrados: {sorted(config.get('roles', {}))})"
         )
-        return fallback["provider"], fallback["model"], "max"
-
     return rol["provider"], rol["model"], rol.get("prioridad", "mid")
 
 
@@ -202,9 +286,11 @@ def construir_comando(agent_id, task, timeout=0, json_output=True, yolo=True):
     No incluye secretos: el CLI usa su propia autenticacion (cline auth). Cumple la
     regla de seguridad del ecosistema (cero secretos en codigo).
     """
+    # Acepta el id nuevo ('programador') o un alias legado ('rol-aula'); normaliza al id del SSOT.
+    agent_id = normalizar_rol(agent_id)
     provider, model, prioridad = resolver_modelo_rol(agent_id)
-    # Cortacircuito: marca al hijo como agente TERMINAL (no re-delega).
-    system_prompt = cargar_system_prompt(agent_id) + _GUARDRAIL_TERMINAL
+    # Bloque de skills ANTES del cortacircuito (texto fijo: apto para la cache del prompt).
+    system_prompt = cargar_system_prompt(agent_id) + _bloque_skills(agent_id) + _GUARDRAIL_TERMINAL
 
     cmd = [
         _ruta_cline_cli(),
@@ -251,6 +337,8 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
 
     fo = open(out_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
     fe = open(err_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
+    # Un reintento reutiliza el mismo tag: borra el cierre de la corrida anterior.
+    _ruta_hermana(out_path, "cierre").unlink(missing_ok=True)
     proc = subprocess.Popen(
         cmd,
         stdout=fo,
@@ -259,6 +347,23 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
         env=entorno_hijo(profundidad),
         cwd=str(_ROOT),
     )
+    if clave is not None:
+        # Metadatos para cerrar el ciclo AUNQUE el hijo termine despues de la ventana de espera.
+        _ruta_hermana(out_path, "meta").write_text(
+            json.dumps(
+                {
+                    "agent_id": agent_id,
+                    "provider": provider,
+                    "model": model,
+                    "clave": clave,
+                    "panel": str(panel),
+                    "pid": proc.pid,
+                    "ts": time.time(),
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
     try:
         rc = proc.wait(timeout=espera) if espera else proc.wait()
     except subprocess.TimeoutExpired:
@@ -285,16 +390,18 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
     fe.close()
     if rc != 0:
         logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | error={err_path.name}")
-    elif clave is not None:
-        # Idempotencia: SOLO se marca COMPLETADO si el despacho tuvo exito.
-        anotar_despacho(clave, panel)
+    # Idempotencia: SOLO se marca COMPLETADO si el despacho tuvo exito y la procedencia real
+    # (el objeto `model` de un agent_event) no contradice el modelo declarado. Ver cerrar_despacho.
+    cierre = cerrar_despacho(out_path, returncode=rc) if clave is not None else None
     return {
+        "cierre": cierre,
         "agent_id": agent_id,
         "provider": provider,
         "model": model,
         "prioridad": prioridad,
         "detached": True,
-        "completado": True,
+        # True solo si el proceso termino con rc=0 Y el cierre no rechazo la procedencia.
+        "completado": rc == 0 and (cierre is None or cierre["estado"] == "completado"),
         "returncode": rc,
         "pid": proc.pid,
         "salida": str(out_path),
@@ -364,6 +471,52 @@ def buscar_evento_done(ruta_salida):
     }
 
 
+def buscar_run_result(ruta_salida):
+    """Ultimo evento `run_result` (cierre del proceso hijo) del JSONL, o None si aun no esta."""
+    ultimo = None
+    for obj in _iterar_eventos_jsonl(ruta_salida):
+        if isinstance(obj, dict) and obj.get("type") == "run_result":
+            ultimo = obj
+    return ultimo
+
+
+def buscar_modelo_agent_event(ruta_salida):
+    """(model.id, model.provider) del PRIMER `agent_event` que contenga un objeto `model` con `id`.
+
+    `run_result` NO trae modelo (forma real de cline-cli 3.0.76). Tolerante a lineas corruptas.
+    """
+    for obj in _iterar_eventos_jsonl(ruta_salida):
+        hallado = extraer_modelo_agent_event(obj)
+        if hallado is not None:
+            return hallado
+    return None
+
+
+def extraer_metricas(run_result) -> dict:
+    """Metricas de uso/costo del `run_result` para el ledger (alimenta el tope de costo y la cache).
+
+    Claves: inputTokens, cacheReadTokens, outputTokens, totalCost, iterations, durationMs,
+    tasaCache (= cacheReadTokens / inputTokens, 4 decimales; None si no se puede calcular).
+    Lo que no venga en el run_result queda en None (no se inventa).
+    """
+    rr = run_result if isinstance(run_result, dict) else {}
+    uso = rr.get("usage") if isinstance(rr.get("usage"), dict) else {}
+    entrada = uso.get("inputTokens")
+    cache = uso.get("cacheReadTokens")
+    tasa = None
+    if isinstance(entrada, (int, float)) and isinstance(cache, (int, float)) and entrada > 0:
+        tasa = round(cache / entrada, 4)
+    return {
+        "inputTokens": entrada,
+        "cacheReadTokens": cache,
+        "outputTokens": uso.get("outputTokens"),
+        "totalCost": uso.get("totalCost"),
+        "iterations": rr.get("iterations"),
+        "durationMs": rr.get("durationMs"),
+        "tasaCache": tasa,
+    }
+
+
 def _tag_desde_ruta(ruta):
     """Extrae el tag del nombre de salida de un despacho --detach (`deleg_<tag>.out.json`).
 
@@ -375,6 +528,97 @@ def _tag_desde_ruta(ruta):
     if nombre.startswith(prefijo) and nombre.endswith(sufijo):
         return nombre[len(prefijo):-len(sufijo)] or None
     return None
+
+
+def _ruta_hermana(ruta_salida, sufijo):
+    """`deleg_<tag>.out.json` -> `deleg_<tag>.<sufijo>.json` (meta / cierre); None si no es de despacho."""
+    tag = _tag_desde_ruta(ruta_salida)
+    if tag is None:
+        return None
+    return Path(ruta_salida).with_name(f"deleg_{tag}.{sufijo}.json")
+
+
+def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj=None):
+    """Cierra el ciclo de un despacho en segundo plano (N4), valida la procedencia (H4) y
+    registra las metricas de uso/costo en el ledger.
+
+    - Lee `deleg_<tag>.meta.json` (escrito al lanzar). Sin meta (despacho antiguo) => None.
+    - `run_result` llega DESPUES de `done`, y el modelo esta en un `agent_event` (no en run_result):
+      espera hasta `gracia` segundos a que esten ambos, salvo que se sepa que el proceso ya termino.
+    - Exito: returncode == 0 si se conoce; si no, run_result.finishReason == "completed"
+      (o, sin run_result, done.reason == "completed").
+    - Procedencia (model.id y model.provider del agent_event vs SSOT):
+      MISMATCH o UNKNOWN (no aparece) => NO se anota completado (estado "procedencia_rechazada").
+    - Ledger: la linea "completado" lleva ademas las metricas de `extraer_metricas` y la procedencia.
+    - Idempotente: la primera llamada escribe `deleg_<tag>.cierre.json` y las siguientes lo devuelven.
+    """
+    dormir = time.sleep if dormir is None else dormir
+    reloj = time.monotonic if reloj is None else reloj
+    ruta_meta = _ruta_hermana(ruta_salida, "meta")
+    ruta_cierre = _ruta_hermana(ruta_salida, "cierre")
+    if ruta_meta is None or not ruta_meta.exists():
+        return None
+    if ruta_cierre.exists():
+        try:
+            return json.loads(ruta_cierre.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass  # cierre corrupto: se recalcula
+    meta = json.loads(ruta_meta.read_text(encoding="utf-8"))
+
+    inicio = reloj()
+    run_result = buscar_run_result(ruta_salida)
+    modelo_evento = buscar_modelo_agent_event(ruta_salida)
+    # `done` llega ANTES que `run_result`: se espera (hasta `gracia`) a que aparezca `run_result`
+    # (trae `usage`) salvo que se sepa que el proceso ya termino.
+    while reloj() - inicio < gracia:
+        if returncode is not None or run_result is not None:
+            break  # el proceso ya termino: no llegara nada mas
+        dormir(0.2)
+        run_result = buscar_run_result(ruta_salida)
+        modelo_evento = buscar_modelo_agent_event(ruta_salida)
+
+    if returncode is not None:
+        exito = returncode == 0
+    elif run_result is not None:
+        exito = run_result.get("finishReason") == "completed"
+    else:
+        done = buscar_evento_done(ruta_salida)
+        exito = done is not None and done.get("reason") == "completed"
+
+    proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento)
+    registrar_procedencia(proc)
+    metricas = extraer_metricas(run_result)
+    if proc.veredicto in ("MISMATCH", "UNKNOWN"):
+        estado = "procedencia_rechazada"
+        logger.error(f"Procedencia rechazada para '{meta['agent_id']}': {proc.veredicto} real={proc.modelo_real!r}")
+    elif exito:
+        estado = "completado"
+        anotar_despacho(
+            meta["clave"], Path(meta["panel"]),
+            extra={
+                "agent_id": meta["agent_id"],
+                "modelo_declarado": proc.modelo_declarado,
+                "modelo_cline": proc.modelo_real or None,
+                "provider_cline": proc.provider_real,
+                "procedencia": proc.veredicto,
+                **metricas,
+            },
+        )
+    else:
+        estado = "fallido"
+
+    cierre = {
+        "estado": estado,
+        "agent_id": meta["agent_id"],
+        "clave": meta["clave"],
+        "modelo_declarado": proc.modelo_declarado,
+        "modelo_cline": proc.modelo_real or None,
+        "provider_cline": proc.provider_real,
+        "procedencia": proc.veredicto,
+        **metricas,
+    }
+    ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    return cierre
 
 
 def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, dormir=None, reloj=None):
@@ -405,13 +649,19 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
     while True:
         evento = buscar_evento_done(ruta)
         if evento is not None:
-            return {
+            resultado = {
                 "completado": True,
                 "estado": "completado",
                 "salida": str(ruta),
                 "clave": clave,
                 "evento": evento,
             }
+            cierre = cerrar_despacho(ruta, dormir=dormir, reloj=reloj)
+            if cierre is not None:
+                resultado["cierre"] = cierre
+                resultado["estado"] = cierre["estado"]
+                resultado["completado"] = cierre["estado"] == "completado"
+            return resultado
         transcurrido = reloj() - inicio
         if transcurrido >= max_espera:
             return {
@@ -425,7 +675,9 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
 
 
 @log_execution
-def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False, yolo=True, detach=False, espera=25):
+def lanzar_agente_rol(
+    agent_id, task, timeout=0, json_output=True, dry_run=False, yolo=True, detach=False, espera=25, forzar=False
+):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
 
     Es la via programatica real: invoca cline-cli.exe con --provider/--model/--system,
@@ -438,6 +690,9 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
     devuelve su `pid` + las rutas de salida (`salida`/`error`) para consultarlo. Evita
     que el limite del shell (~30s) mate un despacho de larga duracion (timeout observado).
     """
+    # Alias legado -> id del SSOT: `--agent rol-aula` y `--agent programador` son
+    # el MISMO despacho (misma clave de idempotencia). Antes del cortacircuito y del ledger.
+    agent_id = normalizar_rol(agent_id)
     profundidad = profundidad_actual()
     # Cortacircuito fail-closed: bloquea la re-entrada por encima de MAX_DEPTH.
     # dry_run no genera proceso, por lo que se permite inspeccionar el comando.
@@ -460,17 +715,20 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
     if not dry_run:
         clave = clave_idempotencia(agent_id, task)
         panel = ruta_ledger()
-        if despacho_reciente(clave, panel):
+        if not forzar and despacho_reciente(clave, panel):
             logger.info(
                 f"Idempotencia: despacho omitido para '{agent_id}' "
                 f"(clave={clave[:12]}...) dentro de {IDEMPOTENCIA_TTL_SEGUNDOS}s"
             )
-            return {
-                "agent_id": agent_id,
-                "omitido": True,
-                "motivo": "idempotencia",
-                "clave": clave,
-            }
+            return _con_nombre_operativo(
+                {
+                    "agent_id": agent_id,
+                    "omitido": True,
+                    "motivo": "idempotencia",
+                    "clave": clave,
+                },
+                agent_id,
+            )
 
     cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
     logger.info(
@@ -483,20 +741,26 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
     registrar_procedencia(verificar_procedencia(agent_id, model, provider))
 
     if dry_run:
-        return {
-            "agent_id": agent_id,
-            "provider": provider,
-            "model": model,
-            "prioridad": prioridad,
-            "profundidad": profundidad,
-            "dry_run": True,
-            "comando": cmd,
-        }
+        return _con_nombre_operativo(
+            {
+                "agent_id": agent_id,
+                "provider": provider,
+                "model": model,
+                "prioridad": prioridad,
+                "profundidad": profundidad,
+                "dry_run": True,
+                "comando": cmd,
+            },
+            agent_id,
+        )
 
     # Modo segundo plano: evita que el limite del shell (~30s) mate el despacho.
     if detach:
-        return _despachar_en_segundo_plano(
-            agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera
+        return _con_nombre_operativo(
+            _despachar_en_segundo_plano(
+                agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera
+            ),
+            agent_id,
         )
 
     # Via sincrona (legado): bloquea hasta que el hijo termina.
@@ -515,14 +779,17 @@ def lanzar_agente_rol(agent_id, task, timeout=0, json_output=True, dry_run=False
         # Idempotencia: SOLO se marca COMPLETADO cuando el despacho tuvo exito.
         # Un despacho interrumpido no se registra => los reintentos no se omiten.
         anotar_despacho(clave, panel)
-    return {
-        "agent_id": agent_id,
-        "provider": provider,
-        "model": model,
-        "returncode": proc.returncode,
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
-    }
+    return _con_nombre_operativo(
+        {
+            "agent_id": agent_id,
+            "provider": provider,
+            "model": model,
+            "returncode": proc.returncode,
+            "stdout": proc.stdout,
+            "stderr": proc.stderr,
+        },
+        agent_id,
+    )
 
 
 # --- Compatibilidad: gateway de delegacion legado ---
@@ -556,7 +823,7 @@ def _main(argv=None):
     Es la via que el orquestador DEBE usar en lugar de la herramienta de equipos
     integrada. Motivo (incidente session_1796575531144_tdfnn): el runtime de equipos
     hereda el modelo de la sesion padre y NO puede fijar el del rol; por eso
-    `rol-genealogia` corria en deepseek en vez de gemini-3.5-flash-lite.
+    `consulta-genealogia` corria en deepseek en vez de gemini-3.5-flash-lite.
     """
     import argparse
 
@@ -566,7 +833,7 @@ def _main(argv=None):
         description="Despacho de roles con modelo forzado (gobernanza de modelos)."
     )
     grupo = parser.add_mutually_exclusive_group(required=False)
-    grupo.add_argument("--agent", metavar="ROL", help="ID del rol (p.ej. rol-genealogia)")
+    grupo.add_argument("--agent", metavar="ROL", help="ID del rol (p.ej. consulta-genealogia)")
     grupo.add_argument(
         "--auto",
         action="store_true",
@@ -581,9 +848,23 @@ def _main(argv=None):
         ),
     )
     parser.add_argument("--task", metavar="TAREA", help="Tarea a delegar (obligatoria con --agent/--auto)")
+    parser.add_argument(
+        "--task-file",
+        metavar="RUTA",
+        default=None,
+        help=(
+            "Archivo con el encargo: la tarea pasa a ser 'Lee y ejecuta exactamente las instrucciones "
+            "de <ruta absoluta>. Sigue el circuito de tu SKILL.md.' (excluyente con --task)"
+        ),
+    )
     parser.add_argument("--timeout", type=int, default=0, help="Timeout en segundos (0 = sin limite)")
     parser.add_argument("--dry-run", action="store_true", help="No ejecuta; imprime el comando construido")
     parser.add_argument("--act", action="store_true", help="Modo act (requiere aprobacion) en vez de yolo")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="ignora la idempotencia: despacha aunque el mismo despacho ya se haya completado hace menos de 300 s",
+    )
     parser.add_argument(
         "--detach",
         action="store_true",
@@ -629,8 +910,27 @@ def _main(argv=None):
     # Validacion de los modos de despacho (--agent / --auto).
     if not (args.agent or args.auto):
         parser.error("Debe indicar --agent, --auto o --monitor")
+    # --task y --task-file son mutuamente excluyentes; el archivo debe existir.
+    if args.task is not None and args.task_file is not None:
+        parser.error("--task y --task-file son mutuamente excluyentes")
+    if args.task_file is not None:
+        if not args.task_file.strip():
+            parser.error("--task-file: la ruta no puede estar vacia")
+        if args.auto:
+            # El enrutamiento por significado necesita la CONSULTA, no la ruta de un archivo:
+            # con --task-file la tarea es una instruccion fija y el ruteo elegiria mal (fail-closed).
+            parser.error("--task-file requiere --agent (con --auto la consulta no estaria en la tarea)")
+        ruta_encargo = Path(args.task_file).resolve()
+        if not ruta_encargo.is_file():
+            parser.error(f"--task-file: no existe el archivo '{args.task_file}'")
+        args.task = (
+            f"Lee y ejecuta exactamente las instrucciones de {ruta_encargo}. "
+            f"Tu directorio de trabajo es {_ROOT}. Usa rutas relativas o dentro de esa "
+            "carpeta; no hagas cd a otra carpeta. "
+            "Sigue el circuito de tu SKILL.md."
+        )
     if not args.task:
-        parser.error("--task es obligatorio para --agent/--auto")
+        parser.error("--task o --task-file es obligatorio para --agent/--auto")
 
     agent_id = args.agent
     decision = None
@@ -653,10 +953,19 @@ def _main(argv=None):
         yolo=not args.act,
         detach=args.detach,
         espera=args.espera,
+        forzar=args.force,
     )
     if decision is not None:
         resultado = {**resultado, "enrutamiento": decision.a_dict()}
     print(json.dumps(resultado, ensure_ascii=False, indent=2))
+    # Despacho omitido por idempotencia: NO es un exito silencioso (antes salia con 0).
+    if resultado.get("omitido"):
+        print(
+            "AVISO: despacho omitido por idempotencia "
+            f"(clave={resultado.get('clave')}); no se lanzo ningun proceso.",
+            file=sys.stderr,
+        )
+        return 3
     rc = resultado.get("returncode", 0)
     return 0 if rc == 0 else int(rc)
 

@@ -2,7 +2,7 @@ name: CI Pipeline
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, semana2 ]
   pull_request:
     branches: [ main ]
 
@@ -10,12 +10,12 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: "3.14"
 
       - name: Install dependencies
         run: |
@@ -30,3 +30,11 @@ jobs:
       - name: Test with pytest
         run: |
           pytest
+
+      - name: Verify SSOT seal
+        run: |
+          python -m src.core.candado_ssot --check
+
+      - name: Verify roles registry
+        run: |
+          python -m src.core.gen_registro_roles --check

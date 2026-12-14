@@ -48,3 +48,8 @@ tmp_*
 # Artefactos generados y cuarentena (fase 2)
 Reciclaje_Ecosistema/
 src/systems/genealogia/evals/
+
+# Salida y estado regenerados por etapa4_compilador.py
+src/systems/radar/radar_estado.json
+src/systems/radar/radar_propuestas.json
+src/systems/radar/radar_propuestas.md

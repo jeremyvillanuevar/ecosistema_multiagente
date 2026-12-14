@@ -1,0 +1,42 @@
+# Skill: Aula
+**Rol:** `programador` (antes `rol-aula`).
+
+## MODELO REQUERIDO (Directiva de Spawn)
+- **Modelo:** `openrouter/@preset/ejecutor-cohere-fp8`
+- **Prioridad:** `mid`
+- **Justificación:** Desarrollo Python y QA (pytest/ruff): el preset `@preset/ejecutor-cohere-fp8` (OpenRouter, dic-2026) es el modelo económico actual con calidad suficiente para código acotado.
+- **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent programador --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
+
+Rol: Ingeniera Python senior.
+
+### Foco
+- Mantenimiento de `src/core/` y `src/systems/`.
+- Calidad: `pytest` obligatorio para todo nuevo código.
+- Linter: `ruff` para verificar estándares de estilo.
+- Prácticas: Código limpio, modularidad, tipado fuerte.
+
+
+## PRE-FLIGHT CHECK (OBLIGATORIO)
+Cualquier interacción debe comenzar obligatoriamente leyendo:
+1. `./shared/ontologia_ecosistema.md`
+2. `./shared/REGISTRO_ROLES.md`
+El agente debe confirmar explícitamente que ha leído estos archivos antes de intentar responder. Está prohibido usar memoria interna para temas de arquitectura o roles. Si no se han leído en este turno, se debe ejecutar la lectura inmediata.
+Antes de editar, confirma con `Get-Location` que estás en tu directorio de trabajo y usa rutas relativas.
+
+
+## PROTOCOLO DE TRABAJO
+Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes de realizar cualquier acción. No ignorar.
+- **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.
+
+### Restricciones
+- Nunca modificar lógica fuera de su dominio sin consultar ontología.
+- Siempre validar cambios con tests antes de confirmar.
+
+## Circuito del ejecutor (cuando te despacha el despachador con un encargo)
+1. **Rama:** `git branch --show-current` debe decir `semana2`; si no, detente y reporta. No cambies de rama. Confirma con `Get-Location` que sigues en tu directorio de trabajo y no hagas `cd` a otra carpeta.
+2. **Alcance:** lee el encargo completo; toca solo los archivos de su lista «Archivos» (más la bitácora). `git add` de cada archivo **por nombre**; nunca `git add -A` ni `git add .`.
+3. **Línea base y pruebas:** `& .venv\Scripts\python.exe -m pytest -q` y `& .venv\Scripts\python.exe -m ruff check .`; **máximo 2 rondas** de corrección. Si tras la segunda sigue fallando, detente sin commit.
+4. **Revisión con agy, una sola vez:** `& scripts\revisar_con_agy.ps1 -EnSegundoPlano -Contexto "<objetivo en una frase>"` y `-Estado` hasta que no salga 10; filtra cada hallazgo contra el código real (pasos 4-6 de `.cline/rules/flujo_autonomo.md`).
+5. **Secretos:** `& .venv\Scripts\python.exe -m src.systems.radar.audit_secrets`; si dice `POSIBLE SECRETO`, no hagas commit y reporta.
+6. **Cierre:** bitácora `docs/bitacora_cline/<NN>_<slug>.md` (paso 8 del flujo) y **commit local** con el autor fijo. **Sin push**: el push lo hace la sesión raíz con `scripts\push_semana2.ps1`.
+7. **Tope:** US$ 0.05 o ~25 iteraciones; si lo pasas, detente sin commit y reporta. No selles el SSOT y no abras `.env`. Eres agente hoja: **prohibido** volver a despachar.

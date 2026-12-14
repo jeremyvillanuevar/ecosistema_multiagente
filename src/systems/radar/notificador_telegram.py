@@ -2,22 +2,32 @@ import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
 
+from src.systems.radar.esquema import asegurar_columnas
+
 load_dotenv()
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]  # raiz del repo (src/systems/radar/)
 DB_PATH = ROOT / "shared" / "db" / "ecosistema.db"
 
-def enviar_mensaje_telegram(mensaje: str):
+ZONA_LIMA = ZoneInfo("America/Lima")
+MAX_TITULOS_POR_MENSAJE = 20  # limite practico de Telegram: avisos cortos y legibles
+
+def enviar_mensaje_telegram(mensaje: str) -> bool:
+    """True solo si Telegram acepto el mensaje; False si falta config, hay error HTTP o excepcion.
+
+    Nunca se imprime el token ni la URL que lo contiene.
+    """
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     chat_id = os.getenv("TELEGRAM_CHAT_ID")
-    
+
     if not token or not chat_id:
         print("Aviso: TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID faltan en .env. Saltando notificación.")
-        return
+        return False
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     payload = {
@@ -30,8 +40,11 @@ def enviar_mensaje_telegram(mensaje: str):
         response.raise_for_status()
     except requests.exceptions.HTTPError as e:
         print(f"Error HTTP en Telegram: {e.response.status_code}")
+        return False
     except Exception:  # noqa: BLE001 - notificación best-effort: no debe abortar el pipeline
         print("Error genérico al enviar notificación a Telegram.")
+        return False
+    return True
 
 def verificar_finops():
     alert_threshold = float(os.getenv("FINOPS_ALERT_USD", "7.0"))
@@ -44,18 +57,48 @@ def verificar_finops():
         if total > alert_threshold:
             enviar_mensaje_telegram(f"⚠️ <b>ALERTA FINOPS</b>: Costo mensual de ${total:.2f} supera el límite de ${alert_threshold:.2f}")
 
-def notificar_nuevos_reportes():
-    # Asumimos que los reportes nuevos son de hoy
-    hoy = datetime.now().strftime("%Y-%m-%d")
+def notificar_nuevos_reportes() -> int:
+    """Avisa por Telegram los relevantes pendientes (notificado IS NULL) y devuelve cuantos aviso.
+
+    Marca `notificado` SOLO de los lotes que Telegram acepto: si un envio falla, esos titulos
+    siguen pendientes y se reintentan en la proxima corrida.
+    """
     with sqlite3.connect(DB_PATH) as conn:
+        asegurar_columnas(conn)  # la columna `notificado` puede faltar en bases antiguas
         cursor = conn.cursor()
-        cursor.execute("SELECT titulo FROM radar_vistos WHERE date(fecha_proceso) = ?", (hoy,))
-        reportes = cursor.fetchall()
-        
-        if reportes:
-            lista_reportes = "\n".join([f"- {r[0]}" for r in reportes])
-            msg = f"🚀 <b>Radar de IA: Reportes nuevos hoy:</b>\n{lista_reportes}"
-            enviar_mensaje_telegram(msg)
+        cursor.execute(
+            "SELECT url_hash, titulo FROM radar_vistos WHERE relevante = 1 AND notificado IS NULL "
+            "ORDER BY rowid"
+        )
+        pendientes = cursor.fetchall()
+
+        if not pendientes:
+            return 0
+
+        lotes = [
+            pendientes[i:i + MAX_TITULOS_POR_MENSAJE]
+            for i in range(0, len(pendientes), MAX_TITULOS_POR_MENSAJE)
+        ]
+        avisados = 0
+        for numero, lote in enumerate(lotes, start=1):
+            encabezado = "🚀 <b>Radar de IA: Reportes nuevos hoy:</b>"
+            if len(lotes) > 1:
+                encabezado = f"🚀 <b>Radar de IA: Reportes nuevos hoy ({numero}/{len(lotes)}):</b>"
+            lista_reportes = "\n".join([f"- {titulo}" for _url_hash, titulo in lote])
+
+            if not enviar_mensaje_telegram(f"{encabezado}\n{lista_reportes}"):
+                # Sin confirmacion de Telegram no se marca nada y no se siguen gastando envios.
+                break
+
+            marca = datetime.now(ZONA_LIMA).isoformat(timespec="seconds")
+            for url_hash, _titulo in lote:
+                cursor.execute(
+                    "UPDATE radar_vistos SET notificado = ? WHERE url_hash = ?", (marca, url_hash)
+                )
+            conn.commit()
+            avisados += len(lote)
+
+        return avisados
 
 def run_notificador(_=None):
     main()

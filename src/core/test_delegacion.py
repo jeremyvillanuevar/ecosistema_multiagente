@@ -1,5 +1,6 @@
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from src.core import delegacion
 from src.core.delegacion import (
     DelegacionBloqueadaError,
     buscar_evento_done,
+    cargar_system_prompt,
     clave_idempotencia,
     construir_comando,
     entorno_hijo,
@@ -44,29 +46,21 @@ class _PopenFalso:
 
 def test_resolver_modelo_rol_registrado():
     # Rol genealogia declarado como deepseek v4.1 flash (prioridad mid)
-    provider, model, prioridad = resolver_modelo_rol("rol-genealogia")
+    provider, model, prioridad = resolver_modelo_rol("consulta-genealogia")
     assert provider == "openrouter"
     assert model == "deepseek/deepseek-v4.1-flash"
     assert prioridad == "mid"
 
 
 def test_resolver_modelo_rol_arquitecto_es_max():
-    provider, model, prioridad = resolver_modelo_rol("rol-arquitecto")
+    provider, model, prioridad = resolver_modelo_rol("arquitecto-ecosistema")
     assert provider == "openrouter"
-    assert model == "deepseek/deepseek-v4.1-flash"
-    assert prioridad == "max"
-
-
-def test_resolver_modelo_rol_desconocido_aplica_fallback_max():
-    # Un rol no registrado nunca debe heredar un modelo debil
-    provider, model, prioridad = resolver_modelo_rol("rol-inexistente")
-    assert provider == "openrouter"
-    assert model == "deepseek/deepseek-v4.1-flash"
+    assert model == "@preset/ejecutor-cohere-fp8"
     assert prioridad == "max"
 
 
 def test_construir_comando_fuerza_modelo_y_provider():
-    cmd, provider, model, _prioridad = construir_comando("rol-genealogia", "tarea de prueba")
+    cmd, provider, model, _prioridad = construir_comando("consulta-genealogia", "tarea de prueba")
     assert "--provider" in cmd
     assert provider in cmd
     assert "--model" in cmd
@@ -78,19 +72,19 @@ def test_construir_comando_fuerza_modelo_y_provider():
 
 
 def test_construir_comando_modo_yolo_por_defecto():
-    cmd, _provider, _model, _prioridad = construir_comando("rol-genealogia", "tarea")
+    cmd, _provider, _model, _prioridad = construir_comando("consulta-genealogia", "tarea")
     assert "-y" in cmd  # modo autonomo por defecto
     assert "--auto-approve" not in cmd
 
 
 def test_construir_comando_modo_act_sin_yolo():
-    cmd, _provider, _model, _prioridad = construir_comando("rol-genealogia", "tarea", yolo=False)
+    cmd, _provider, _model, _prioridad = construir_comando("consulta-genealogia", "tarea", yolo=False)
     assert "-y" not in cmd
     assert "--auto-approve" in cmd
 
 
 def test_lanzar_agente_rol_dry_run_no_ejecuta():
-    resultado = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=True)
+    resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=True)
     assert resultado["dry_run"] is True
     assert resultado["model"] == "deepseek/deepseek-v4.1-flash"
     assert resultado["prioridad"] == "mid"
@@ -100,14 +94,14 @@ def test_lanzar_agente_rol_dry_run_no_ejecuta():
 
 def test_rol_sin_skill_falla():
     with pytest.raises(FileNotFoundError):
-        construir_comando("rol-que-no-existe", "tarea")
+        cargar_system_prompt("rol-que-no-existe")
 
 
 # --- Cortacircuito de delegacion (anti-"tormenta de spawns") ---
 
 
 def test_guardrail_terminal_inyectado_en_system_prompt():
-    cmd, _p, _m, _prio = construir_comando("rol-genealogia", "tarea")
+    cmd, _p, _m, _prio = construir_comando("consulta-genealogia", "tarea")
     system = cmd[cmd.index("--system") + 1]
     assert "Skill: Agente Genealogista" in system  # el SKILL.md sigue presente
     assert "TERMINAL" in system
@@ -135,7 +129,7 @@ def test_entorno_hijo_fuerza_utf8(monkeypatch):
 
 def test_cortacircuito_permite_nivel_raiz(monkeypatch):
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
-    resultado = lanzar_agente_rol("rol-genealogia", "tarea raiz", dry_run=True)
+    resultado = lanzar_agente_rol("consulta-genealogia", "tarea raiz", dry_run=True)
     assert resultado["dry_run"] is True
     assert resultado["profundidad"] == 0
 
@@ -144,13 +138,13 @@ def test_cortacircuito_bloquea_reentrada(monkeypatch):
     # Un hijo (depth=1) NO puede volver a despachar (fail-closed).
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_DEPTH", "1")
     with pytest.raises(DelegacionBloqueadaError):
-        lanzar_agente_rol("rol-genealogia", "tarea anidada", dry_run=False)
+        lanzar_agente_rol("consulta-genealogia", "tarea anidada", dry_run=False)
 
 
 def test_cortacircuito_dry_run_no_spawnea_en_profundidad(monkeypatch):
     # dry_run no genera proceso: se permite inspeccionar el comando aun en profundidad.
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_DEPTH", "1")
-    resultado = lanzar_agente_rol("rol-genealogia", "inspeccion", dry_run=True)
+    resultado = lanzar_agente_rol("consulta-genealogia", "inspeccion", dry_run=True)
     assert resultado["profundidad"] == 1
 
 
@@ -166,9 +160,9 @@ def test_clinerules_apunta_a_la_via_forzada_y_prohibe_team_tools():
 
 
 def test_clave_idempotencia_es_estable_y_discrimina():
-    assert clave_idempotencia("rol-genealogia", "x") == clave_idempotencia("rol-genealogia", "x")
-    assert clave_idempotencia("rol-genealogia", "x") != clave_idempotencia("rol-genealogia", "y")
-    assert clave_idempotencia("rol-genealogia", "x") != clave_idempotencia("rol-otro", "x")
+    assert clave_idempotencia("consulta-genealogia", "x") == clave_idempotencia("consulta-genealogia", "x")
+    assert clave_idempotencia("consulta-genealogia", "x") != clave_idempotencia("consulta-genealogia", "y")
+    assert clave_idempotencia("consulta-genealogia", "x") != clave_idempotencia("rol-otro", "x")
 
 
 def test_idempotencia_omite_despacho_repetido(monkeypatch, tmp_path):
@@ -178,11 +172,11 @@ def test_idempotencia_omite_despacho_repetido(monkeypatch, tmp_path):
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
 
-    primero = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=False)
+    primero = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert primero.get("omitido") is not True
     assert panel.exists()
 
-    segundo = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=False)
+    segundo = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert segundo.get("omitido") is True
     assert segundo.get("motivo") == "idempotencia"
 
@@ -192,7 +186,7 @@ def test_idempotencia_no_aplica_en_dry_run(monkeypatch, tmp_path):
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
 
-    resultado = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=True)
+    resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=True)
     assert resultado.get("omitido") is None
     assert not panel.exists()
 
@@ -203,13 +197,13 @@ def test_idempotencia_expira_por_ttl(monkeypatch, tmp_path):
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     # Entrada vieja (ts=0 => fuera de la ventana TTL)
     panel.write_text(
-        json.dumps({"clave": clave_idempotencia("rol-genealogia", "consulta"), "ts": 0.0}) + "\n",
+        json.dumps({"clave": clave_idempotencia("consulta-genealogia", "consulta"), "ts": 0.0}) + "\n",
         encoding="utf-8",
     )
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
 
-    resultado = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=False)
+    resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert resultado.get("omitido") is not True  # TTL expirado => se vuelve a despachar
 
 
@@ -229,20 +223,20 @@ def test_idempotencia_no_envenena_tras_despacho_fallido(monkeypatch, tmp_path):
         returncode = 1
 
     monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFallo())
-    fallo = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=False)
+    fallo = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert fallo["returncode"] == 1
     assert not panel.exists()  # un despacho fallido no se registra
 
     # El reintento NO se omite (no hay entrada "completado").
     monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
-    reintento = lanzar_agente_rol("rol-genealogia", "consulta", dry_run=False)
+    reintento = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert reintento.get("omitido") is not True
     assert panel.exists()  # ahora si: exito => registrado (dedupe)
 
 
 def test_despacho_reciente_ignora_lanzado_tras_ventana(tmp_path):
     panel = tmp_path / "ledger.jsonl"
-    clave = delegacion.clave_idempotencia("rol-genealogia", "consulta")
+    clave = delegacion.clave_idempotencia("consulta-genealogia", "consulta")
     # Entrada "lanzado" antigua (fuera de la ventana en vuelo) => no bloquea.
     panel.write_text(json.dumps({"clave": clave, "ts": 0.0, "estado": "lanzado"}) + "\n", encoding="utf-8")
     assert delegacion.despacho_reciente(clave, panel) is False
@@ -266,16 +260,15 @@ def test_lanzar_agente_rol_detach_completado(monkeypatch, tmp_path):
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
-    resultado = lanzar_agente_rol("rol-genealogia", "consulta detach", dry_run=False, detach=True, espera=5)
+    resultado = lanzar_agente_rol("consulta-genealogia", "consulta detach", dry_run=False, detach=True, espera=5)
     assert resultado["detached"] is True
-    assert resultado["completado"] is True
     assert resultado["returncode"] == 0
     assert resultado["pid"] == 4242
-    assert panel.exists()  # exito => registrado (dedupe)
-
-    # El reintento se omite por idempotencia (despacho completado).
-    segundo = lanzar_agente_rol("rol-genealogia", "consulta detach", dry_run=False, detach=True, espera=5)
-    assert segundo.get("omitido") is True
+    # H4: el proceso falso no escribio ningun agent_event con `model` => procedencia UNKNOWN
+    # => NO se anota completado (fail-closed) y el reintento NO se omite.
+    assert resultado["cierre"]["procedencia"] == "UNKNOWN"
+    assert resultado["completado"] is False
+    assert not panel.exists()
 
 
 def test_lanzar_agente_rol_detach_sigue_en_segundo_plano(monkeypatch, tmp_path):
@@ -286,7 +279,7 @@ def test_lanzar_agente_rol_detach_sigue_en_segundo_plano(monkeypatch, tmp_path):
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
 
-    resultado = lanzar_agente_rol("rol-genealogia", "consulta larga", dry_run=False, detach=True, espera=1)
+    resultado = lanzar_agente_rol("consulta-genealogia", "consulta larga", dry_run=False, detach=True, espera=1)
     assert resultado["detached"] is True
     assert resultado["completado"] is False
     assert resultado["pid"] == 4242
@@ -294,6 +287,61 @@ def test_lanzar_agente_rol_detach_sigue_en_segundo_plano(monkeypatch, tmp_path):
     # Se registra como "lanzado" (bloqueo corto; no impide reintentos de completados).
     ultimo = json.loads(panel.read_text(encoding="utf-8").strip().splitlines()[-1])
     assert ultimo["estado"] == "lanzado"
+
+
+# --- S2.15 (H-17/A4): --force salta solo la idempotencia ---
+
+
+def _ledger_reciente(panel, tarea="consulta"):
+    panel.write_text(
+        json.dumps(
+            {
+                "clave": clave_idempotencia("consulta-genealogia", tarea),
+                "ts": time.time(),
+                "estado": "completado",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_forzar_despacha_aunque_el_ledger_marque_reciente(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    _ledger_reciente(panel)
+
+    def no_consultar(*a, **k):
+        raise AssertionError("con forzar=True no debe consultarse despacho_reciente")
+
+    monkeypatch.setattr("src.core.delegacion.despacho_reciente", no_consultar)
+
+    resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False, forzar=True)
+    assert resultado.get("omitido") is not True
+    assert resultado["returncode"] == 0
+
+
+def test_sin_forzar_sigue_omitiendo_el_despacho_reciente(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    _ledger_reciente(panel)
+
+    resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
+    assert resultado.get("omitido") is True
+    assert resultado.get("motivo") == "idempotencia"
+
+
+def test_el_parser_acepta_force(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+
+    rc = delegacion._main(["--agent", "programador", "--task", "x", "--dry-run", "--force"])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["dry_run"] is True
 
 
 # --- Monitoreo acotado de la salida (anti-bucle del arnes) ---
@@ -386,7 +434,6 @@ def test_monitorizar_salida_sale_en_cuanto_aparece_done(tmp_path):
     resultado = monitorizar_salida(
         ruta, max_espera=1000, intervalo=1.0, clave="abc", dormir=dormir_falso, reloj=reloj_falso
     )
-    assert resultado["completado"] is True
     assert resultado["estado"] == "completado"
     assert resultado["clave"] == "abc"
     assert resultado["evento"]["texto"] == "hecho"
@@ -434,7 +481,7 @@ def test_main_monitor_devuelve_estado_con_ruta_y_clave(tmp_path, capsys):
 
 def test_main_monitor_no_combina_con_agent():
     with pytest.raises(SystemExit):
-        delegacion._main(["--monitor", "x", "--agent", "rol-aula", "--task", "y"])
+        delegacion._main(["--monitor", "x", "--agent", "programador", "--task", "y"])
 
 
 def test_clinerules_usa_monitor_y_prohibe_vigilancia_repetida():
@@ -471,3 +518,317 @@ def test_main_monitor_acepta_clave_explicita(tmp_path, capsys):
     assert rc == 0
     assert salida["clave"] == "mi-clave"
 
+
+
+# --- N4: cerrar el ciclo del --detach (meta + monitor + modelo en agent_event + metricas) ---
+
+_MODELO_GENEALOGIA = "deepseek/deepseek-v4.1-flash"  # el declarado en el SSOT para consulta-genealogia
+_FIXTURE_REAL = Path(__file__).resolve().parent / "fixtures" / "deleg_real_muestra.jsonl"
+
+
+def _linea_run_result(finish="completed", usage=None, iterations=28, duration=178288):
+    """`run_result` con la forma REAL de cline-cli 3.0.76: NO trae campo `model`."""
+    if usage is None:
+        usage = {
+            "inputTokens": 2744258, "outputTokens": 16436, "cacheReadTokens": 2612864,
+            "cacheWriteTokens": 0, "totalCost": 0.05218,
+        }
+    return json.dumps({
+        "ts": "2026-12-06T00:00:04.000Z", "type": "run_result", "finishReason": finish,
+        "iterations": iterations, "usage": usage, "aggregateUsage": usage,
+        "durationMs": duration, "text": "listo",
+    })
+
+
+def _linea_agent_event_modelo(id_modelo=_MODELO_GENEALOGIA, provider="openrouter"):
+    """`agent_event` que contiene el objeto `model` (forma real; el subtipo no esta identificado)."""
+    modelo = {"id": id_modelo, "info": {"id": id_modelo, "name": "DeepSeek V4.1 Flash"}}
+    if provider is not None:
+        modelo["provider"] = provider
+    return json.dumps({"ts": "t", "type": "agent_event", "event": {"type": "config", "model": modelo}})
+
+
+def _lanzar_detach_vencido(monkeypatch, tmp_path):
+    """Lanza un despacho cuya ventana de espera vence (el hijo sigue corriendo)."""
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
+    res = lanzar_agente_rol("consulta-genealogia", "tarea larga N4", dry_run=False, detach=True, espera=1)
+    assert res["completado"] is False
+    return panel, Path(res["salida"]), res["clave"]
+
+
+def _estados(panel):
+    return [json.loads(x)["estado"] for x in panel.read_text(encoding="utf-8").strip().splitlines()]
+
+
+def _ultima_linea(panel):
+    return json.loads(panel.read_text(encoding="utf-8").strip().splitlines()[-1])
+
+
+def test_n4_detach_escribe_meta_para_poder_cerrar_despues(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    meta = json.loads(salida.with_name(salida.name.replace(".out.json", ".meta.json")).read_text(encoding="utf-8"))
+    assert meta["agent_id"] == "consulta-genealogia"
+    assert meta["clave"] == clave
+    assert meta["pid"] == 4242
+
+
+def test_n4_monitor_cierra_el_ciclo_y_registra_metricas_en_el_ledger(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    assert _estados(panel)[-1] == "lanzado"
+    # log con la forma real (incluye una linea corrupta): modelo en un agent_event, run_result sin model
+    salida.write_text(_FIXTURE_REAL.read_text(encoding="utf-8"), encoding="utf-8")
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    cierre = res["cierre"]
+    assert res["completado"] is True
+    assert cierre["estado"] == "completado"
+    assert cierre["procedencia"] == "MATCH"
+    assert cierre["modelo_cline"] == _MODELO_GENEALOGIA
+    assert cierre["provider_cline"] == "openrouter"
+    assert (cierre["inputTokens"], cierre["cacheReadTokens"], cierre["outputTokens"]) == (2744258, 2612864, 16436)
+    assert cierre["totalCost"] == 0.05218
+    assert (cierre["iterations"], cierre["durationMs"]) == (28, 178288)
+    assert cierre["tasaCache"] == 0.9521  # 2612864 / 2744258
+
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "completado"
+    assert linea["totalCost"] == 0.05218 and linea["tasaCache"] == 0.9521
+    assert linea["procedencia"] == "MATCH" and linea["agent_id"] == "consulta-genealogia"
+
+    n = len(_estados(panel))
+    monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)  # idempotente
+    assert len(_estados(panel)) == n
+
+    # Y el reintento ya se omite por idempotencia.
+    assert lanzar_agente_rol("consulta-genealogia", "tarea larga N4", dry_run=False, detach=True, espera=1).get("omitido")
+
+
+def test_n4_espera_gracia_a_run_result_que_llega_despues_de_done(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_linea_agent_event_modelo() + "\n" + _linea_done() + "\n", encoding="utf-8")
+
+    def dormir(_s):  # durante la espera aparece el run_result (llega DESPUES de done)
+        with salida.open("a", encoding="utf-8") as f:
+            f.write(_linea_run_result() + "\n")
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01, dormir=dormir)
+    assert res["cierre"]["totalCost"] == 0.05218
+    assert res["cierre"]["estado"] == "completado"
+
+
+def test_n4_modelo_o_provider_distinto_del_declarado_no_se_marca_completado(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_agent_event_modelo("anthropic/claude-haiku-5.5") + "\n" + _linea_done() + "\n" + _linea_run_result() + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["estado"] == "procedencia_rechazada"
+    assert res["cierre"]["procedencia"] == "MISMATCH"
+    assert res["completado"] is False
+    assert _estados(panel)[-1] == "lanzado"  # no se registro como completado
+
+
+def test_n4_provider_distinto_del_declarado_es_mismatch(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_agent_event_modelo(provider="deepseek") + "\n" + _linea_done() + "\n" + _linea_run_result() + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["procedencia"] == "MISMATCH"
+    assert _estados(panel)[-1] == "lanzado"
+
+
+def test_n4_hijo_fallido_no_se_marca_completado(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_agent_event_modelo() + "\n" + _linea_done(reason="error") + "\n" + _linea_run_result(finish="error") + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["estado"] == "fallido"
+    assert _estados(panel)[-1] == "lanzado"
+
+
+def test_n4_sin_modelo_en_ningun_agent_event_es_unknown_y_no_completa(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_linea_done() + "\n" + _linea_run_result() + "\n", encoding="utf-8")  # run_result sin model
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["procedencia"] == "UNKNOWN"
+    assert res["cierre"]["estado"] == "procedencia_rechazada"
+    assert res["completado"] is False
+    assert _estados(panel)[-1] == "lanzado"
+
+
+def test_n4_metricas_quedan_en_none_si_no_hay_run_result(monkeypatch, tmp_path):
+    from src.core.delegacion import extraer_metricas
+
+    assert extraer_metricas(None) == {
+        "inputTokens": None, "cacheReadTokens": None, "outputTokens": None, "totalCost": None,
+        "iterations": None, "durationMs": None, "tasaCache": None,
+    }
+    assert extraer_metricas({"usage": {"inputTokens": 0, "cacheReadTokens": 0}})["tasaCache"] is None
+
+
+def test_n4_despacho_antiguo_sin_meta_se_comporta_como_antes(tmp_path):
+    ruta = tmp_path / "deleg_viejo.out.json"
+    ruta.write_text(_linea_done() + "\n", encoding="utf-8")
+    res = monitorizar_salida(ruta, max_espera=1, intervalo=0.01)
+    assert res["completado"] is True
+    assert "cierre" not in res
+
+
+def test_asistente_escritorio_se_despacha_con_deepseek_directo():
+    cmd, provider, model, prioridad = construir_comando("asistente-escritorio", "lista el escritorio")
+    assert (provider, model, prioridad) == ("deepseek", "deepseek-flash", "low")
+    assert cmd[cmd.index("--provider") + 1] == "deepseek"
+    assert cmd[cmd.index("--model") + 1] == "deepseek-flash"
+
+
+# --- S2.8: nombres operativos, skills por rol, --task-file y despacho omitido ---
+
+
+def test_normalizar_rol_traduce_alias_legado_y_respeta_los_ids_nuevos():
+    assert delegacion.normalizar_rol("rol-aula") == "programador"
+    assert delegacion.normalizar_rol("rol-admin") == "despachador"
+    # Un id nuevo del SSOT se devuelve igual (idempotente).
+    assert delegacion.normalizar_rol("programador") == "programador"
+    # Un desconocido NO se traduce: resolver_modelo_rol lanzara RolDesconocidoError.
+    assert delegacion.normalizar_rol("rol-que-no-existe") == "rol-que-no-existe"
+
+
+def test_rol_desconocido_sigue_sin_fallback_silencioso():
+    with pytest.raises(delegacion.RolDesconocidoError):
+        construir_comando("programador-inventado", "tarea")
+
+
+def test_alias_legado_y_nombre_nuevo_dan_el_mismo_comando():
+    # `--agent rol-aula` (alias legado) y `--agent programador` producen el MISMO comando.
+    cmd_alias, prov_alias, mod_alias, prio_alias = construir_comando("rol-aula", "tarea")
+    cmd_id, prov_id, mod_id, prio_id = construir_comando("programador", "tarea")
+    assert (prov_alias, mod_alias, prio_alias) == (prov_id, mod_id, prio_id)
+    assert cmd_alias == cmd_id
+    assert cmd_alias[cmd_alias.index("--provider") + 1] == cmd_id[cmd_id.index("--provider") + 1]
+    assert cmd_alias[cmd_alias.index("--model") + 1] == cmd_id[cmd_id.index("--model") + 1]
+
+
+def test_construir_comando_incluye_el_bloque_de_skills_antes_del_cortacircuito():
+    cmd, _p, _m, _prio = construir_comando("programador", "tarea")
+    system = cmd[cmd.index("--system") + 1]
+    assert "## SKILLS DISPONIBLES (bajo demanda)" in system
+    assert "python-pytest-ruff" in system
+    assert ".cline\\skills\\python-pytest-ruff\\SKILL.md" in system
+    assert "Léela solo antes de tocar esa tecnología." in system
+    # El bloque es fijo y va ANTES del guardrail terminal (texto estable para la cache).
+    assert system.index("SKILLS DISPONIBLES") < system.index("CORTACIRCUITO DE DELEGACION")
+
+
+def test_skills_de_rol_acepta_alias_e_id_y_es_vacia_si_no_hay_rol():
+    assert delegacion.skills_de_rol("programador") == delegacion.skills_de_rol("rol-aula")
+    assert "python-pytest-ruff" in delegacion.skills_de_rol("programador")
+    assert delegacion.skills_de_rol("rol-que-no-existe") == []
+
+
+def test_dry_run_reporta_el_rol_y_su_nombre():
+    resultado = lanzar_agente_rol("despachador", "x", dry_run=True)
+    assert resultado["agent_id"] == "despachador"
+    assert resultado["nombre_operativo"] == "despachador"
+    assert resultado["model"] == resolver_modelo_rol("despachador")[1]
+
+
+def test_alias_e_id_del_ssot_comparten_la_clave_de_idempotencia(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+
+    resultado = lanzar_agente_rol("rol-aula", "misma tarea", dry_run=False)
+    assert resultado["agent_id"] == "programador"
+    ultimo = json.loads(panel.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert ultimo["clave"] == clave_idempotencia("programador", "misma tarea")
+
+
+def test_task_file_arma_la_tarea_con_la_ruta_absoluta(tmp_path, capsys):
+    encargo = tmp_path / "encargo.md"
+    encargo.write_text("# encargo\n", encoding="utf-8")
+    rc = delegacion._main(["--agent", "programador", "--task-file", str(encargo), "--dry-run"])
+    salida = json.loads(capsys.readouterr().out)
+    tarea = salida["comando"][-1]
+    assert rc == 0
+    assert salida["agent_id"] == "programador"
+    assert tarea.startswith("Lee y ejecuta exactamente las instrucciones de ")
+    assert str(encargo.resolve()) in tarea
+    assert "Sigue el circuito de tu SKILL.md." in tarea
+
+
+def test_task_file_declara_el_directorio_de_trabajo_del_hijo(tmp_path, capsys):
+    # Problema B (bitacora 15): el hijo hacia `cd` al repo principal porque su directorio de
+    # trabajo no estaba en la tarea. Ahora la tarea lo fija con la raiz del proyecto.
+    encargo = tmp_path / "encargo.md"
+    encargo.write_text("# encargo\n", encoding="utf-8")
+    rc = delegacion._main(["--agent", "programador", "--task-file", str(encargo), "--dry-run"])
+    salida = json.loads(capsys.readouterr().out)
+    tarea = salida["comando"][-1]
+    assert rc == 0
+    assert f"Tu directorio de trabajo es {delegacion._ROOT}." in tarea
+    assert "no hagas cd a otra carpeta" in tarea
+
+
+def test_system_prompt_incluye_el_guardrail_de_directorio_de_trabajo():
+    # Mismo mecanismo que las pruebas existentes del guardrail: el system prompt viaja en --system.
+    cmd, _p, _m, _prio = construir_comando("programador", "tarea")
+    system = cmd[cmd.index("--system") + 1]
+    assert (
+        "- Trabaja siempre dentro del directorio de trabajo indicado en la tarea; no hagas cd "
+        "a otra carpeta ni inventes rutas absolutas." in system
+    )
+
+
+def test_task_file_inexistente_es_error(tmp_path):
+    with pytest.raises(SystemExit):
+        delegacion._main(["--agent", "programador", "--task-file", str(tmp_path / "no_existe.md"), "--dry-run"])
+
+
+def test_task_y_task_file_juntos_son_error(tmp_path):
+    encargo = tmp_path / "encargo.md"
+    encargo.write_text("x", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        delegacion._main(["--agent", "programador", "--task", "x", "--task-file", str(encargo), "--dry-run"])
+
+
+def test_task_file_con_auto_es_error(tmp_path):
+    # Con --task-file la tarea es una instruccion fija: el enrutador por significado no tendria la
+    # consulta real y elegiria el rol mal. Fail-closed: se exige --agent.
+    encargo = tmp_path / "encargo.md"
+    encargo.write_text("x", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        delegacion._main(["--auto", "--task-file", str(encargo), "--dry-run"])
+
+
+def test_task_file_con_ruta_vacia_es_error():
+    with pytest.raises(SystemExit):
+        delegacion._main(["--agent", "programador", "--task-file", "", "--dry-run"])
+
+
+def test_main_devuelve_3_cuando_el_despacho_se_omite(monkeypatch, tmp_path, capsys):
+    # Antes un despacho omitido por idempotencia salia con 0 (exito silencioso): ahora avisa y sale 3.
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    clave = clave_idempotencia("consulta-genealogia", "consulta")
+    panel.write_text(
+        json.dumps({"clave": clave, "ts": time.time(), "estado": "completado"}) + "\n", encoding="utf-8"
+    )
+
+    rc = delegacion._main(["--agent", "consulta-genealogia", "--task", "consulta"])
+    capturado = capsys.readouterr()
+    assert rc == 3
+    assert "AVISO: despacho omitido por idempotencia" in capturado.err
+    assert json.loads(capturado.out)["omitido"] is True

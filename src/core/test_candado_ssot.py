@@ -1,13 +1,13 @@
 """Candado del SSOT de roles/modelos: detecta ediciones fuera de la via de despacho.
 
 Incidente (dictamen `session_1796589024471_3iomt`): el orquestador raiz edito
-`src/core/config_roles_modelos.json` DIRECTAMENTE (sin despachar a rol-arquitecto).
+`src/core/config_roles_modelos.json` DIRECTAMENTE (sin despachar a arquitecto-ecosistema).
 Estos tests convierten la recomendacion del arquitecto en un candado estructural:
 
     1. El SSOT vigente coincide con el sello de procedencia autorizado.
     2. Una edicion directa (fuera de la via) deja el sello obsoleto => se DETECTA.
     3. El sellado solo lo puede hacer un HIJO de delegacion (profundidad >= 1) y solo
-       el rol dueno del SSOT (rol-arquitecto). El orquestador raiz NO sella.
+       el rol dueno del SSOT (arquitecto-ecosistema). El orquestador raiz NO sella.
 """
 
 import json
@@ -35,7 +35,7 @@ def test_ssot_vigente_coincide_con_el_sello_autorizado():
     assert ok, (
         "El SSOT no coincide con el sello autorizado (edicion fuera de la via de despacho). "
         f"detalle={detalle}. Re-autorizar: "
-        'python -m src.core.delegacion --agent rol-arquitecto --task "..."'
+        'python -m src.core.delegacion --agent arquitecto-ecosistema --task "..."'
     )
     assert detalle["hash_actual"] == detalle["hash_sellado"]
 
@@ -67,13 +67,13 @@ def test_sellar_desde_raiz_esta_bloqueado(tmp_path, monkeypatch):
 
 
 def test_sellar_por_rol_no_dueno_esta_bloqueado(tmp_path):
-    """Solo el rol dueno del SSOT (rol-arquitecto) puede sellarlo."""
+    """Solo el rol dueno del SSOT (arquitecto-ecosistema) puede sellarlo."""
     with pytest.raises(SsotFueraDeViaError):
-        sellar("rol-aula", "tarea", ruta_sello=tmp_path / "sello.json", profundidad=1)
+        sellar("programador", "tarea", ruta_sello=tmp_path / "sello.json", profundidad=1)
 
 
 def test_sellar_en_via_autorizada_escribe_sello_con_procedencia(tmp_path):
-    """Un hijo de delegacion (profundidad 1) como rol-arquitecto si sella."""
+    """Un hijo de delegacion (profundidad 1) como arquitecto-ecosistema si sella."""
     destino = tmp_path / "sello.json"
     resultado = sellar(
         ROL_DUENO_SSOT, "corrige gobernanza de modelos", ruta_sello=destino, profundidad=1

@@ -1,0 +1,28 @@
+{
+    "_comentario": "Configuracion del radar (S2.3). Sin secretos. Los precios son del preset ejecutor-cohere-fp8 (Cohere, fp8) y solo sirven de respaldo: el costo real sale de usage.cost de OpenRouter. El tope_usd_por_corrida de la raiz es COMPARTIDO por las etapas 1 (curador) y 2 (analista) en una misma corrida: la etapa 1 arranca con el gasto en 0 y la etapa 2 recibe lo que gasto la etapa 1. La etapa 4 (compilador) tiene su propio tope, fuera de este archivo. En el curador, el razonamiento va apagado (reasoning.enabled=false) porque el modelo gastaba todos los max_tokens razonando y devolvia content vacio (13-dic); response_format json_object es un seguro extra con degradacion segura. el analista también apaga el razonamiento (13-dic) para que el max_tokens se use en el informe.",
+    "modelo": "@preset/ejecutor-cohere-fp8",
+    "base_url": "https://openrouter.ai/api/v1",
+    "precios_usd_por_millon": {
+        "input": 0.045,
+        "cache": 0.0025,
+        "output": 0.27
+    },
+    "tope_usd_por_corrida": 0.05,
+    "analista": {
+        "max_tokens": 900,
+        "items_por_corrida": 5,
+        "reasoning": {
+            "enabled": false
+        }
+    },
+    "curador": {
+        "max_tokens": 400,
+        "items_por_corrida": 8,
+        "reasoning": {
+            "enabled": false
+        },
+        "response_format": {
+            "type": "json_object"
+        }
+    }
+}

@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -6,7 +7,11 @@ from typing import Any
 import requests
 from dotenv import load_dotenv
 
+from src.core.gate_modelos import modelo_coincide
+
 load_dotenv()
+
+logger = logging.getLogger("GuardrailsLLM")
 
 # Catalogo de tiers (compatibilidad hacia atras: call(..., tier=...)).
 config_path = Path(__file__).parent / "config_modelos.json"
@@ -24,6 +29,13 @@ TIMEOUT_MINIMO = int(_CONFIG_GUARDRAILS["timeout_minimo"])
 
 BIONIC_BASE_URL = "http://localhost:1235/v1/chat/completions"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1/chat/completions"
+DEEPSEEK_BASE_URL = "https://api.deepseek.com/chat/completions"
+
+def exigir_modelo_permitido(model: str) -> None:
+    """Fail-closed: lanza ValueError si `model` no esta en la allowlist (antes de cualquier red)."""
+    if model not in MODELOS_PERMITIDOS:
+        raise ValueError(f"Modelo no permitido: {model}")
+
 
 class RouterLLM:
     def __init__(self):
@@ -45,8 +57,7 @@ class RouterLLM:
             model = config["model"]
 
         # Validacion fail-closed ANTES de cualquier peticion de red.
-        if model not in MODELOS_PERMITIDOS:
-            raise ValueError(f"Modelo no permitido: {model}")
+        exigir_modelo_permitido(model)
         if timeout < TIMEOUT_MINIMO:
             raise ValueError(f"Timeout muy bajo: {timeout}s (minimo {TIMEOUT_MINIMO}s)")
 
@@ -55,6 +66,8 @@ class RouterLLM:
             return self._call_bionic(messages, model, temperature, timeout)
         if provider == "openrouter":
             return self._call_openrouter(messages, model, temperature, timeout)
+        if provider == "deepseek":
+            return self._call_deepseek(messages, model, temperature, timeout)
         
         raise ValueError("Proveedor desconocido.")
 
@@ -63,12 +76,10 @@ class RouterLLM:
         response = requests.post(BIONIC_BASE_URL, json=payload, timeout=timeout)
         response.raise_for_status()
         data = response.json()
-        return {
-            "content": data["choices"][0]["message"]["content"],
-            "modelo": model,
-            "provider": "bionic",
-            "request_id": _extraer_request_id(response),
-        }
+        return _resultado(data, model, "bionic", response)
+
+    def _call_deepseek(self, messages, model, temperature, timeout):
+        return _call_deepseek_impl(messages, model, temperature, timeout)
 
     def _call_openrouter(self, messages, model, temperature, timeout):
         if not self.api_key:
@@ -79,12 +90,44 @@ class RouterLLM:
         response = requests.post(OPENROUTER_BASE_URL, headers=headers, json=payload, timeout=timeout)
         response.raise_for_status()
         data = response.json()
-        return {
-            "content": data["choices"][0]["message"]["content"],
-            "modelo": model,
-            "provider": "openrouter",
-            "request_id": _extraer_request_id(response),
-        }
+        return _resultado(data, model, "openrouter", response)
+
+def _call_deepseek_impl(messages, model, temperature, timeout):
+    clave = os.getenv("DEEPSEEK_API_KEY")
+    if not clave:
+        raise ValueError("DEEPSEEK_API_KEY no encontrada en .env")
+    payload = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "thinking": {"type": "disabled"},  # el thinking viene activo por defecto en la API de DeepSeek
+    }
+    response = requests.post(
+        DEEPSEEK_BASE_URL, headers={"Authorization": f"Bearer {clave}"}, json=payload, timeout=timeout
+    )
+    response.raise_for_status()
+    return _resultado(response.json(), model, "deepseek", response)
+
+
+def _resultado(data: dict, solicitado: str, provider: str, response) -> dict[str, Any]:
+    """Arma la respuesta con el modelo REAL que reporta el proveedor (`data["model"]`).
+
+    `modelo` = real (si el proveedor no lo informa, el solicitado); `modelo_solicitado` conserva
+    lo pedido. Si difieren se registra una advertencia y `modelo_coincide` queda en False.
+    """
+    real = data.get("model") if isinstance(data.get("model"), str) and data.get("model") else solicitado
+    coincide = modelo_coincide(real, solicitado, provider)
+    if not coincide:
+        logger.warning(f"Modelo real distinto del solicitado: pedido={solicitado!r} real={real!r} ({provider})")
+    return {
+        "content": data["choices"][0]["message"]["content"],
+        "modelo": real,
+        "modelo_solicitado": solicitado,
+        "modelo_coincide": coincide,
+        "provider": provider,
+        "request_id": _extraer_request_id(response),
+    }
+
 
 def _extraer_request_id(response) -> str | None:
     """Devuelve el x-request-id de la respuesta si es un string; si no, None."""

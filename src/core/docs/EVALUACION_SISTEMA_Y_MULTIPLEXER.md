@@ -150,7 +150,7 @@ Es la pieza más madura. Implementa:
 - **Tests**: `pytest src/systems/radar/` → **5 passed**.
 
 **Debilidades (críticas):**
-- **Rutas legacy rotas tras la migración a `src/` (H1)**: en `etapa1_curador_bionic.py` y
+- **Rutas legacy rotas tras la migración a `src/` (H1)**: en `etapa1_curador.py` y
   `notificador_telegram.py`, `ROOT = Path(__file__).resolve().parents[1]` resuelve a
   `src/systems/` (no a la raíz). Verificado por ejecución: `DB_PATH` =
   `src/systems/shared/db/ecosistema.db` → **no existe**; `SKILL_PATH` y `RSS_CONFIG`
