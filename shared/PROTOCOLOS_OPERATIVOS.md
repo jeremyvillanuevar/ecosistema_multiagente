@@ -1,9 +1,9 @@
 ---
 tipo: norma
 estado: vigente
-fecha: 2026-12-06
+fecha: 2026-12-14
 tema: Protocolos operativos del ecosistema
-resumen: Instrucciones mandatorias para agentes; contenido desactualizado (ver H-8 de la auditoria 2026-12-14).
+resumen: Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bitacora y QA, y cierre con push guardado a semana2.
 ---
 
 # PROTOCOLOS OPERATIVOS DEL ECOSISTEMA
@@ -11,9 +11,11 @@ resumen: Instrucciones mandatorias para agentes; contenido desactualizado (ver H
 
 ## 1. Protocolo de Inicio de Tarea
 Antes de ejecutar cualquier comando o cambio:
-1. **Verificar Estado:** Ejecutar `team_task list --status=pending` (o `in_progress`) para confirmar la orden del Admin.
-2. **Consultar Contexto:** Leer `CONTEXTO.md` local de su sistema asignado (`sys1`, `sys2`, `sys3`) para entender los detalles técnicos o restricciones.
-3. **Validar Workspace:** Asegurarse de estar en la ruta (workspace) especificada en la tarea.
+1. **Leer el encargo:** abrir el archivo de encargo (o la orden directa de Jeremy) y, para ubicar documentos, el `INDICE.md` de la raíz (generado por `python -m src.core.gen_indice_docs`).
+2. **Cargar el contexto mínimo:** `shared/ontologia_ecosistema.md` (registro de activos) y `shared/REGISTRO_ROLES.md` (generado).
+3. **Confirmar la rama:** `git branch --show-current` debe decir `semana2`; si no, detenerse y reportar (no se cambia de rama).
+4. **Validar Workspace:** estar en el directorio de trabajo del encargo (el hijo no hace `cd` a otra carpeta) y anotar la línea base con `& .venv\Scripts\python.exe -m pytest -q` y `& .venv\Scripts\python.exe -m ruff check .`.
+5. **Despacho (solo la sesión raíz):** un único salto con modelo forzado por rol: `python -m src.core.delegacion --agent <rol> --task-file "<ruta del encargo>" --detach --espera 20`, vigilado con `python -m src.core.delegacion --monitor "<salida>" --max-espera 25` hasta `"completado": true`. `MAX_DEPTH` es 1 y `ECOSISTEMA_DELEGATION_DEPTH` no se fija nunca a mano. PROHIBIDO delegar con `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol.
 
 ## 2. Protocolo de Auditoría y Desafío (Crítico)
 Antes de ejecutar cualquier instrucción del usuario, el agente debe:
@@ -23,13 +25,16 @@ Antes de ejecutar cualquier instrucción del usuario, el agente debe:
 
 ## 3. Protocolo de Comunicación
 Durante la ejecución:
-1. **Reporte:** Actualizar `team_mission_log` al finalizar hitos importantes.
-2. **QA:** Si la tarea implica cambios de código, ejecutar obligatoriamente `src/core/qa_verificador.py` antes de completar la tarea.
+1. **Reporte:** dejar los hitos en la bitácora del encargo `docs/bitacora_cline/NN_*.md` (con ficha; ver `docs/CONVENCION_DOCUMENTOS.md`); la salida del despacho queda en `logs/`.
+2. **QA:** antes de cerrar, `pytest`, `ruff`, `python -m src.systems.radar.audit_secrets` (rc 0 y sin `POSIBLE SECRETO`), `candado_ssot --check`, `gen_registro_roles --check` y `gen_indice_docs --check`. Si el encargo toca código, además `src/core/qa_verificador.py`.
 
 ## 4. Protocolo de Cierre
 Al terminar:
-1. **Marcar como completa:** Utilizar `team_task complete --taskId=ID`.
-2. **Limpiar:** Asegurarse de que el workspace quede ordenado para la siguiente tarea.
+1. **Commit:** autor `Cline (agente IA de Jeremy Villanueva) <noreply@local>`, solo los archivos del encargo añadidos **por nombre** (`git add <archivo>`; nunca `git add -A` ni `git add .`).
+2. **Subida:** únicamente con `scripts\push_semana2.ps1`, que sube `origin semana2` tras las compuertas (auditoría de secretos, índice de documentos, pytest y ruff). Nunca a `main`, nunca `--force`.
+3. **SSOT:** el SSOT sellado solo se vuelve a sellar por la vía del `arquitecto-ecosistema` con `candado_ssot --sellar`; el resto de roles no lo tocan.
+4. **Merge a `main`:** por pull request con el CI en verde.
+5. **Limpiar:** dejar el workspace ordenado para la siguiente tarea.
 ## 5. Protocolo de Entorno y Shell (Windows PowerShell)
 El entorno de ejecución es **Windows + PowerShell**. Antes de emitir cualquier comando:
 1. **Prohibido sintaxis CMD** para listar/buscar: nada de `dir /s /b`, `/s`, `/b`, `for /f`.

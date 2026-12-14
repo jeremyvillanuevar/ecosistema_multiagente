@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 38 documentos con ficha, 30 excluidos de la ficha.
+Total: 39 documentos con ficha, 30 excluidos de la ficha.
 
 ## Vigente
 
@@ -14,7 +14,7 @@ Total: 38 documentos con ficha, 30 excluidos de la ficha.
 | :--- | :--- | :--- |
 | [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md) | Bucle autonomo de Cline (encargo, pruebas, push) | Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a semana2. |
 | [docs/CONVENCION_DOCUMENTOS.md](docs/CONVENCION_DOCUMENTOS.md) | Convencion de fichas e indice de documentos | Todo .md rastreado lleva ficha YAML; INDICE.md se genera con gen_indice_docs; exclusiones con motivo. |
-| [shared/PROTOCOLOS_OPERATIVOS.md](shared/PROTOCOLOS_OPERATIVOS.md) | Protocolos operativos del ecosistema | Instrucciones mandatorias para agentes; contenido desactualizado (ver H-8 de la auditoria 2026-12-14). |
+| [shared/PROTOCOLOS_OPERATIVOS.md](shared/PROTOCOLOS_OPERATIVOS.md) | Protocolos operativos del ecosistema | Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bitacora y QA, y cierre con push guardado a semana2. |
 | [shared/guardrails/GENEALOGIA.md](shared/guardrails/GENEALOGIA.md) | Guardrails de genealogia | Reglas inquebrantables del proyecto genealogico: sin FamilySearch, sin gen.py, backup y privacidad. |
 | [src/skills/consulta-genealogia/GUARDRAILS.md](src/skills/consulta-genealogia/GUARDRAILS.md) | Guardrails del agente genealogista | Reglas de seguridad del rol genealogia: sin FamilySearch, sin gen.py y verificacion manual. |
 | [src/skills/despachador/PROTOCOLOS.md](src/skills/despachador/PROTOCOLOS.md) | Protocolos del rol Admin | Reglas de despacho y operativa del rol despachador (identidad, arranque y desafio). |
@@ -25,7 +25,7 @@ Total: 38 documentos con ficha, 30 excluidos de la ficha.
 | :--- | :--- | :--- |
 | [BACKLOG.md](BACKLOG.md) | Backlog del ecosistema (fases y pendientes) | Lista de pendientes por fases; sin estado real desde la Fase 1 (ver H-10 de la auditoria 2026-12-14). |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
-| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto (desactualizado) | Foto del estado del ecosistema (22/11/2026); le faltan S2.11-S2.14 (ver H-10 de la auditoria 2026-12-14). |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 14-dic-2026: MVP en main, roadmap S2.11-S2.17 y capas operativas verificadas. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
 | [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
@@ -64,6 +64,7 @@ Total: 38 documentos con ficha, 30 excluidos de la ficha.
 | [docs/bitacora_cline/18_notificador_sin_duplicados.md](docs/bitacora_cline/18_notificador_sin_duplicados.md) | Encargo 18 (S2.14): notificador sin duplicados | Columna notificado en el notificador y analista sin razonamiento. |
 | [docs/bitacora_cline/19_gates_seguridad.md](docs/bitacora_cline/19_gates_seguridad.md) | Encargo 19 (S2.15): compuertas de seguridad | audit_secrets con exit real, CI en semana2, allowlist en clientes y --force en despachos. |
 | [docs/bitacora_cline/20_indice_documentos.md](docs/bitacora_cline/20_indice_documentos.md) | Encargo 20 (S2.16): indice de documentos | Fichas YAML para todo .md rastreado, INDICE.md generado sin modelo, --check en CI y push, y auditoria movida a docs/auditorias. |
+| [docs/bitacora_cline/21_documentacion_vigente.md](docs/bitacora_cline/21_documentacion_vigente.md) | Encargo 21 (S2.17): documentacion vigente | Protocolos operativos reales (sin team_task ni CONTEXTO.md), estado S2.11-S2.17, documentos superados marcados y sin rutas de unidad a mano. |
 
 ### auditoria
 

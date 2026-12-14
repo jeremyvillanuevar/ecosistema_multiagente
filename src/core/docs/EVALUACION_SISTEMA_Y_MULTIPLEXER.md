@@ -4,7 +4,10 @@ estado: historico
 fecha: 2026-12-06
 tema: Evaluacion del sistema y multiplexer
 resumen: Evaluacion del sistema multiagente y analisis de si Cline funciona como multiplexer; estado superado.
+reemplazado_por: docs/auditorias/2026-12-14_auditoria_integral.md
 ---
+
+> Superado por docs/auditorias/2026-12-14_auditoria_integral.md (14-dic-2026); descripción de roles y hallazgos válida solo a 6-dic.
 
 # Evaluación del Sistema Multiagente y Análisis de Multiplexer
 
