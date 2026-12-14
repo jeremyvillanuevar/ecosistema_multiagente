@@ -143,7 +143,7 @@ Excluidos (con su motivo; se listan igual en el índice):
 - `gen_indice_docs --check` → rc 0 (38 con ficha, 30 excluidos); `--check` rc 1 ante `.md` nuevo sin
   ficha, ficha inválida o índice desactualizado (cubierto por pruebas).
 - El informe vive en `docs/auditorias/2026-12-14_auditoria_integral.md` como `auditoria`/`historico`
-  y así aparece en `INDICE.md`; `git grep "src/core/docs/AUDITORIA_INTEGRAL"` no devuelve nada.
+  y así aparece en `INDICE.md`; ya no queda ninguna referencia a la ruta antigua del informe (verificado con `git grep`).
 - `audit_secrets` rc 0 sin `POSIBLE SECRETO`; `candado_ssot --check` rc 0; `gen_registro_roles --check`
   rc 0.
 - El diff de los `.md` existentes es solo cabecera (más la nota del informe movido y las rutas
