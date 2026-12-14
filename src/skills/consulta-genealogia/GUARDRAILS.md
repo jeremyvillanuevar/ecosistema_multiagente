@@ -1,3 +1,11 @@
+---
+tipo: norma
+estado: vigente
+fecha: 2026-12-12
+tema: Guardrails del agente genealogista
+resumen: Reglas de seguridad del rol genealogia: sin FamilySearch, sin gen.py y verificacion manual.
+---
+
 # Guardrails: Agente Genealogista
 Reglas de seguridad inquebrantables.
 

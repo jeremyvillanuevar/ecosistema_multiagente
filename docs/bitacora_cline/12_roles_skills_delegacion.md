@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-12
+tema: Encargo 12 (S2.8): roles, skills y delegacion
+resumen: Nombres de rol aprobados, varias skills por rol, delegacion como camino normal y guarda de push.
+---
+
 # Bitácora — Encargo 12 (S2.8): nombres de rol aprobados, varias skills por rol, delegación como camino normal y guarda de push
 
 - **Fecha:** 12-dic-2026

@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-12
+tema: FinOps y cierre del rol Admin
+resumen: Criterios de recursos, presupuesto y entrega del rol despachador (Admin).
+---
+
 # FinOps y Cierre: Admin
 Gestión de recursos y entregas.
 

@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-12
+tema: Encargo 14 (S2.10): renombre SSOT y preset
+resumen: Renombre de roles en el SSOT, fusion del auditor y paso al preset de modelos.
+---
+
 # Bitácora — Encargo 14 (S2.10): renombre de roles en el SSOT, fusión del auditor y paso al preset
 
 - **Fecha:** 12-dic-2026 (reanudada el 12-dic-2026)

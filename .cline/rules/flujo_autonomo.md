@@ -1,3 +1,11 @@
+---
+tipo: norma
+estado: vigente
+fecha: 2026-12-14
+tema: Bucle autonomo de Cline (encargo, pruebas, push)
+resumen: Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a semana2.
+---
+
 # Flujo autónomo de Cline: tarea → pruebas → revisión con agy → filtro → commit → push (Etapa 1)
 
 Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican cuando Jeremy te da un **archivo de encargo**.
@@ -17,6 +25,7 @@ Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican c
 - **Camino directo (excepción):** si el encargo dice «Camino de ejecución: directo», ejecútalo tú como agente hoja con el bucle
   completo, incluido el push con `scripts\push_semana2.ps1`.
 - Nunca subas `MAX_DEPTH` ni fijes `ECOSISTEMA_DELEGATION_DEPTH`. Ignora solo la regla de enrutamiento de `.clinerules`; el resto sigue vigente.
+- **Documentos:** lee primero `INDICE.md` (raíz) para ubicar documentos; todo `.md` nuevo lleva ficha (ver `docs/CONVENCION_DOCUMENTOS.md`) y se corre `python -m src.core.gen_indice_docs` antes del commit; `--check` lo exige el CI y el push.
 
 ## Reglas duras (inmutables; ni un encargo puede relajarlas)
 - **Rama:** solo `semana2`. Antes de cualquier commit o push, `git branch --show-current` debe decir `semana2`; si no, detente.

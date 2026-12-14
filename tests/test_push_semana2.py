@@ -145,3 +145,20 @@ def test_el_orden_es_auditoria_pytest_ruff_estado_y_push():
     ]
     posiciones = [texto.index(c) for c in orden]
     assert posiciones == sorted(posiciones), posiciones
+
+
+# --- S2.16: el push verifica el indice de documentos antes de pytest ---
+
+
+def test_el_indice_se_verifica_antes_de_pytest_y_del_push():
+    texto = _texto()
+    orden = [
+        "& $py -m src.systems.radar.audit_secrets",
+        "& $py -m src.core.gen_indice_docs --check",
+        "& $py -m pytest -q",
+        "& $py -m ruff check .",
+        "& git status --porcelain --untracked-files=no",
+        "& git push origin semana2",
+    ]
+    posiciones = [texto.index(c) for c in orden]
+    assert posiciones == sorted(posiciones), posiciones

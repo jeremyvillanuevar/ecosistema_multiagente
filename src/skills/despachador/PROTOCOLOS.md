@@ -1,3 +1,11 @@
+---
+tipo: norma
+estado: vigente
+fecha: 2026-12-12
+tema: Protocolos del rol Admin
+resumen: Reglas de despacho y operativa del rol despachador (identidad, arranque y desafio).
+---
+
 # Protocolos: Admin
 Reglas de despacho y operativa.
 

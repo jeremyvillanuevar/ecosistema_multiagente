@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-12
+tema: Ontologia del ecosistema (registro de activos)
+resumen: Registro de activos con rutas relativas y mapa de navegacion del ecosistema multiagente.
+---
+
 # Ontología del Ecosistema Multiagente
 
 ## 1. REGISTRO DE ACTIVOS (ACCESO RELATIVO)

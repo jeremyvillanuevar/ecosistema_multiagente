@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-12
+tema: Ontologia del agente genealogista
+resumen: Taxonomia de fuentes y definiciones tecnicas del rol genealogia.
+---
+
 # Ontología: Agente Genealogista
 Definiciones técnicas y taxonomía.
 

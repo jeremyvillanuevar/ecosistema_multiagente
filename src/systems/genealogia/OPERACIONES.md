@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-06
+tema: Operaciones del sistema de genealogia
+resumen: Flujo de trabajo del agente genealogista y del sistema de genealogia (SSOT por GENEALOGIA_ROOT).
+---
+
 # OPERACIONES.md (Genealogía)
 
 Guía de flujo de trabajo para el agente genealogista.

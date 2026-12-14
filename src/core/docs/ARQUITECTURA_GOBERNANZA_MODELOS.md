@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-12
+tema: Gobernanza de modelos por rol
+resumen: Circuito de procedencia del modelo por rol: SSOT, gate_modelos fail-closed y candado de paridad.
+---
+
 # Arquitectura de la Gobernanza de Modelos por Rol (Circuito de Procedencia)
 
 > Autor: `arquitecto-ecosistema`. Fecha: 2026-12-06.

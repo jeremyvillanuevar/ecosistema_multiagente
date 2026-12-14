@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-14
+tema: Encargo 19 (S2.15): compuertas de seguridad
+resumen: audit_secrets con exit real, CI en semana2, allowlist en clientes y --force en despachos.
+---
+
 # Bitácora — Encargo 19 (S2.15): compuertas de seguridad (Bloque A de la auditoría del 14-dic)
 
 - **Fecha:** 14-dic-2026
@@ -9,7 +17,7 @@
 
 ## Tarea
 
-Cerrar los puntos **A1–A4** del Bloque A de `src/core/docs/AUDITORIA_INTEGRAL_2026-12-14.md`:
+Cerrar los puntos **A1–A4** del Bloque A de `docs/auditorias/2026-12-14_auditoria_integral.md`:
 
 1. **A2 (H-2):** `audit_secrets` con código de salida real (1 si hay hallazgos, 0 si está limpio).
 2. **A2 (H-2):** `run_security_audit` del analista trata el código ≠ 0 como fallo duro (excepción).
@@ -24,7 +32,7 @@ Cerrar los puntos **A1–A4** del Bloque A de `src/core/docs/AUDITORIA_INTEGRAL_
 
 | Archivo | Qué cambió |
 |---|---|
-| `src/core/docs/AUDITORIA_INTEGRAL_2026-12-14.md` | **nuevo, sin editar**: se commitea tal cual (informe de la auditoría) |
+| `docs/auditorias/2026-12-14_auditoria_integral.md` | **nuevo, sin editar**: se commitea tal cual (informe de la auditoría) |
 | `src/systems/radar/audit_secrets.py` | `import sys` y `sys.exit(1 if audit() else 0)` en `__main__`; se conserva `POSIBLE SECRETO ENCONTRADO: <ruta>:<línea>` y nunca se imprime el valor |
 | `src/systems/radar/test_audit_secrets.py` | **nuevo**: `buscar_secretos`/`audit()` con patrón falso en `tmp_path`, proceso con exit 1 y sin el valor, carpeta limpia con exit 0 |
 | `src/systems/radar/etapa2_analista_openrouter.py` | `run_security_audit`: con código ≠ 0 registra el detalle (solo archivo:línea) y lanza `RuntimeError`; ya no dice «finalizada correctamente» en ese caso |

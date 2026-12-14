@@ -1,3 +1,11 @@
+---
+tipo: norma
+estado: vigente
+fecha: 2026-12-06
+tema: Protocolos operativos del ecosistema
+resumen: Instrucciones mandatorias para agentes; contenido desactualizado (ver H-8 de la auditoria 2026-12-14).
+---
+
 # PROTOCOLOS OPERATIVOS DEL ECOSISTEMA
 *Instrucciones mandatorias para todo agente antes de iniciar cualquier ejecución.*
 

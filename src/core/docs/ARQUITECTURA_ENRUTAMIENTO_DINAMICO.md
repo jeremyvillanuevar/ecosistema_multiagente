@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-12
+tema: Enrutamiento dinamico intencion -> rol
+resumen: Enrutamiento por significado contra la descripcion y ejemplos de cada rol del SSOT (fail-closed).
+---
+
 # Enrutamiento dinámico intención → rol
 
 ## 1. Diagnóstico (evidencia)

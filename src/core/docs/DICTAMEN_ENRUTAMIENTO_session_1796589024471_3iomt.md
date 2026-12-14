@@ -1,3 +1,11 @@
+---
+tipo: auditoria
+estado: historico
+fecha: 2026-12-06
+tema: Dictamen: enrutamiento y delegacion
+resumen: Auditoria de una sesion que rompio la separacion de responsabilidades (SSOT y SKILL.md editados por el orquestador).
+---
+
 # Dictamen de auditoría — enrutamiento/delegación
 
 > Autor: `rol-arquitecto`. Fecha: 2026-12-06.

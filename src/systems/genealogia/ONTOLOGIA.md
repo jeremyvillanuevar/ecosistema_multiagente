@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-05
+tema: Ontologia y esquemas de genealogia
+resumen: Taxonomia y esquemas tecnicos del sistema de genealogia (personas, certeza, ramas).
+---
+
 # ONTOLOGIA.md (Genealogía)
 
 Taxonomía y esquemas técnicos.

@@ -1,3 +1,11 @@
+---
+tipo: bitacora
+estado: historico
+fecha: 2026-12-13
+tema: Encargo 15 (S2.11): aislamiento del hijo
+resumen: Directorio de trabajo explicito del hijo, .gitignore de radar_* y textos del sello.
+---
+
 # Bitácora — Encargo 15 (S2.11): aislamiento del hijo (directorio de trabajo explícito), .gitignore de radar_* y textos del sello
 
 - **Fecha:** 13-dic-2026

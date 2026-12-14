@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-05
+tema: Backlog del ecosistema (fases y pendientes)
+resumen: Lista de pendientes por fases; sin estado real desde la Fase 1 (ver H-10 de la auditoria 2026-12-14).
+---
+
 # BACKLOG DEL ECOSISTEMA
 
 ## FASE 1: Profesionalización (Foundation)

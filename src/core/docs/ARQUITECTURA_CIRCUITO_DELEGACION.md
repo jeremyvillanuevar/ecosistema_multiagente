@@ -1,3 +1,11 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-12
+tema: Arquitectura del circuito de delegacion
+resumen: Enrutamiento mas cortacircuito anti-spawn: como se despacha un rol con su modelo forzado y sin re-entrada.
+---
+
 # Arquitectura del Circuito de Despacho (Enrutamiento + Cortacircuito)
 
 > Autor: `arquitecto-ecosistema`. Fecha: 2026-12-06.
