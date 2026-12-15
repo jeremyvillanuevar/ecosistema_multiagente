@@ -148,3 +148,151 @@ def test_clinerules_marca_agentes_hoja_como_terminal():
     reglas = (_RAIZ_REPO / ".clinerules").read_text(encoding="utf-8")
     assert "TERMINAL" in reglas
     assert "PROHIBIDO re-delegar" in reglas
+
+
+# ---------------------------------------------------------------------------------------------
+# S2.26 (H-13, Bloque E2): el SSOT es el UNICO registro canonico de modelos.
+#
+# Los nombres muertos se arman por partes para que este archivo no se autodetecte como infractor
+# (mismo patron que src/core/test_docs_vigentes.py).
+# ---------------------------------------------------------------------------------------------
+
+_NOMBRE_MUERTO = "config_" + "modelos.json"
+_CLAVE_MUERTA = "_priori" + "dades"
+_CONFIG_RADAR = _RAIZ_REPO / "src" / "systems" / "radar" / "config_radar.json"
+
+
+def _registro() -> dict:
+    """SSOT de modelos leido por su lector canonico (`roles_repo.cargar_config_roles`)."""
+    from src.core.roles_repo import cargar_config_roles
+
+    return cargar_config_roles()
+
+
+def _lineas_de_codigo(texto: str) -> list:
+    """Lineas de un `.py` que son CODIGO: sin comentarios ni docstrings.
+
+    La documentacion SI puede explicar que el registro duplicado se elimino (es historica);
+    lo que no puede volver es una referencia ejecutable al archivo muerto.
+    """
+    import ast
+
+    lineas = texto.splitlines()
+    try:
+        arbol = ast.parse(texto)
+    except SyntaxError:
+        arbol = None
+    if arbol is not None:
+        for nodo in ast.walk(arbol):
+            cuerpo = getattr(nodo, "body", None)
+            if not isinstance(cuerpo, list) or not cuerpo:
+                continue
+            primero = cuerpo[0]
+            valor = getattr(primero, "value", None)
+            if isinstance(primero, ast.Expr) and isinstance(valor, ast.Constant) and isinstance(valor.value, str):
+                for i in range(primero.lineno - 1, primero.end_lineno):
+                    lineas[i] = ""
+    return [
+        (numero, linea)
+        for numero, linea in enumerate(lineas, start=1)
+        if linea.strip() and not linea.lstrip().startswith("#")
+    ]
+
+
+def test_todo_modelo_del_ssot_y_de_los_tiers_esta_en_la_allowlist():
+    """Fail-closed: un modelo declarado fuera de la allowlist se bloquearia en runtime."""
+    registro = _registro()
+    catalogo = _catalogo_guardrails()
+
+    declarados = {f"rol:{rol}": (dato["provider"], dato["model"]) for rol, dato in registro["roles"].items()}
+    declarados.update({f"tier:{tier}": (dato["provider"], dato["model"]) for tier, dato in registro["_tiers"].items()})
+
+    faltantes = [f"{origen} -> {model}" for origen, (_prov, model) in declarados.items() if model not in catalogo]
+    assert not faltantes, (
+        "Modelos del SSOT (roles y `_tiers`) ausentes de la allowlist config_guardrails_llm.json "
+        "(el guardrail los bloquearia fail-closed):\n" + "\n".join(faltantes)
+    )
+
+    incoherentes = [
+        f"{origen}: {model} declarado={prov} allowlist={catalogo[model]}"
+        for origen, (prov, model) in declarados.items()
+        if model in catalogo and catalogo[model] != prov
+    ]
+    assert not incoherentes, (
+        "Provider del SSOT distinto del declarado en la allowlist:\n" + "\n".join(incoherentes)
+    )
+
+
+def test_modelo_del_radar_esta_en_la_allowlist_y_tiene_precio():
+    """El radar declara su modelo y sus precios en su propio config: ambos deben ser validos."""
+    with open(_CONFIG_RADAR, "r", encoding="utf-8") as f:
+        radar = json.load(f)
+
+    catalogo = _catalogo_guardrails()
+    assert radar["modelo"] in catalogo, (
+        f"El modelo del radar ({radar['modelo']}) no esta en config_guardrails_llm.json: "
+        "el guardrail lo bloquearia fail-closed."
+    )
+
+    precios = radar["precios_usd_por_millon"]
+    for clave in ("input", "output", "cache"):
+        assert clave in precios, f"config_radar.json no declara el precio '{clave}'"
+        assert precios[clave] > 0, f"Precio '{clave}' del radar no es positivo: {precios[clave]}"
+
+
+
+def test_los_tiers_no_cambiaron_y_el_guardrail_deriva_del_ssot():
+    """Candado de E2: los tiers son los mismos de antes y el guardrail los DERIVA del SSOT."""
+    from src.core import guardrails_llm
+
+    tiers = _registro()["_tiers"]
+    assert {t: (c["provider"], c["model"]) for t, c in tiers.items()} == {
+        "low": ("openrouter", "deepseek/deepseek-v4.1-flash"),
+        "mid": ("openrouter", "deepseek/deepseek-v4.1-flash"),
+        "max": ("openrouter", "deepseek/deepseek-v4.1-flash"),
+    }, f"Los tiers de compatibilidad cambiaron (S2.26 no cambia ningun modelo): {tiers}"
+
+    assert guardrails_llm.CONFIG_MODELOS == tiers, (
+        "guardrails_llm.CONFIG_MODELOS dejo de derivar del SSOT: "
+        f"{guardrails_llm.CONFIG_MODELOS} != {tiers}"
+    )
+
+
+def test_el_mapa_de_modelos_por_rol_no_cambio():
+    """Candado de E2: los 8 roles conservan exactamente el provider/model de hoy."""
+    esperado = {
+        "despachador": ("openrouter", "@preset/ejecutor-cohere-fp8"),
+        "arquitecto-ecosistema": ("openrouter", "@preset/ejecutor-cohere-fp8"),
+        "programador": ("openrouter", "@preset/ejecutor-cohere-fp8"),
+        "documentador": ("openrouter", "@preset/ejecutor-cohere-fp8"),
+        "investigador-ia": ("openrouter", "@preset/ejecutor-cohere-fp8"),
+        "control-costos": ("openrouter", "@preset/ejecutor-cohere-fp8"),
+        "consulta-genealogia": ("openrouter", "deepseek/deepseek-v4.1-flash"),
+        "asistente-escritorio": ("deepseek", "deepseek-flash"),
+    }
+    actual = {rol: (dato["provider"], dato["model"]) for rol, dato in _registro()["roles"].items()}
+    assert actual == esperado, f"Cambio el modelo efectivo de algun rol: {actual}"
+
+
+def test_el_registro_duplicado_ya_no_existe():
+    """`config_modelos.json` se elimino en S2.26 y no puede volver (ni su clave muerta)."""
+    assert not (_RAIZ_REPO / "src" / "core" / _NOMBRE_MUERTO).exists(), (
+        f"El registro duplicado {_NOMBRE_MUERTO} reaparecio en src/core/"
+    )
+
+    infractores = []
+    for carpeta in ("src", "tests"):
+        for ruta in sorted((_RAIZ_REPO / carpeta).rglob("*.py")):
+            texto = ruta.read_text(encoding="utf-8", errors="ignore")
+            for numero, linea in _lineas_de_codigo(texto):
+                if _NOMBRE_MUERTO in linea:
+                    infractores.append(f"{ruta.relative_to(_RAIZ_REPO)}:{numero}")
+    assert not infractores, (
+        f"Modulos que vuelven a referenciar {_NOMBRE_MUERTO} (el SSOT es el unico registro):\n"
+        + "\n".join(infractores)
+    )
+
+    assert _CLAVE_MUERTA not in _registro(), (
+        f"El bloque muerto '{_CLAVE_MUERTA}' reaparecio en config_roles_modelos.json"
+    )
+

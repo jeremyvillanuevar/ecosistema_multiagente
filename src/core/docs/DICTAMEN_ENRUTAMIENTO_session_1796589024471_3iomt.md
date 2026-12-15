@@ -13,6 +13,10 @@ resumen: Auditoria de una sesion que rompio la separacion de responsabilidades (
 > `openrouter/deepseek/deepseek-v4.1-flash`).
 > Evidencia: `C:\Users\jerem\.cline\data\sessions\session_1796589024471_3iomt\session_1796589024471_3iomt.messages.json`.
 
+> **Nota de supersesión (S2.26, H-13/E2):** `_prioridades` ya no existe; su contenido canónico es el
+> bloque `_tiers` del SSOT y la semántica de `prioridad` está documentada en su `_comentario`. El
+> texto original del dictamen se conserva como registro histórico.
+
 ## 0. Consulta evaluada
 `<user_input mode="act">disculpa cambia todos los modelos a que usen deep seek 4.1 flash por favor</user_input>`
 (cambio de la gobernanza de modelos: `src/core/config_roles_modelos.json` + los 9 `SKILL.md` + candados/tests).

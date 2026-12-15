@@ -45,6 +45,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | `SKILL.md` de cada rol | — | declara `provider/model` + prioridad | Solo su propio modelo. |
 | `config_roles_modelos.json` | — | espejo del `SKILL.md` | Debe coincidir 1:1 (paridad). |
+| `config_roles_modelos.json` (`_tiers`) | — | **único** registro canónico de modelos | `roles_repo.catalogo_tiers` deriva de aquí el catálogo de tiers; no existe otro archivo de modelos. |
 | `delegacion.lanzar_agente_rol` | registro + `SKILL.md` | construye el comando forzado | Fija el modelo SIEMPRE (via segura). |
 | `gate_modelos.verificar_procedencia` | registro + modelo real | MATCH / MISMATCH / ROL_DESCONOCIDO | Compara declarado vs real. |
 | `gate_modelos.registrar_procedencia` | resultado | append a `model_provenance.jsonl` | Evidencia por spawn. |
@@ -58,6 +59,11 @@ flowchart TD
   registro (`config_roles_modelos.json`) deriven (ver `test_paridad_roles_modelos.py`).
 - **Four-eyes / separation of duties** (a nivel de gobernanza): el que declara el modelo
   (`SKILL.md`) y el que lo verifica (`gate_modelos`) son artefactos distintos.
+- **SSOT único de modelos (S2.26)**: el SSOT es el ÚNICO registro canónico de modelos. Los tiers
+  de compatibilidad (`_tiers`), la allowlist (`config_guardrails_llm.json`) y los precios
+  (`src/systems/radar/config_radar.json`) se **derivan o se comprueban por paridad**, y `prioridad`
+  es una **etiqueta declarativa** que no selecciona el modelo. Punto de derivación:
+  `src/core/roles_repo.py::catalogo_tiers`.
 
 ## 5. Invariantes (candados automaticos)
 

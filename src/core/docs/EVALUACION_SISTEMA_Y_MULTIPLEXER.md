@@ -147,6 +147,7 @@ Es la pieza más madura. Implementa:
 - **Colapso de tiers (H2)**: los 9 roles apuntan al mismo modelo; `_prioridades` low/mid/max y
   `config_modelos.json` son idénticos ⇒ la prioridad es decorativa y se perdió el modelo local
   gratuito (`rol-ejecutor` pasó de Bionic a remoto de pago).
+  > *S2.26 (H-13, E2): `_prioridades` y `config_modelos.json` eliminados; los tiers viven en el SSOT (`_tiers`) y el guardrail los deriva; allowlist y precios se comprueban por paridad (`src/core/test_paridad_roles_modelos.py`). El colapso de tiers a un solo modelo sigue siendo la decisión vigente: no se cambió ningún modelo.*
 - **Provenance tautológica (H4)**: `lanzar_agente_rol` registra la comparación del modelo
   **que él mismo fuerza** contra el declarado ⇒ siempre MATCH; no verifica el modelo real del
   hijo (aunque el `run_result` del JSONL **sí** trae `model.id`).
