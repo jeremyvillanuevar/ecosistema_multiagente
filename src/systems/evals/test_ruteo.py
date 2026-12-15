@@ -21,8 +21,8 @@ def test_dataset_integro():
     casos = cargar_casos()
     ruteo = casos_de(casos, "ruteo")
     tareas = casos_de(casos, "tarea")
-    assert len(ruteo) == 20
-    assert len(tareas) >= 5
+    assert len(ruteo) == 23  # R01-R20 (auditoria) + R21-R23 (encargo 29)
+    assert len(tareas) == 8  # T01-T08
     ids = [c["id"] for c in casos]
     assert len(ids) == len(set(ids))
     roles = roles_del_ssot()
@@ -72,7 +72,7 @@ def test_ruteo_real_no_tiene_misroutes():
     # B2 (Bloque B de la auditoria, H-3) corrigio el enrutador: ya no quedan misroutes.
     # El unico acierto por fallback debe ser R05 «hola» (un saludo no tiene tarea de dominio).
     resultado = evaluar_ruteo(cargar_casos())
-    assert resultado["total"] == 20
+    assert resultado["total"] == 23
     assert resultado["exactitud"] == 1.0
     assert resultado["misroutes"] == []
     assert resultado["aciertos_por_fallback"] == 1

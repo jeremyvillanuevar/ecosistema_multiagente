@@ -1,10 +1,11 @@
-"""Candado del Bloque B (hallazgo H-3): las 20 consultas REALES del banco de evaluacion.
+"""Candado del Bloque B (hallazgo H-3): las 23 consultas REALES del banco de evaluacion.
 
 La auditoria integral del 14-dic (docs/auditorias/2026-12-14_auditoria_integral.md §4.1)
 midio el enrutador con consultas reales y encontro que varios aciertos eran por FALLBACK,
 no por intencion (H-3). Esta prueba blinda el resultado: exige rol correcto Y metodo
 `semantico` Y margen real sobre el segundo candidato, para que nadie "arregle" el puntaje
 editando el dataset ni aprobando aciertos por la puerta de atras del fallback.
+R21-R23 son los tres casos aprobados por Nexo en el encargo 29 (mismo candado).
 """
 
 import json
@@ -24,8 +25,8 @@ from src.core.enrutador import (
 _RAIZ = Path(__file__).resolve().parents[1]
 _CASOS = _RAIZ / "src" / "systems" / "evals" / "casos.json"
 
-# Tabla §4.1 de la auditoria integral: las 20 consultas reales con el rol CORRECTO.
-# Textos copiados literalmente de src/systems/evals/casos.json.
+# Tabla §4.1 de la auditoria integral: las 20 consultas reales con el rol CORRECTO, mas R21-R23
+# (encargo 29). Textos copiados literalmente de src/systems/evals/casos.json.
 _CONSULTAS_REALES = [
     ("R01", "revisa la arquitectura y propon mejoras", "arquitecto-ecosistema"),
     ("R02", "arregla el bug del enrutador", "programador"),
@@ -47,6 +48,17 @@ _CONSULTAS_REALES = [
     ("R18", "agrega una prueba para el candado del SSOT", "programador"),
     ("R19", "como esta el servidor", "control-costos"),
     ("R20", "actualiza el README", "documentador"),
+    (
+        "R21",
+        "El despacho terminó con un modelo distinto del declarado: ¿cuenta como completado o es un fallo duro?",
+        "arquitecto-ecosistema",
+    ),
+    ("R22", "¿Dónde vive el backlog y el estado actual del proyecto?", "documentador"),
+    (
+        "R23",
+        "Si una función decorada con log_execution recibe un token, ¿qué queda escrito en el log?",
+        "programador",
+    ),
 ]
 
 # Parafrasis NO presentes en el SSOT: generalizacion por significado, no memorizacion.

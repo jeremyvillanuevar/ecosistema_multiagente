@@ -1159,6 +1159,52 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
         dormir(min(intervalo, max_espera - transcurrido))
 
 
+def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, dormir=None, reloj=None):
+    """Monitor de UNA linea JSON (`--monitor --compacto`): esperas baratas del orquestador.
+
+    Encargo 29: el shell del orquestador corta la LLAMADA a los 30 s (medido: dos comandos de
+    18 s encadenados en una llamada se cortaron a los 30 s), asi que cada llamada debe costar
+    poco y devolver lo justo. Este modo hace la misma espera acotada que `monitorizar_salida`
+    (sale EN CUANTO el hijo cierra) pero imprime un solo objeto corto, sin el JSON indentado ni
+    el evento crudo del hijo:
+
+      estado, completado, clave, iteraciones, costo_usd (acumulados del hijo, leidos con
+      `presupuesto.iteraciones_acumuladas`/`presupuesto.costo_acumulado`), segundos_esperados,
+      salida (para volver a vigilar) y, si el despacho cerro, `cierre` (estado del cierre) y
+      `procedencia`.
+
+    `dormir`/`reloj` son inyectables para que las pruebas sean hermeticas. El modo sin
+    `--compacto` de `--monitor` no cambia.
+    """
+    reloj = time.monotonic if reloj is None else reloj
+    inicio = reloj()
+    resultado = monitorizar_salida(
+        ruta_salida,
+        max_espera=max_espera,
+        intervalo=intervalo,
+        clave=clave,
+        dormir=dormir,
+        reloj=reloj,
+    )
+    transcurrido = round(max(0.0, reloj() - inicio), 1)
+    cierre = resultado.get("cierre") or {}
+    costo = presupuesto.costo_acumulado(ruta_salida)
+    if costo <= 0:
+        # Hijo matado antes de emitir `usage`: el costo real queda en el marcador/cierre.
+        costo = float(cierre.get("costo_usd") or cierre.get("totalCost") or 0.0)
+    return {
+        "estado": resultado.get("estado"),
+        "completado": bool(resultado.get("completado")),
+        "clave": resultado.get("clave"),
+        "iteraciones": presupuesto.iteraciones_acumuladas(ruta_salida),
+        "costo_usd": round(float(costo), 6),
+        "segundos_esperados": transcurrido,
+        "salida": str(ruta_salida),
+        "cierre": cierre.get("estado"),
+        "procedencia": cierre.get("procedencia"),
+    }
+
+
 @log_execution
 def lanzar_agente_rol(
     agent_id,
@@ -1512,6 +1558,14 @@ def _main(argv=None):
         help="Clave de idempotencia del despacho vigilado (la devuelve --detach); si falta, se deriva de RUTA_SALIDA",
     )
     parser.add_argument(
+        "--compacto",
+        action="store_true",
+        help=(
+            "Con --monitor: imprime UNA linea JSON corta (estado, completado, iteraciones, costo_usd, "
+            "segundos esperados, cierre y procedencia) en vez del JSON completo indentado"
+        ),
+    )
+    parser.add_argument(
         "--tope-usd",
         type=float,
         default=None,
@@ -1549,6 +1603,23 @@ def _main(argv=None):
     # Modo monitor: NO despacha; vigila una salida ya lanzada y sale en cuanto aparece `done`.
     # Es la via que el orquestador DEBE usar para no repetir comandos de shell identicos.
     if args.monitor:
+        if args.compacto:
+            # Encargo 29: espera barata de UNA linea (el shell del orquestador corta a 30 s).
+            compacto = monitorizar_compacto(
+                args.monitor,
+                max_espera=args.max_espera,
+                intervalo=args.intervalo,
+                clave=args.clave,
+            )
+            print(json.dumps(compacto, ensure_ascii=False))
+            if compacto.get("estado") == "procedencia_rechazada":
+                print(
+                    "AVISO: procedencia rechazada en el despacho vigilado "
+                    f"(clave={compacto.get('clave')}): {compacto.get('procedencia')}",
+                    file=sys.stderr,
+                )
+                return RC_PROCEDENCIA_RECHAZADA
+            return 0
         resultado = monitorizar_salida(
             args.monitor,
             max_espera=args.max_espera,

@@ -567,6 +567,18 @@ def _fecha_lima_de_texto(texto):
     return None
 
 
+def _sesion_de_ledger(obj) -> str:
+    """Sesion de una linea del ledger: `raiz` (la sesion raiz) o `despacho` (cualquier hijo).
+
+    Encargo 29 (FinOps por sesion): `sesion_raiz`/`delegacion` escriben `sesion: "raiz"` en las
+    lineas de la raiz; el resto de agentes (los despachos de un salto) no llevan ese campo y se
+    cuentan como `despacho`. `finops_log` es su propio grupo (otra contabilidad).
+    """
+    if isinstance(obj, dict) and obj.get("sesion") == "raiz":
+        return "raiz"
+    return "despacho"
+
+
 def _filas_agentes(ruta_ledger):
     """Filas normalizadas del ledger de agentes + cuantas lineas NO tienen costo registrado."""
     filas = []
@@ -585,6 +597,7 @@ def _filas_agentes(ruta_ledger):
                 "fecha_lima": _fecha_lima_desde_ts(obj.get("ts")),
                 "fuente": "agentes",
                 "sistema": "agentes",
+                "sesion": _sesion_de_ledger(obj),
                 "rol": obj.get("agent_id") or obj.get("nombre_operativo") or "desconocido",
                 "modelo": obj.get("modelo_cline") or obj.get("modelo_declarado") or "desconocido",
                 "costo_usd": round(costo, 9),
@@ -619,6 +632,7 @@ def _filas_finops(ruta_db):
             "fecha_lima": _fecha_lima_de_texto(timestamp_lima),
             "fuente": "finops_log",
             "sistema": sistema or "finops_log",
+            "sesion": "finops_log",
             "rol": agente or "desconocido",
             "modelo": modelo or "desconocido",
             "costo_usd": round(_a_float(costo_usd) or 0.0, 9),
@@ -641,11 +655,13 @@ def _sumar(filas, clave) -> dict:
 def reporte(ruta_ledger=None, ruta_db=None, desde=None, hasta=None, ruta_alertas=None) -> dict:
     """UNA sola vista de las dos contabilidades de costo (agentes + `finops_log`).
 
-    Filas normalizadas `{fecha_lima, fuente ("agentes"|"finops_log"), sistema, rol, modelo,
-    costo_usd}` y totales por dia, por rol, por modelo, por fuente y general.
+    Filas normalizadas `{fecha_lima, fuente ("agentes"|"finops_log"), sistema, sesion, rol, modelo,
+    costo_usd}` y totales por dia, por rol, por modelo, por fuente, **por sesion** y general.
 
     - Agentes: ledger JSONL; `rol` = `agent_id`, `modelo` = `modelo_cline` o `modelo_declarado`
-      y la fecha sale del `ts` epoch convertido a Lima (UTC-5).
+      y la fecha sale del `ts` epoch convertido a Lima (UTC-5). `sesion` (encargo 29) separa
+      `raiz` (lineas con `sesion: "raiz"`, escritas por la sesion raiz) de `despacho` (el resto
+      de agentes); `finops_log` es su propio grupo.
     - `finops_log`: SQLite abierto con URI `mode=ro` (nunca escribe); `rol` = `agente`.
       Si la base no existe o no se puede leer, el reporte lo dice y sigue.
     - `desde`/`hasta` (YYYY-MM-DD) filtran por `fecha_lima`, ambos inclusive.
@@ -670,6 +686,7 @@ def reporte(ruta_ledger=None, ruta_db=None, desde=None, hasta=None, ruta_alertas
             "por_rol": _sumar(filas, "rol"),
             "por_modelo": _sumar(filas, "modelo"),
             "por_fuente": _sumar(filas, "fuente"),
+            "por_sesion": _sumar(filas, "sesion"),
             "general": round(sum(f["costo_usd"] for f in filas), 6),
         },
         "sin_costo_registrado": sin_costo,
@@ -742,6 +759,8 @@ def formatear_reporte(datos) -> str:
         "",
     ]
     lineas += _bloque("Por fuente", datos["totales"]["por_fuente"])
+    lineas.append("")
+    lineas += _bloque("Por sesion (raiz | despacho | finops_log)", datos["totales"]["por_sesion"])
     lineas.append("")
     lineas += _bloque("Por dia (Lima, UTC-5)", datos["totales"]["por_dia"])
     lineas.append("")

@@ -22,8 +22,8 @@ cortacircuito lo bloquea fail-closed). `MAX_DEPTH` no cambia: sigue valiendo 1.
   `$env:ECOSISTEMA_DELEGATION_DEPTH` está vacío), eres el **despachador liviano**:
   1. **no explores el repo**: lee solo el encargo;
   2. despacha **un** salto: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 20`;
-  3. vigila con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --max-espera 25` hasta `"completado": true`
-     (no relances el despacho; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.08);
+  3. vigila con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --compacto --max-espera 25` hasta `"completado": true`
+     (una sola línea JSON; no relances el despacho; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.08);
   4. **verifica** antes de subir: `git log origin/semana2..HEAD` y `git diff --name-only origin/semana2..HEAD` contra la lista
      «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy (si el programador no
      pudo correrla, córrela tú **una** vez; si Nexo/Jeremy lo indican en el encargo, la revisión de agy se omite y se anota);
@@ -50,10 +50,16 @@ oficial**, no con scripts temporales:
 - Deja `logs/deleg_<tag>.out.json`/`.meta.json` con `"sesion": "raiz"` y su cierre (costo,
   procedencia, estado, `sesion`) en el ledger: aparece en `presupuesto reporte` y la retención la
   trata como cualquier despacho.
-- **Monitor:** vigila con **una** llamada larga de `--monitor`; si necesitas repetirla, **varía sus
-  argumentos** (p. ej. `--max-espera` distinto) porque cline-cli corta tras 5 llamadas idénticas
-  seguidas. Medición del encargo 27: el shell corta a **30 s** (`time.sleep(75)` se cortó a los
-  30 s), así que la recomendación es quedarse por debajo de ese corte; `--max-espera` llega a 1200 s.
+- **Monitor (esperas baratas, S2.24):** vigila con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --compacto --max-espera 25`:
+  bloquea hasta 25 s, **sale en cuanto el hijo cierra** e imprime **una sola línea** JSON (`estado`,
+  `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia`). Medición del
+  encargo 29: el corte de 30 s es **por llamada**, no por comando (dos comandos de 18 s en una misma
+  llamada se cortaron a los 30 s), así que **un monitor por llamada** con `--max-espera` ≤ 25 y, si hay
+  que repetir, **varía el valor** (22–27) porque cline-cli corta tras 5 llamadas idénticas seguidas.
+  **No leas pytest a trozos:** lánzalo con `Start-Process` y lee solo el resumen final cuando el proceso
+  termine (`Wait-Process -Timeout 25` y luego `Get-Content -Tail 2`). Haz commit de lo tuyo **antes** de
+  una espera larga y sube con el push desacoplado: `& scripts\push_semana2.ps1 -Desacoplado` devuelve al
+  instante `logs/push_semana2.estado.json` (seguimiento con `& scripts\push_semana2.ps1 -Estado`).
 
 ## Reglas duras (inmutables; ni un encargo puede relajarlas)
 - **Rama:** solo `semana2`. Antes de cualquier commit o push, `git branch --show-current` debe decir `semana2`; si no, detente.
@@ -109,6 +115,9 @@ oficial**, no con scripts temporales:
    Mensaje: primera línea `<ID del encargo>: <qué cambia>`; cuerpo: «Revisión agy: N hallazgos (o no disponible, código N). Corregidos: … Descartados: … (motivo). Fuera de alcance: …».
 11. **Push:** confirma la rama y sube con la guarda dura: `git branch --show-current` → `& scripts\push_semana2.ps1`
     (verifica que la rama sea `semana2` y corre la auditoría de secretos; por dentro ejecuta `git push origin semana2`).
+    Si el shell se corta a los 30 s (el push corre pytest dentro), usa el modo desacoplado:
+    `& scripts\push_semana2.ps1 -Desacoplado` devuelve al instante y el avance se lee con `& scripts\push_semana2.ps1 -Estado`
+    (mismas compuertas, mismo orden, destino fijo `origin semana2`).
     Solo la sesión raíz o el camino directo. Si falla, **no lo reintentes en bucle**: reporta el error (los commits quedan locales).
 12. **Informe final** en el chat: archivos tocados, pytest y ruff antes/después, qué dijo agy, qué corregiste y qué descartaste (y por qué), hash del commit, si el push funcionó, y el costo.
 

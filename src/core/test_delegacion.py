@@ -1493,4 +1493,102 @@ def test_h7_registrar_alerta_no_tumba_el_cierre_si_no_puede_escribir(monkeypatch
     assert delegacion.registrar_alerta_procedencia({"estado": "procedencia_rechazada"}) is None
 
 
+# --- Encargo 29 (S2.24): monitor compacto = esperas baratas del orquestador -------------------
+
+
+def test_monitor_compacto_imprime_una_sola_linea_con_lo_justo(monkeypatch, tmp_path, capsys):
+    _panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _usage_de("agent_x", 0.05218) + "\n" + _linea_done() + "\n"
+        + _linea_run_result(modelo=(_MODELO_GENEALOGIA, "openrouter")) + "\n",
+        encoding="utf-8",
+    )
+
+    rc = delegacion._main(["--monitor", str(salida), "--compacto", "--max-espera", "1", "--clave", clave])
+
+    capturado = capsys.readouterr()
+    assert rc == 0
+    lineas = capturado.out.strip().splitlines()
+    assert len(lineas) == 1  # UNA sola linea JSON corta (no el JSON indentado del modo normal)
+    resumen = json.loads(lineas[0])
+    assert resumen["estado"] == "completado"
+    assert resumen["completado"] is True
+    assert resumen["cierre"] == "completado"
+    assert resumen["procedencia"] == "MATCH"
+    assert resumen["clave"] == clave
+    assert resumen["iteraciones"] == 28  # del run_result del hijo
+    assert resumen["costo_usd"] == pytest.approx(0.05218)  # presupuesto.costo_acumulado
+    assert resumen["salida"] == str(salida)  # para volver a vigilar
+    assert resumen["segundos_esperados"] >= 0
+
+
+def test_monitor_compacto_reporta_el_avance_del_hijo_sin_cerrar(monkeypatch, tmp_path, capsys):
+    _panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _usage_de("agent_x", 0.02) + "\n"
+        + json.dumps({"type": "agent_event", "event": {"type": "iteration_start"}}) + "\n",
+        encoding="utf-8",
+    )
+
+    rc = delegacion._main(["--monitor", str(salida), "--compacto", "--max-espera", "0", "--clave", clave])
+
+    assert rc == 0
+    resumen = json.loads(capsys.readouterr().out.strip())
+    assert resumen["completado"] is False
+    assert resumen["estado"] == "en_curso"
+    assert resumen["cierre"] is None and resumen["procedencia"] is None
+    assert resumen["iteraciones"] == 1  # presupuesto.iteraciones_acumuladas del hijo
+    assert resumen["costo_usd"] == pytest.approx(0.02)
+
+
+def test_monitor_compacto_sale_antes_del_maximo_si_el_hijo_cierra(tmp_path):
+    # Hermetico: el reloj lo mueve el sondeo. El `done` aparece en el primer sondeo, asi que la
+    # llamada devuelve MUCHO antes de --max-espera (no agota los 25 s).
+    ruta = tmp_path / "deleg_c29.out.json"
+    estado = {"t": 0.0}
+
+    def reloj_falso():
+        return estado["t"]
+
+    def dormir_falso(segundos):
+        estado["t"] += segundos
+        ruta.write_text(_linea_done(texto="hecho") + "\n", encoding="utf-8")
+
+    resumen = delegacion.monitorizar_compacto(
+        ruta, max_espera=25, intervalo=2.0, clave="c29", dormir=dormir_falso, reloj=reloj_falso
+    )
+
+    assert resumen["completado"] is True
+    assert resumen["estado"] == "completado"
+    assert 0 < resumen["segundos_esperados"] < 25
+
+
+def test_monitor_compacto_mantiene_el_codigo_5_de_procedencia_rechazada(monkeypatch, tmp_path, capsys):
+    _panel, salida, clave = _mismatch(monkeypatch, tmp_path)
+
+    rc = delegacion._main(["--monitor", str(salida), "--compacto", "--max-espera", "1", "--clave", clave])
+
+    capturado = capsys.readouterr()
+    assert rc == delegacion.RC_PROCEDENCIA_RECHAZADA == 5
+    lineas = capturado.out.strip().splitlines()
+    assert len(lineas) == 1
+    resumen = json.loads(lineas[0])
+    assert resumen["estado"] == "procedencia_rechazada"
+    assert resumen["completado"] is False
+    assert resumen["procedencia"] == "MISMATCH"
+    assert "AVISO: procedencia rechazada" in capturado.err
+
+
+def test_monitor_compacto_usa_el_costo_del_cierre_si_el_hijo_no_emite_usage(monkeypatch, tmp_path):
+    # Hijo detenido por tope sin eventos `usage`: el costo sale del marcador/cierre.
+    _panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    presupuesto.detener_por_tope(salida, 4242, 0.06, 0.05, detener=lambda _pid: True)
+
+    resumen = delegacion.monitorizar_compacto(salida, max_espera=0, intervalo=0.01, clave=clave)
+
+    assert resumen["estado"] == "detenido_por_tope"
+    assert resumen["completado"] is False
+    assert resumen["costo_usd"] == pytest.approx(0.06)
+
+
 
