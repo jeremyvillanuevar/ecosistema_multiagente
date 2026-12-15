@@ -109,6 +109,11 @@ oficial**, no con scripts temporales:
 9. **Cierre documental (en el MISMO commit que la bitácora):** actualiza `shared/ESTADO_PROYECTO.md`
    (roadmap y evidencia de la tarea cerrada) y `BACKLOG.md` (pendientes abiertos y recién cerrados).
    Sin esto el roadmap se queda atrás y el backlog miente: es el Bloque D de la auditoría del 14-dic.
+   **Archivo de despachos por versión (S2.29b):** la versión vigente se fija de forma explícita en
+   `src/core/config_archivo_despachos.json` (`version_vigente` = la entrada S2.x del changelog que se
+   está cerrando; las sub-versiones a/b/c usan su entrada base). Cada cierre de despacho agrega su
+   línea en `docs/archivo_despachos.md` y actualiza la celda `Corridas` de esa versión en el
+   changelog; **este archivo cambia en cada cierre y entra en el commit de cierre del encargo**.
 10. **Commit** (autor fijo; el mensaje va en un archivo fuera del repo, no en la línea de comandos):
    ```powershell
    git add <cada archivo del encargo> docs/bitacora_cline/<NN>_<slug>.md shared/ESTADO_PROYECTO.md BACKLOG.md

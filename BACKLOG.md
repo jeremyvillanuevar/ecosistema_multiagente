@@ -32,6 +32,10 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 | E4 (resto) | Convención única de tests y `qa_verificador` sin rutas | **cerrado** | `docs/bitacora_cline/33_higiene_estructural.md` |
 | H-14 | Código muerto: `ACCIONES_SISTEMA`, `config_app.AppSettings`, proxies vacíos (`broadcast_mensaje`, `enviar_mensaje_agente`, `delegar_tarea_run_task`), fixtures `dummy` | **cerrado** | `docs/bitacora_cline/33_higiene_estructural.md` |
 | H-15 | Nombres que mienten: `llamar_bionic_seguro` invoca OpenRouter/DeepSeek; `src/systems/radar/SKILL.md` no es el skill del radar; `radar_pycache/` y el `.db` de prueba dentro del paquete | **cerrado** | `docs/bitacora_cline/33_higiene_estructural.md` |
+| C3 (H-6) | El costo de los despachos no llegaba a `finops_log`: dos contabilidades que no se hablaban | **cerrado** | `src/core/finops_agentes.py` (tabla `finops_claves`, fail-soft, sin doble conteo en `presupuesto.reporte`) · `docs/bitacora_cline/34_c3_finops_y_purga.md` |
+| H-12 (purga) | Purga segura de grupos `deleg_<tag>.*` sin `.cierre.json`: basura permanente en `logs/` | **cerrado** | `src/core/retencion_logs.py` (`--solo-sin-cierre`, antigüedad > 7 días **y** sin proceso vivo) · `docs/bitacora_cline/34_c3_finops_y_purga.md` |
+| S2.29b | CI en verde (guardia de la base real determinista en CI) y archivo automático de despachos por versión con backfill único | **cerrado** | `src/core/archivo_despachos.py` · `docs/archivo_despachos.md` · `docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md` |
+| S2.29c | Lecciones semánticas antes de la purga (un párrafo por versión, tope US$ 0,02, fail-closed, genealogía fuera) y backfill del 6-dic corregido a la etapa anterior (`MVP`) | **cerrado** | `src/core/lecciones_purga.py` · `src/core/retencion_logs.py` (`--solo-lecciones`) · `docs/archivo_despachos.md#mvp` · `docs/bitacora_cline/35c_lecciones_purga.md` |
 
 ## Brechas conocidas del circuito
 
@@ -39,7 +43,7 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 | :--- | :--- |
 | Corte de ~30 s del shell de Cline | **Sin ajuste oficial** (issue abierto github.com/cline/cline#13246 y #10549: `createShellTool`/`createShellExecutor` usan 30 000 ms y parchear el bundle NO se hace). El corte es **por llamada**, no por comando (encargo 29: dos comandos de 18 s en una misma llamada se cortaron a los 30 s). Mitigado por el monitor compacto (`--monitor --compacto --max-espera 25`, una línea JSON) y el push desacoplado (`scripts\push_semana2.ps1 -Desacoplado` + `-Estado`); pytest se lanza con `Start-Process` y se lee solo el resumen final (`docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md`) |
 | Topes de iteración escritos en el prompt no obedecidos | El modelo no respeta frases del tipo «~25 iteraciones»; el freno real es `max_iteraciones_por_despacho` (encargo 26) |
-| Retención sin purga de grupos sin cierre | La rotación de logs del encargo 25 no borra los grupos `deleg_*` que nunca escribieron `cierre`: quedan huérfanos |
+| Retención sin purga de grupos sin cierre | **Resuelto en S2.29**: los grupos `deleg_*` sin `.cierre.json` se purgan si superan `dias_retencion_sin_cierre` (7) **y** su `pid` del `.meta.json` ya no está vivo (`python -m src.core.retencion_logs --solo-sin-cierre`, seco por defecto) — `docs/bitacora_cline/34_c3_finops_y_purga.md` |
 
 ## Cerrado en S2.24 (encargo 29)
 
@@ -69,6 +73,7 @@ comprobado en el repositorio (no se borran: un backlog vivo que pierde pendiente
 
 ## Cerrado recientemente
 
+- S2.29 · C3 (H-6) y purga de despachos sin cierre (H-12): el cierre espeja el costo real del despacho en `finops_log` (`sistema='agentes'`, candado `finops_claves`, fail-soft) sin doble conteo en `presupuesto.reporte`, y la retención purga grupos sin cierre antiguos y sin proceso vivo (`--solo-sin-cierre`, seco por defecto) → `docs/bitacora_cline/34_c3_finops_y_purga.md`
 - S2.28 · higiene estructural: convención única de pruebas en `src/`, `qa_verificador` sin rutas fijas, `llamar_llm_seguro` con alias, skill de auditoría de secretos en `.cline/skills/` y código muerto fuera (E4/H-16, H-14, H-15) → `docs/bitacora_cline/33_higiene_estructural.md`
 - S2.27 · texto final en el monitor compacto y 7 casos de banco aprobados (R24-R28, T09-T10) → `docs/bitacora_cline/32_compacto_respuesta_y_banco.md`
 - S2.26 · Bloque E2 (H-13): un solo registro de modelos → `docs/bitacora_cline/31_bloque_e2_registro_modelos.md`

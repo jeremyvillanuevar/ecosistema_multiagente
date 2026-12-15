@@ -607,9 +607,19 @@ def _filas_agentes(ruta_ledger):
 
 
 def _filas_finops(ruta_db):
-    """Filas normalizadas de `finops_log` (SQLite en SOLO LECTURA) + estado de la fuente."""
+    """Filas normalizadas de `finops_log` (SQLite en SOLO LECTURA) + estado de la fuente.
+
+    Invariante C3: las filas `sistema='agentes'` son el MISMO dinero que el ledger de agentes (el
+    cierre las espeja), asi que aqui se DESCARTAN y solo se cuentan en
+    `estado["filas_agentes_excluidas"]`: el total del reporte no cambia por tener el espejo.
+    """
     ruta = _DB_DEFAULT if ruta_db is None else Path(ruta_db)
-    estado = {"ruta": str(ruta), "disponible": False, "motivo": None}
+    estado = {
+        "ruta": str(ruta),
+        "disponible": False,
+        "motivo": None,
+        "filas_agentes_excluidas": 0,
+    }
     if not ruta.exists():
         estado["motivo"] = "el archivo no existe"
         return [], estado
@@ -627,19 +637,25 @@ def _filas_finops(ruta_db):
         return [], estado
     finally:
         conexion.close()
-    filas = [
-        {
-            "fecha_lima": _fecha_lima_de_texto(timestamp_lima),
-            "fuente": "finops_log",
-            "sistema": sistema or "finops_log",
-            "sesion": "finops_log",
-            "rol": agente or "desconocido",
-            "modelo": modelo or "desconocido",
-            "costo_usd": round(_a_float(costo_usd) or 0.0, 9),
-        }
-        for timestamp_lima, sistema, agente, modelo, costo_usd in crudas
-    ]
+    filas = []
+    agentes_excluidas = 0
+    for timestamp_lima, sistema, agente, modelo, costo_usd in crudas:
+        if (sistema or "").strip().lower() == "agentes":
+            agentes_excluidas += 1  # ya contada en el ledger de agentes (C3): no se suma dos veces
+            continue
+        filas.append(
+            {
+                "fecha_lima": _fecha_lima_de_texto(timestamp_lima),
+                "fuente": "finops_log",
+                "sistema": sistema or "finops_log",
+                "sesion": "finops_log",
+                "rol": agente or "desconocido",
+                "modelo": modelo or "desconocido",
+                "costo_usd": round(_a_float(costo_usd) or 0.0, 9),
+            }
+        )
     estado["disponible"] = True
+    estado["filas_agentes_excluidas"] = agentes_excluidas
     return filas, estado
 
 
@@ -664,6 +680,8 @@ def reporte(ruta_ledger=None, ruta_db=None, desde=None, hasta=None, ruta_alertas
       de agentes); `finops_log` es su propio grupo.
     - `finops_log`: SQLite abierto con URI `mode=ro` (nunca escribe); `rol` = `agente`.
       Si la base no existe o no se puede leer, el reporte lo dice y sigue.
+      Las filas `sistema='agentes'` (espejo del ledger, C3) se excluyen y se cuentan aparte en
+      `db["filas_agentes_excluidas"]`: el total general NO cambia por tener el espejo.
     - `desde`/`hasta` (YYYY-MM-DD) filtran por `fecha_lima`, ambos inclusive.
     - Las lineas del ledger sin `totalCost` no suman y se cuentan en `sin_costo_registrado`.
     - `ruta_alertas` (nuevo, al final para no romper llamadas): archivo de alertas locales de
@@ -772,6 +790,10 @@ def formatear_reporte(datos) -> str:
     db = datos.get("db") or {}
     if db.get("disponible"):
         lineas.append(f"finops_log: {db.get('ruta')} (leida en solo lectura)")
+        lineas.append(
+            "filas de finops_log con sistema='agentes' ya contadas en el ledger de agentes: "
+            f"{db.get('filas_agentes_excluidas', 0)} (no se suman)"
+        )
     else:
         lineas.append(
             f"finops_log: NO disponible ({db.get('motivo')}); "

@@ -10,6 +10,9 @@ resultado en el ledger para que la idempotencia funcione. Es idempotente: la pri
 Esta separado del lanzamiento porque el cierre llega DESPUES (el hijo puede terminar fuera de la
 ventana de espera) y lo consultan tres caminos: el `--detach`, el `--monitor` y la retencion. Lo usan
 `monitor`, `runner` y la fachada `delegacion`.
+
+C3 (H-6): ademas espeja el costo real del despacho en `finops_log` (`sistema='agentes'`), de forma
+fail-soft y sin cambiar el contenido del `deleg_<tag>.cierre.json`.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import json
 import time
 from pathlib import Path
 
-from src.core import presupuesto
+from src.core import archivo_despachos, finops_agentes, presupuesto
 from src.core.eventos import (
     _extras_de_tope,
     _ruta_hermana,
@@ -36,6 +39,43 @@ from src.core.ledger import anotar_despacho, registrar_alerta_procedencia
 from src.core.logging_config import get_logger
 
 logger = get_logger("Delegacion")
+
+
+def _archivar_en_archivo(cierre, ruta_salida):
+    """S2.29b: agrega la linea del despacho a `docs/archivo_despachos.md` (fail-soft).
+
+    Es un efecto lateral del cierre, igual que el espejo de `finops_log`: si el archivo no se
+    puede escribir, se avisa con `logger.warning` y el cierre sigue con su resultado intacto.
+    """
+    try:
+        return archivo_despachos.registrar_cierre(cierre, ruta_salida)
+    except Exception as exc:  # noqa: BLE001 - fail-soft: el archivo nunca tumba un cierre
+        logger.warning(
+            f"No se pudo archivar el despacho '{cierre.get('clave')}' en "
+            f"docs/archivo_despachos.md: {exc}"
+        )
+        return None
+
+
+def _registrar_en_finops(cierre, metricas):
+    """C3: espeja el costo del despacho en finops_log (sistema='agentes'). Fail-soft.
+
+    Es un efecto lateral del cierre: no anade campos al `cierre` ni cambia el orden de escritura
+    del `.cierre.json`. Si no hay costo (o la base falla), `finops_agentes` devuelve `None` y el
+    cierre continua igual.
+    """
+    costo = cierre.get("costo_usd")
+    if costo is None:
+        costo = cierre.get("totalCost")
+    datos = metricas or {}
+    return finops_agentes.registrar_costo_despacho(
+        clave=cierre.get("clave"),
+        agente=cierre.get("agent_id"),
+        modelo=cierre.get("modelo_cline") or cierre.get("modelo_declarado") or "desconocido",
+        tokens_in=datos.get("inputTokens"),
+        tokens_out=datos.get("outputTokens"),
+        costo_usd=costo,
+    )
 
 
 def _procedencia_del_cierre(ruta_salida, meta):
@@ -94,7 +134,9 @@ def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
         meta["clave"], Path(meta["panel"]), estado="detenido_por_tope",
         extra={**cierre, "verificado": False},
     )
+    _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
     return cierre
 
 
@@ -144,7 +186,9 @@ def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
         meta["clave"], Path(meta["panel"]), estado="detenido_por_iteraciones",
         extra={**cierre, "verificado": False},
     )
+    _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
     return cierre
 
 
@@ -282,7 +326,9 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
         "verificado": verificado,
         **metricas,
     }
+    _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
     return cierre
 
 

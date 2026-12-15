@@ -12,19 +12,27 @@ Diseno (dos capas, cada una con su propia garantia):
     2. Retencion de artefactos de despacho (`deleg_*`) y de los backups `*.log.N`: este
        modulo. `planificar()` es PURO (no toca el disco) y `aplicar()` es la unica funcion
        que borra, y solo con el opt-in explicito de la CLI (`--aplicar`).
+    3. Paso semantico antes de borrar (S2.29c, `src.core.lecciones_purga`): con `--aplicar` se
+       piden lecciones por version del changelog ANTES de purgar; si el modelo falla o el costo
+       supera el tope, `--aplicar` ABORTA sin borrar nada (fail-closed). `--solo-lecciones`
+       genera solo las lecciones, sin purgar; en seco (sin `--aplicar`) solo se estima el costo.
 
 Reglas duras (fail-closed: ante la duda, CONSERVAR):
     - Nunca se toca `logs/evals/` (banco de evaluacion) ni ningun `.jsonl`
       (`delegacion_idempotencia.jsonl` = idempotencia + costo por flujo para `presupuesto`;
       `model_provenance.jsonl` = auditoria de modelos; `deleg_jeremy_retry_ledger.jsonl`).
       El reporte FinOps y el tope de costo leen SOLO el ledger JSONL, nunca `deleg_*`.
-    - Nunca se toca un despacho EN CURSO: un grupo `deleg_<tag>.*` solo es purgable si tiene
-      `deleg_<tag>.cierre.json` (lo escribe `delegacion.cerrar_despacho`).
+    - Nunca se toca un despacho EN CURSO: un grupo `deleg_<tag>.*` SIN
+      `deleg_<tag>.cierre.json` solo se purga si ademas es viejo (mas de
+      `dias_retencion_sin_cierre` dias) y su `pid` del `.meta.json` ya NO esta vivo. Un grupo sin
+      cierre con proceso vivo, dentro de la retencion o con un archivo ilegible se conserva.
     - Solo se purga lo que casa con la ALLOWLIST (`deleg_<tag>.<sufijo>` y `<nombre>.log.<N>`).
       Todo lo demas (radar_*, db, fixtures) se conserva y se informa como tal.
     - La antiguedad se mide con el archivo MAS NUEVO del grupo (conservador) y por `mtime`.
 
-Solo stdlib. `ahora` es inyectable: las pruebas son hermeticas (`tmp_path`, sin red).
+Solo stdlib (el `pid_vivo` por defecto se importa de `src.core.presupuesto` dentro de la funcion,
+para que este modulo siga siendo independiente al importarse). `ahora` y `pid_vivo` son
+inyectables: las pruebas son hermeticas (`tmp_path`, sin red y sin procesos reales).
 """
 
 from __future__ import annotations
@@ -61,6 +69,8 @@ _PATRON_DELEG = re.compile(
 _PATRON_LOG_ROTADO = re.compile(r"^(?P<base>[A-Za-z0-9_.-]+\.log)\.(?P<indice>\d+)$")
 
 _DIAS_DELEG_DEFAULT = 7.0
+# H-12 (C3): retencion de los grupos `deleg_<tag>.*` que se quedaron SIN `cierre.json`.
+_DIAS_SIN_CIERRE_DEFAULT = 7.0
 _MAX_GRUPOS_DEFAULT = 25
 _MAX_MB_DEFAULT = 10.0
 _BACKUPS_LOG_DEFAULT = 4
@@ -116,6 +126,9 @@ def _parametros(config=None) -> dict:
     cfg = cargar_config() if config is None else config
     return {
         "dias_deleg": max(0.0, _numero(cfg.get("dias_retencion_deleg"), _DIAS_DELEG_DEFAULT)),
+        "dias_sin_cierre": max(
+            0.0, _numero(cfg.get("dias_retencion_sin_cierre"), _DIAS_SIN_CIERRE_DEFAULT)
+        ),
         "max_grupos": _entero(cfg.get("max_grupos_deleg"), _MAX_GRUPOS_DEFAULT),
         "max_bytes": int(max(0.0, _numero(cfg.get("max_mb_deleg"), _MAX_MB_DEFAULT)) * 1024 * 1024),
         "backups_log": _entero(cfg.get("backups_ecosistema_log"), _BACKUPS_LOG_DEFAULT),
@@ -173,7 +186,11 @@ def _motivo_conservar_siempre(ruta: Path) -> str | None:
 
 
 def _plan_grupos_deleg(grupos, ahora: float, params: dict) -> list[Accion]:
-    """Acciones para los grupos `deleg_<tag>.*` (nunca un despacho en curso)."""
+    """Acciones para los grupos `deleg_<tag>.*` CERRADOS (nunca un despacho en curso).
+
+    Los grupos SIN `cierre.json` no se deciden aqui: los lleva `_plan_grupos_sin_cierre` (regla
+    de antiguedad + proceso vivo). Un archivo, una sola accion.
+    """
     acciones: list[Accion] = []
     cerrados: list[tuple[str, list[Path], float, int]] = []  # tag, rutas, antiguedad, bytes
 
@@ -190,10 +207,7 @@ def _plan_grupos_deleg(grupos, ahora: float, params: dict) -> list[Accion]:
             continue
         total = sum(dato[0] for dato in medidas.values())
         if "cierre.json" not in archivos:
-            motivo = f"despacho en curso o sin cierre (falta deleg_{tag}.cierre.json): no se toca"
-            for ruta in rutas:
-                acciones.append(Accion(ruta, TIPO_CONSERVAR, motivo, medidas[ruta][0]))
-            continue
+            continue  # sin cierre: lo decide `_plan_grupos_sin_cierre`
         # Conservador: la antiguedad del grupo es la del archivo MAS NUEVO.
         antiguedad = ahora - max(dato[1] for dato in medidas.values())
         cerrados.append((tag, rutas, antiguedad, total))
@@ -244,6 +258,77 @@ def _plan_grupos_deleg(grupos, ahora: float, params: dict) -> list[Accion]:
     return acciones
 
 
+def _pid_de_meta(ruta_meta):
+    """(se_pudo_leer, pid) del `deleg_<tag>.meta.json`.
+
+    Sin `.meta.json` (despachos antiguos, anteriores a que existiera) => `(True, None)`: no hay
+    pid, no hay proceso que proteger. Un meta ilegible => `(False, None)`: ante la duda se conserva.
+    """
+    if ruta_meta is None:
+        return True, None
+    try:
+        meta = json.loads(ruta_meta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False, None
+    if not isinstance(meta, dict):
+        return False, None
+    return True, meta.get("pid")
+
+
+def _plan_grupos_sin_cierre(grupos, ahora: float, params: dict, pid_vivo) -> list[Accion]:
+    """Acciones para los grupos `deleg_<tag>.*` SIN `cierre.json` (H-12: basura vs despacho vivo).
+
+    La invariante que se protege es «nunca un despacho EN CURSO», no «nunca un grupo sin cierre»:
+    un grupo sin cierre se purga solo si NO tiene proceso vivo (`pid` del `.meta.json`, inyectable)
+    y supera `dias_sin_cierre` de antiguedad. Sin meta no hay pid; con meta ilegible se conserva.
+    """
+    acciones: list[Accion] = []
+    for tag in sorted(grupos):
+        archivos = grupos[tag]
+        if "cierre.json" in archivos:
+            continue  # grupo cerrado: lo decide `_plan_grupos_deleg`
+        rutas = sorted(archivos.values(), key=lambda p: p.name)
+        medidas = {ruta: _datos_archivo(ruta) for ruta in rutas}
+        if any(dato is None for dato in medidas.values()):
+            for ruta in rutas:
+                tam = medidas[ruta][0] if medidas[ruta] else 0
+                acciones.append(
+                    Accion(ruta, TIPO_CONSERVAR, "no se pudo leer el archivo: se conserva", tam)
+                )
+            continue
+        legible, pid = _pid_de_meta(archivos.get("meta.json"))
+        if not legible:
+            for ruta in rutas:
+                acciones.append(
+                    Accion(
+                        ruta,
+                        TIPO_CONSERVAR,
+                        f"no se pudo leer deleg_{tag}.meta.json: se conserva",
+                        medidas[ruta][0],
+                    )
+                )
+            continue
+        vivo = bool(pid_vivo(pid)) if pid is not None else False
+        # Conservador: la antiguedad del grupo es la del archivo MAS NUEVO.
+        antiguedad = ahora - max(dato[1] for dato in medidas.values())
+        dias = antiguedad / _SEGUNDOS_POR_DIA
+        if vivo:
+            tipo = TIPO_CONSERVAR
+            motivo = f"despacho en curso (pid {pid} vivo)"
+        elif antiguedad > params["dias_sin_cierre"] * _SEGUNDOS_POR_DIA:
+            tipo = TIPO_PURGAR
+            motivo = (
+                f"grupo sin cierre con {dias:.1f} dias de antiguedad "
+                f"(> {params['dias_sin_cierre']:g} dias) y sin proceso vivo"
+            )
+        else:
+            tipo = TIPO_CONSERVAR
+            motivo = f"grupo sin cierre dentro de la retencion ({dias:.1f} dias)"
+        for ruta in rutas:
+            acciones.append(Accion(ruta, tipo, motivo, medidas[ruta][0]))
+    return acciones
+
+
 def _plan_logs_rotados(rotados, params: dict) -> list[Accion]:
     """Acciones para `<nombre>.log.N`: se conservan los N backups MAS NUEVOS (indice menor)."""
     acciones: list[Accion] = []
@@ -273,15 +358,32 @@ def _plan_logs_rotados(rotados, params: dict) -> list[Accion]:
     return acciones
 
 
-def planificar(directorio=None, ahora=None, config=None) -> dict:
+def planificar(
+    directorio=None,
+    ahora=None,
+    config=None,
+    solo_sin_cierre=False,
+    pid_vivo=None,
+) -> dict:
     """Plan de retencion SIN tocar el disco (dry-run por construccion).
 
-    Devuelve `{directorio, ahora, parametros, acciones, resumen, error}`. `acciones` incluye
-    tambien los archivos que se CONSERVAN y por que: el plan es auditable.
+    Devuelve `{directorio, ahora, parametros, acciones, resumen, solo_sin_cierre, error}`.
+    `acciones` incluye tambien los archivos que se CONSERVAN y por que: el plan es auditable.
+
+    - `solo_sin_cierre=True`: SOLO la regla de grupos sin cierre antiguos puede marcar `purgar`;
+      todo lo demas se emite como `conservar` con el motivo del modo (asi `--aplicar
+      --solo-sin-cierre` no activa el resto de la politica).
+    - `pid_vivo` (inyectable, por defecto `presupuesto.pid_vivo`) decide si un despacho sin cierre
+      sigue vivo: con proceso vivo NUNCA se purga.
     """
     base = Path(directorio) if directorio is not None else _LOGS_DEFAULT
     params = _parametros(config)
     ahora = time.time() if ahora is None else float(ahora)
+    if pid_vivo is None:
+        from src.core.presupuesto import pid_vivo as pid_vivo_por_defecto
+
+        pid_vivo = pid_vivo_por_defecto
+    solo_sin_cierre = bool(solo_sin_cierre)
     acciones: list[Accion] = []
 
     if not base.is_dir():
@@ -289,6 +391,7 @@ def planificar(directorio=None, ahora=None, config=None) -> dict:
             "directorio": str(base),
             "ahora": ahora,
             "parametros": params,
+            "solo_sin_cierre": solo_sin_cierre,
             "acciones": [],
             "resumen": {
                 "archivos": 0,
@@ -297,22 +400,30 @@ def planificar(directorio=None, ahora=None, config=None) -> dict:
                 "conservados": 0,
                 "bytes_conservados": 0,
                 "grupos_sin_cierre": 0,
+                "purgables_sin_cierre": 0,
             },
             "error": "el directorio no existe",
         }
 
     grupos, rotados, otros = _inventariar(base)
-    acciones += _plan_grupos_deleg(grupos, ahora, params)
-    acciones += _plan_logs_rotados(rotados, params)
-    # Grupos sin cierre: despachos en curso (o interrumpidos sin cerrar). NUNCA se tocan; se
-    # informan aparte para que su tamano no se confunda con espacio recuperable.
-    sin_cierre = sum(1 for archivos in grupos.values() if "cierre.json" not in archivos)
+    sin_cierre = _plan_grupos_sin_cierre(grupos, ahora, params, pid_vivo)
+    generales = _plan_grupos_deleg(grupos, ahora, params) + _plan_logs_rotados(rotados, params)
+    # Grupos sin cierre: se informan aparte (antes eran intocables; ahora deciden por la regla).
+    grupos_sin_cierre = sum(1 for archivos in grupos.values() if "cierre.json" not in archivos)
 
     for ruta in otros:
         datos = _datos_archivo(ruta)
         tam = datos[0] if datos else 0
         motivo = _motivo_conservar_siempre(ruta) or "no es un artefacto de despacho ni un backup .log.N"
-        acciones.append(Accion(ruta, TIPO_CONSERVAR, motivo, tam))
+        generales.append(Accion(ruta, TIPO_CONSERVAR, motivo, tam))
+
+    if solo_sin_cierre:
+        motivo_modo = "modo --solo-sin-cierre: fuera de esta regla"
+        acciones = sin_cierre + [
+            Accion(accion.ruta, TIPO_CONSERVAR, motivo_modo, accion.bytes) for accion in generales
+        ]
+    else:
+        acciones = generales + sin_cierre
 
     acciones.sort(key=lambda accion: (accion.tipo != TIPO_PURGAR, accion.ruta.name))
     purgables = [accion for accion in acciones if accion.tipo == TIPO_PURGAR]
@@ -321,6 +432,7 @@ def planificar(directorio=None, ahora=None, config=None) -> dict:
         "directorio": str(base),
         "ahora": ahora,
         "parametros": params,
+        "solo_sin_cierre": solo_sin_cierre,
         "acciones": acciones,
         "resumen": {
             "archivos": len(acciones),
@@ -328,7 +440,10 @@ def planificar(directorio=None, ahora=None, config=None) -> dict:
             "bytes_purgables": sum(accion.bytes for accion in purgables),
             "conservados": len(conservados),
             "bytes_conservados": sum(accion.bytes for accion in conservados),
-            "grupos_sin_cierre": sin_cierre,
+            "grupos_sin_cierre": grupos_sin_cierre,
+            "purgables_sin_cierre": sum(
+                1 for accion in sin_cierre if accion.tipo == TIPO_PURGAR
+            ),
         },
         "error": None,
     }
@@ -418,8 +533,16 @@ def formatear_plan(plan, aplicado=None) -> str:
             f"({_mb(resumen['bytes_conservados'])})"
         ),
         (
-            f"Grupos de despacho sin cierre (en curso o interrumpidos): "
-            f"{resumen.get('grupos_sin_cierre', 0)} - no se tocan"
+            "Modo: {} | grupos de despacho sin cierre: {} | purgables por la regla de "
+            "sin cierre: {}".format(
+                "solo-sin-cierre" if plan.get("solo_sin_cierre") else "completo",
+                resumen.get("grupos_sin_cierre", 0),
+                resumen.get("purgables_sin_cierre", 0),
+            )
+        ),
+        (
+            "Grupos sin cierre: se purgan solo si superan {} dias SIN proceso vivo "
+            "(un despacho en curso no se toca)".format(f"{parametros['dias_sin_cierre']:g}")
         ),
         "",
     ]
@@ -447,12 +570,13 @@ def formatear_plan(plan, aplicado=None) -> str:
     return "\n".join(lineas)
 
 
-def _plan_json(plan, aplicado=None) -> str:
-    """Version JSON del plan (para bitacora / reporte FinOps)."""
+def _plan_json(plan, aplicado=None, lecciones=None) -> str:
+    """Version JSON del plan (para bitacora / reporte FinOps), con el paso semantico."""
     datos = {
         "directorio": plan["directorio"],
         "ahora": plan["ahora"],
         "parametros": plan["parametros"],
+        "solo_sin_cierre": bool(plan.get("solo_sin_cierre")),
         "resumen": plan["resumen"],
         "error": plan.get("error"),
         "acciones": [
@@ -465,6 +589,7 @@ def _plan_json(plan, aplicado=None) -> str:
             for accion in plan["acciones"]
         ],
         "aplicado": aplicado,
+        "lecciones": lecciones,
     }
     return json.dumps(datos, ensure_ascii=False, indent=2)
 
@@ -500,12 +625,52 @@ def _main(argv=None) -> int:
     parser.add_argument("--ahora", metavar="AAAA-MM-DD", default=None, help="Fecha de referencia")
     parser.add_argument("--config", metavar="RUTA", default=None, help="JSON de parametros de retencion")
     parser.add_argument("--json", action="store_true", help="Salida JSON")
+    parser.add_argument(
+        "--solo-sin-cierre",
+        action="store_true",
+        help="planea/aplica SOLO la regla de grupos sin cierre antiguos y sin proceso vivo",
+    )
+    parser.add_argument(
+        "--solo-lecciones",
+        action="store_true",
+        help=(
+            "genera SOLO las lecciones semanticas (una llamada al modelo por version) y no borra "
+            "nada; sin esta bandera, --aplicar escribe las lecciones ANTES de purgar"
+        ),
+    )
     args = parser.parse_args(argv)
 
+    from src.core import lecciones_purga
+
     ahora = _fecha_a_epoch(args.ahora) if args.ahora else None
-    plan = planificar(args.dir, ahora=ahora, config=cargar_config(args.config) if args.config else None)
+    config = cargar_config(args.config) if args.config else None
+    plan = planificar(
+        args.dir,
+        ahora=ahora,
+        config=config,
+        solo_sin_cierre=args.solo_sin_cierre,
+    )
+    # Paso semantico (S2.29c): en seco solo estima; con --aplicar/--solo-lecciones escribe las
+    # lecciones ANTES de borrar y, si falla o se pasa del tope, ABORTA (fail-closed).
+    lecciones = lecciones_purga.generar_lecciones(
+        plan,
+        aplicar=bool(args.aplicar or args.solo_lecciones),
+        config=config,
+        ahora=ahora,
+    )
+    if lecciones.get("error") and (args.aplicar or args.solo_lecciones):
+        if args.json:
+            print(_plan_json(plan, None, lecciones))
+        else:
+            print(formatear_plan(plan))
+            print(lecciones_purga.formatear_lecciones(lecciones))
+        return 1
     aplicado = aplicar(plan, args.dir) if args.aplicar else None
-    print(_plan_json(plan, aplicado) if args.json else formatear_plan(plan, aplicado))
+    if args.json:
+        print(_plan_json(plan, aplicado, lecciones))
+    else:
+        print(formatear_plan(plan, aplicado))
+        print(lecciones_purga.formatear_lecciones(lecciones))
     return 1 if plan.get("error") else 0
 
 

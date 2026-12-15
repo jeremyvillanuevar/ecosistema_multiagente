@@ -1,0 +1,99 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-15
+tema: Archivo de despachos por version
+resumen: Una seccion por version del changelog, con una linea por despacho cerrado (fecha de Lima, rol, modelo, costo/tokens y respuesta redactada).
+---
+
+# Archivo de despachos por version
+
+Registro automatico (S2.29b). Una seccion por entrada de version del changelog
+(`shared/ESTADO_PROYECTO.md`), con el mismo nombre y el mismo orden; cada seccion lleva un ancla
+estable (`#s2-11`, `#s2-29`, ...). Debajo, una linea por despacho cerrado: fecha y hora de Lima,
+rol, modelo, costo/tokens y la respuesta final en 1-2 lineas, redactada y truncada a ~200
+caracteres. Los despachos de genealogia se registran como `[omitido: contenido genealogico]`.
+
+La version vigente se fija en `src/core/config_archivo_despachos.json` (`version_vigente`) y el
+cierre de cada encargo la actualiza (`.cline/rules/flujo_autonomo.md`, paso de cierre). Cada
+cierre de despacho agrega su linea y actualiza `Corridas` en el changelog: **este archivo cambia
+en cada cierre y entra en el commit de cierre del encargo**.
+
+Antes de purgar un despacho, `retencion_logs --aplicar` escribe aqui un parrafo por version bajo
+«### Lecciones (IA, revisar)»: es una inferencia de un modelo a partir de un extracto limpio de
+las corridas (errores, cortes, reintentos y respuesta final), no una verificacion. La genealogia
+no se envia al modelo. Los despachos anteriores al primer cierre S2.x viven en la seccion `MVP`.
+
+<a id="mvp"></a>
+## MVP (etapa anterior a S2.11)
+
+- 2026-12-06 15:50 (Lima) · arquitecto-ecosistema · deepseek/deepseek-v4.1-flash · US$0.069554 · tokens 2560253/16610 · Submission recorded (verified): Completados los dos entregables como rol-arquitecto (gobernanza y estructura). ## PRE-FLIGHT Leí `shared/ontologia_ecosistema.md`, `shared/REGISTRO_ROLES.md` y `shared… <!-- clave=02a053b9771a costo=0.069553720 -->
+- 2026-12-06 16:09 (Lima) · arquitecto-ecosistema · deepseek/deepseek-v4.1-flash · US$0.005933 · tokens 86480/3751 · Submission recorded (verified): ## Tarea El usuario preguntó si puede subir todo su proyecto a GitHub y qué necesitaría hacer. Actué como `rol-arquitecto` (agente terminal, sin re-delegación), audité… <!-- clave=1e330ead7a15 costo=0.005933232 -->
+- 2026-12-06 15:05 (Lima) · no registrado · google/gemini-3.5-flash-lite · US$0.011973 · tokens 67209/909 · [omitido: contenido genealogico] <!-- clave=38f586ccf56d costo=0.011972560 -->
+- 2026-12-06 15:35 (Lima) · arquitecto-ecosistema · deepseek/deepseek-v4.1-flash · US$0.044774 · tokens 782537/6038 · Submission recorded (verified): DICTAMEN (rol-arquitecto) — sesión session_*** EVIDENCIA (session_***.messages.json, 2002 líneas): - Consulta: "cambia todos los modelos a que usen deep seek 4.1 flash… <!-- clave=5ad6286d996a costo=0.044773553 -->
+- 2026-12-06 15:40 (Lima) · arquitecto-ecosistema · deepseek/deepseek-v4.1-flash · US$0.034659 · tokens 1450377/10847 · Submission recorded (verified): Corregí, como rol-arquitecto, los hallazgos del dictamen `src/core/docs/DICTAMEN_ENRUTAMIENTO_session_***.md`. Dos entregables: ## 1. Brecha de cobertura del SSOT (enr… <!-- clave=9567dcbde92b costo=0.034658775 -->
+- 2026-12-06 15:15 (Lima) · no registrado · anthropic/claude-sonnet-5.5 · US$0.863118 · tokens 1105084/23217 · This request requires more credits, or fewer max_tokens. You requested up to 38400 tokens, but can only afford 36979. To increase, visit https://openrouter.ai/workspaces/default/keys/*** and adjust t… <!-- clave=abaf85b1f7e5 costo=0.863117800 -->
+- 2026-12-06 16:02 (Lima) · arquitecto-ecosistema · deepseek/deepseek-v4.1-flash · US$0.052184 · tokens 2744258/16436 · Submission recorded (verified): ## Tarea completada (rol-arquitecto) Evalué el sistema multiagente completo e investigué el multiplexer, entregando dos documentos nuevos. ### Entregables (creados y v… <!-- clave=be46c1a1ee27 costo=0.052183962 -->
+- 2026-12-06 14:57 (Lima) · consulta-genealogia · google/gemini-3.5-flash-lite · US$0.007648 · tokens 61891/971 · [omitido: contenido genealogico] <!-- clave=jeremy costo=0.007647620 -->
+
+### Lecciones (IA, revisar)
+
+<!-- lecciones claves=02a053b9771a,1e330ead7a15,5ad6286d996a,9567dcbde92b,abaf85b1f7e5,be46c1a1ee27 -->
+_Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto de las corridas; no esta verificada: revisala antes de confiar en ella._ En estas corridas se evidenció un patrón de fallos en comandos de PowerShell (rutas con barras invertidas, expresiones de búsqueda y operaciones de git) que obligaron a reintentar varias veces hasta completar los entregables. La causa probable fue el escapado y la sintaxis de las consultas, no el razonamiento del agente. Además, una corrida con rol no registrado terminó en error por límite de créditos: se solicitaron más tokens de los disponibles. Las demás finalizaron con envío verificado tras los reintentos.
+
+<a id="s2-11"></a>
+## S2.11 Reanudación y aislamiento del hijo
+
+<a id="s2-12"></a>
+## S2.12 Radar etapa 1 en DeepSeek
+
+<a id="s2-13"></a>
+## S2.13 Curador JSON y notificador
+
+<a id="s2-14"></a>
+## S2.14 Notificador sin duplicados
+
+<a id="s2-15"></a>
+## S2.15 Compuertas de seguridad (Bloque A)
+
+<a id="s2-16"></a>
+## S2.16 Índice de documentos
+
+<a id="s2-17"></a>
+## S2.17 Documentación vigente
+
+<a id="s2-18"></a>
+## S2.18 Banco de evaluación con juez
+
+<a id="s2-19"></a>
+## S2.19 Bloque B del ruteo (H-3)
+
+<a id="s2-20"></a>
+## S2.20 Procedencia real desde `run_result.model`
+
+<a id="s2-21"></a>
+## S2.21 Tope de costo ejecutable y reporte FinOps unificado
+
+<a id="s2-22"></a>
+## S2.22 Lanzador de sesión raíz, monitor de espera larga y topes por rol
+
+<a id="s2-23"></a>
+## S2.23 Bloque D (gobernanza y documentación)
+
+<a id="s2-24"></a>
+## S2.24 Esperas baratas, push desacoplado, FinOps por sesión, log sin ruido y 3 casos de banco
+
+<a id="s2-25"></a>
+## S2.25 Bloque E1: `delegacion.py` partido en módulos con fachada CLI
+
+<a id="s2-26"></a>
+## S2.26 Bloque E2: un solo registro de modelos
+
+<a id="s2-27"></a>
+## S2.27 Texto final en el monitor compacto y 7 casos de banco
+
+<a id="s2-28"></a>
+## S2.28 Higiene estructural (E4/H-16, H-14, H-15)
+
+<a id="s2-29"></a>
+## S2.29 Costos de agentes en `finops_log` (C3) y purga segura de despachos sin cierre
