@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import delegacion
+from src.core import delegacion, presupuesto
 from src.core.delegacion import (
     DelegacionBloqueadaError,
     buscar_evento_done,
@@ -20,16 +20,12 @@ from src.core.delegacion import (
 )
 
 
-class _ProcFalso:
-    """Proceso falso para probar el despacho sin lanzar cline-cli real."""
-
-    returncode = 0
-    stdout = ""
-    stderr = ""
-
-
 class _PopenFalso:
-    """Proceso falso (Popen) para probar el modo detach sin lanzar cline-cli real."""
+    """Proceso falso (Popen) para probar el despacho sin lanzar cline-cli real.
+
+    Sirve al modo `--detach` y al sincrono (S2.21: el sincrono tambien vigila el costo, por lo
+    que ya no usa `subprocess.run`). `expira=True` simula un hijo que no termina en la ventana.
+    """
 
     def __init__(self, returncode=0, expira=False):
         self.pid = 4242
@@ -170,7 +166,7 @@ def test_idempotencia_omite_despacho_repetido(monkeypatch, tmp_path):
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     primero = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert primero.get("omitido") is not True
@@ -201,7 +197,7 @@ def test_idempotencia_expira_por_ttl(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert resultado.get("omitido") is not True  # TTL expirado => se vuelve a despachar
@@ -219,16 +215,13 @@ def test_idempotencia_no_envenena_tras_despacho_fallido(monkeypatch, tmp_path):
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
 
-    class _ProcFallo(_ProcFalso):
-        returncode = 1
-
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFallo())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=1))
     fallo = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert fallo["returncode"] == 1
     assert not panel.exists()  # un despacho fallido no se registra
 
     # El reintento NO se omite (no hay entrada "completado").
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
     reintento = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert reintento.get("omitido") is not True
     assert panel.exists()  # ahora si: exito => registrado (dedupe)
@@ -264,11 +257,16 @@ def test_lanzar_agente_rol_detach_completado(monkeypatch, tmp_path):
     assert resultado["detached"] is True
     assert resultado["returncode"] == 0
     assert resultado["pid"] == 4242
-    # H4: el proceso falso no escribio ningun agent_event con `model` => procedencia UNKNOWN
-    # => NO se anota completado (fail-closed) y el reintento NO se omite.
+    # H4/S2.20: el proceso falso no escribio el modelo en ninguna fuente => procedencia UNKNOWN.
+    # Ya NO se marca MATCH ni se presenta como verificado, pero SI se anota en el ledger como
+    # "completado_no_verificado" (la idempotencia funciona y el estado dice la verdad).
     assert resultado["cierre"]["procedencia"] == "UNKNOWN"
-    assert resultado["completado"] is False
-    assert not panel.exists()
+    assert resultado["cierre"]["estado"] == "completado_no_verificado"
+    assert resultado["cierre"]["verificado"] is False
+    assert resultado["completado"] is True
+    ultimo = json.loads(panel.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert ultimo["estado"] == "completado_no_verificado"
+    assert ultimo["procedencia"] == "UNKNOWN" and ultimo["verificado"] is False
 
 
 def test_lanzar_agente_rol_detach_sigue_en_segundo_plano(monkeypatch, tmp_path):
@@ -311,7 +309,7 @@ def test_forzar_despacha_aunque_el_ledger_marque_reciente(monkeypatch, tmp_path)
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
     _ledger_reciente(panel)
 
     def no_consultar(*a, **k):
@@ -526,18 +524,28 @@ _MODELO_GENEALOGIA = "deepseek/deepseek-v4.1-flash"  # el declarado en el SSOT p
 _FIXTURE_REAL = Path(__file__).resolve().parent / "fixtures" / "deleg_real_muestra.jsonl"
 
 
-def _linea_run_result(finish="completed", usage=None, iterations=28, duration=178288):
-    """`run_result` con la forma REAL de cline-cli 3.0.76: NO trae campo `model`."""
+def _linea_run_result(finish="completed", usage=None, iterations=28, duration=178288, modelo=None):
+    """`run_result` con la forma REAL de cline-cli 3.0.76.
+
+    Desde 14-dic el `run_result` trae el modelo como objeto de PRIMER nivel (`modelo=(id, provider)`);
+    con `modelo=None` se reproduce la forma antigua, que NO traia `model`.
+    """
     if usage is None:
         usage = {
             "inputTokens": 2744258, "outputTokens": 16436, "cacheReadTokens": 2612864,
             "cacheWriteTokens": 0, "totalCost": 0.05218,
         }
-    return json.dumps({
+    evento = {
         "ts": "2026-12-06T00:00:04.000Z", "type": "run_result", "finishReason": finish,
         "iterations": iterations, "usage": usage, "aggregateUsage": usage,
         "durationMs": duration, "text": "listo",
-    })
+    }
+    if modelo is not None:
+        id_modelo, provider = modelo
+        evento["model"] = {"id": id_modelo, "provider": provider}
+        if provider is None:
+            evento["model"].pop("provider")
+    return json.dumps(evento)
 
 
 def _linea_agent_event_modelo(id_modelo=_MODELO_GENEALOGIA, provider="openrouter"):
@@ -580,7 +588,7 @@ def test_n4_detach_escribe_meta_para_poder_cerrar_despues(monkeypatch, tmp_path)
 def test_n4_monitor_cierra_el_ciclo_y_registra_metricas_en_el_ledger(monkeypatch, tmp_path):
     panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
     assert _estados(panel)[-1] == "lanzado"
-    # log con la forma real (incluye una linea corrupta): modelo en un agent_event, run_result sin model
+    # log con la forma ANTIGUA (incluye una linea corrupta): modelo en un agent_event, run_result sin model
     salida.write_text(_FIXTURE_REAL.read_text(encoding="utf-8"), encoding="utf-8")
 
     res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
@@ -588,6 +596,8 @@ def test_n4_monitor_cierra_el_ciclo_y_registra_metricas_en_el_ledger(monkeypatch
     assert res["completado"] is True
     assert cierre["estado"] == "completado"
     assert cierre["procedencia"] == "MATCH"
+    assert cierre["origen_procedencia"] == "agent_event"  # compatibilidad con salidas antiguas
+    assert cierre["verificado"] is True
     assert cierre["modelo_cline"] == _MODELO_GENEALOGIA
     assert cierre["provider_cline"] == "openrouter"
     assert (cierre["inputTokens"], cierre["cacheReadTokens"], cierre["outputTokens"]) == (2744258, 2612864, 16436)
@@ -599,6 +609,7 @@ def test_n4_monitor_cierra_el_ciclo_y_registra_metricas_en_el_ledger(monkeypatch
     assert linea["estado"] == "completado"
     assert linea["totalCost"] == 0.05218 and linea["tasaCache"] == 0.9521
     assert linea["procedencia"] == "MATCH" and linea["agent_id"] == "consulta-genealogia"
+    assert linea["verificado"] is True and linea["origen_procedencia"] == "agent_event"
 
     n = len(_estados(panel))
     monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)  # idempotente
@@ -656,13 +667,69 @@ def test_n4_hijo_fallido_no_se_marca_completado(monkeypatch, tmp_path):
     assert _estados(panel)[-1] == "lanzado"
 
 
-def test_n4_sin_modelo_en_ningun_agent_event_es_unknown_y_no_completa(monkeypatch, tmp_path):
+def test_n4_sin_modelo_en_ninguna_fuente_es_completado_no_verificado(monkeypatch, tmp_path):
     panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
     salida.write_text(_linea_done() + "\n" + _linea_run_result() + "\n", encoding="utf-8")  # run_result sin model
     res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
     assert res["cierre"]["procedencia"] == "UNKNOWN"
+    assert res["cierre"]["estado"] == "completado_no_verificado"
+    assert res["cierre"]["verificado"] is False
+    # SI se anota en el ledger (idempotencia) pero NUNCA como MATCH ni como verificado.
+    assert res["completado"] is True
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "completado_no_verificado"
+    assert linea["procedencia"] == "UNKNOWN" and linea["verificado"] is False
+    assert all(json.loads(x)["procedencia"] != "MATCH" for x in panel.read_text(encoding="utf-8").strip().splitlines() if "procedencia" in x)
+
+
+# --- S2.20: el modelo de la forma ACTUAL viene en el `run_result` (primer nivel) ---
+
+
+def test_s220_run_result_con_el_modelo_del_rol_es_match_y_anota_completado(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_done() + "\n" + _linea_run_result(modelo=(_MODELO_GENEALOGIA, "openrouter")) + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    cierre = res["cierre"]
+    assert (cierre["procedencia"], cierre["origen_procedencia"]) == ("MATCH", "run_result")
+    assert (cierre["estado"], cierre["verificado"]) == ("completado", True)
+    assert cierre["modelo_cline"] == _MODELO_GENEALOGIA
+    assert cierre["provider_cline"] == "openrouter"
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "completado"
+    assert linea["procedencia"] == "MATCH" and linea["origen_procedencia"] == "run_result"
+    assert linea["verificado"] is True
+    assert res["completado"] is True
+
+
+def test_s220_run_result_con_modelo_distinto_es_mismatch_y_no_anota_completado(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_done() + "\n" + _linea_run_result(modelo=("anthropic/claude-haiku-5.5", "openrouter")) + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["procedencia"] == "MISMATCH"
     assert res["cierre"]["estado"] == "procedencia_rechazada"
     assert res["completado"] is False
+    assert _estados(panel)[-1] == "lanzado"  # no se registro como completado
+
+
+def test_s220_run_result_manda_sobre_un_agent_event_antiguo(monkeypatch, tmp_path):
+    # Si conviven las dos fuentes, gana el `run_result` (el mas reciente y fiable): un MISMATCH
+    # en el run_result NO se tapa con un agent_event que coincida.
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_agent_event_modelo() + "\n" + _linea_done() + "\n"
+        + _linea_run_result(modelo=("anthropic/claude-haiku-5.5", "openrouter")) + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["procedencia"] == "MISMATCH"
+    assert res["cierre"]["origen_procedencia"] == "run_result"
+    assert res["cierre"]["estado"] == "procedencia_rechazada"
     assert _estados(panel)[-1] == "lanzado"
 
 
@@ -747,7 +814,7 @@ def test_alias_e_id_del_ssot_comparten_la_clave_de_idempotencia(monkeypatch, tmp
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol("rol-aula", "misma tarea", dry_run=False)
     assert resultado["agent_id"] == "programador"
@@ -832,3 +899,221 @@ def test_main_devuelve_3_cuando_el_despacho_se_omite(monkeypatch, tmp_path, caps
     assert rc == 3
     assert "AVISO: despacho omitido por idempotencia" in capturado.err
     assert json.loads(capturado.out)["omitido"] is True
+
+
+# --- S2.21 (H-5/H-6): tope de costo EJECUTABLE por despacho y por flujo ---
+
+
+def _usage_de(agent_id, total):
+    """Evento `usage` con la forma real de cline-cli (totalCost acumulado por agentId)."""
+    return json.dumps(
+        {
+            "ts": "t",
+            "type": "agent_event",
+            "event": {"type": "usage", "cost": total, "totalCost": total, "agentId": agent_id},
+        }
+    )
+
+
+def _ledger_con_gasto(panel, flujo, costo):
+    """Ledger con una corrida previa del flujo que ya consumio `costo`."""
+    panel.write_text(
+        json.dumps(
+            {
+                "clave": "previa",
+                "ts": time.time(),
+                "estado": "completado",
+                "flujo": flujo,
+                "agent_id": "programador",
+                "totalCost": costo,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def _preparar_tope(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    return panel
+
+
+def _no_lanzar(*_a, **_k):
+    raise AssertionError("con el presupuesto agotado NO debe lanzarse ningun proceso")
+
+
+def test_flujo_agotado_bloquea_el_despacho_sin_lanzar_nada(monkeypatch, tmp_path):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    _ledger_con_gasto(panel, "flujo-1", 0.05)  # ya gasto el tope del flujo
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _no_lanzar)
+
+    resultado = lanzar_agente_rol(
+        "consulta-genealogia", "consulta", dry_run=False, detach=True, flujo="flujo-1"
+    )
+    assert resultado["bloqueado_por_presupuesto"] is True
+    assert resultado["flujo"] == "flujo-1"
+    assert resultado["completado"] is False
+    assert "flujo-1" in resultado["motivo"]
+
+
+def test_main_devuelve_4_cuando_el_flujo_agoto_el_presupuesto(monkeypatch, tmp_path, capsys):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    _ledger_con_gasto(panel, "flujo-1", 0.05)
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _no_lanzar)
+
+    rc = delegacion._main(["--agent", "programador", "--task", "x", "--flujo", "flujo-1"])
+    capturado = capsys.readouterr()
+    assert rc == 4
+    assert json.loads(capturado.out)["bloqueado_por_presupuesto"] is True
+    assert "bloqueado por presupuesto" in capturado.err
+
+
+def test_tope_efectivo_del_despacho_es_el_saldo_del_flujo(monkeypatch, tmp_path):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    _ledger_con_gasto(panel, "flujo-1", 0.02)  # saldo = 0.05 - 0.02 = 0.03
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
+
+    resultado = lanzar_agente_rol(
+        "consulta-genealogia", "consulta", dry_run=False, detach=True, espera=1, flujo="flujo-1"
+    )
+    salida = Path(resultado["salida"])
+    meta = json.loads(salida.with_name(salida.name.replace(".out.json", ".meta.json")).read_text(encoding="utf-8"))
+    assert meta["tope_usd"] == pytest.approx(0.03)
+    assert meta["flujo"] == "flujo-1"
+
+
+def test_la_linea_lanzada_guarda_el_flujo_y_el_tope(monkeypatch, tmp_path):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
+
+    lanzar_agente_rol(
+        "consulta-genealogia", "consulta", dry_run=False, detach=True, espera=0.2,
+        flujo="flujo-1", tope_usd=0.02,
+    )
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "lanzado"
+    assert linea["flujo"] == "flujo-1"
+    assert linea["tope_usd"] == pytest.approx(0.02)
+
+
+def test_cierre_detenido_por_tope_anota_el_ledger_aunque_no_haya_run_result(monkeypatch, tmp_path):
+    panel, salida, _clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    # El hijo alcanzo a emitir `usage` (0.06 > tope 0.05) y el vigilante dejo el marcador.
+    salida.write_text(_usage_de("agent_x", 0.06) + "\n", encoding="utf-8")
+    presupuesto.detener_por_tope(salida, 4242, 0.06, 0.05, detener=lambda _pid: True)
+
+    cierre = delegacion.cerrar_despacho(salida)
+
+    assert cierre["estado"] == "detenido_por_tope"
+    assert cierre["verificado"] is False
+    assert cierre["totalCost"] == pytest.approx(0.06)
+    assert cierre["costo_usd"] == pytest.approx(0.06)
+    assert cierre["tope_usd"] == pytest.approx(0.05)
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "detenido_por_tope"
+    assert linea["agent_id"] == "consulta-genealogia"
+    assert linea["totalCost"] == pytest.approx(0.06)
+
+    # Idempotente: el cierre queda cacheado y no se vuelve a anotar.
+    n = len(_estados(panel))
+    assert delegacion.cerrar_despacho(salida)["estado"] == "detenido_por_tope"
+    assert len(_estados(panel)) == n
+
+
+def test_monitor_devuelve_detenido_por_tope_cuando_hay_marcador(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_usage_de("agent_x", 0.06) + "\n", encoding="utf-8")
+    presupuesto.detener_por_tope(salida, 4242, 0.06, 0.05, detener=lambda _pid: True)
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+
+    assert res["completado"] is False
+    assert res["estado"] == "detenido_por_tope"
+    assert res["cierre"]["estado"] == "detenido_por_tope"
+    assert res["costo_usd"] == pytest.approx(0.06)
+
+
+def test_monitor_detiene_si_el_costo_supera_el_tope_aunque_no_haya_marcador(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_usage_de("agent_x", 0.06) + "\n", encoding="utf-8")
+    detenidos = []
+    monkeypatch.setattr("src.core.presupuesto.detener_proceso", lambda pid: detenidos.append(pid) or True)
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+
+    assert res["estado"] == "detenido_por_tope"
+    assert detenidos == [4242]
+    assert presupuesto.ruta_marcador(salida).exists()
+
+
+def test_monitor_cierra_completado_si_el_hijo_termina_por_debajo_del_tope(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_usage_de("agent_x", 0.01) + "\n" + _linea_done() + "\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "src.core.presupuesto.detener_proceso",
+        lambda _pid: pytest.fail("no debe detener un despacho que termino dentro del tope"),
+    )
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+
+    assert res["completado"] is True
+    # Sin `run_result` con modelo la procedencia es UNKNOWN: se cierra como no verificado.
+    assert res["estado"] == "completado_no_verificado"
+    assert not presupuesto.ruta_marcador(salida).exists()
+
+
+# --- S2.21b (24c): la via sincrona no deja hijos huerfanos al vencer el timeout ---
+
+
+class _PopenHuerfano:
+    """Hijo falso que solo termina cuando `detener_proceso` lo marca como detenido.
+
+    Reproduce la regresion de 9c84b36: `_esperar_hijo` devuelve `_SIGUE_CORRIENDO` y el hijo
+    sigue vivo; si la via sincrona no lo detiene, queda huerfano escribiendo en `tmp`.
+    """
+
+    def __init__(self):
+        self.pid = 7777
+        self.returncode = None
+        self.detenido = False
+
+    def wait(self, timeout=None):
+        if not self.detenido:
+            raise subprocess.TimeoutExpired(cmd="cline-cli", timeout=timeout)
+        self.returncode = -9
+        return self.returncode
+
+
+def test_sincrono_vencido_detiene_el_arbol_y_no_anota_completado(monkeypatch, tmp_path, caplog):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    proc = _PopenHuerfano()
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: proc)
+    detenidos = []
+
+    def detener(pid):
+        detenidos.append(pid)
+        proc.detenido = True
+        return True
+
+    monkeypatch.setattr("src.core.presupuesto.detener_proceso", detener)
+
+    with caplog.at_level("ERROR"):
+        resultado = lanzar_agente_rol(
+            "consulta-genealogia", "consulta larga sincrona", dry_run=False, timeout=1
+        )
+
+    # Se detuvo el ARBOL una sola vez, con el pid del hijo (no queda huerfano).
+    assert detenidos == [7777]
+    assert resultado["timeout"] is True
+    assert resultado["estado"] == "detenido_por_timeout"
+    assert isinstance(resultado["returncode"], int)
+    assert resultado["returncode"] == -9
+    assert "timeout" in caplog.text
+    # El ledger NO registra `completado`: un despacho cortado no envenena la idempotencia.
+    estados = _estados(panel) if panel.exists() else []
+    assert "completado" not in estados
+

@@ -94,10 +94,12 @@ def _buscar_clave_modelo(obj) -> dict | None:
 def extraer_modelo_agent_event(evento) -> tuple[str, str | None] | None:
     """(model.id, model.provider) del PRIMER objeto `model` dentro de un `agent_event`; None si no hay.
 
-    Forma real observada en los logs de cline-cli 3.0.76 (9-dic): `run_result` NO trae modelo;
-    el modelo aparece UNA vez, dentro de un `agent_event`, como objeto
-    `{"id": "deepseek/deepseek-v4.1-flash", "provider": "openrouter", "info": {...}}`.
-    El subtipo exacto del evento no esta identificado: por eso la busqueda es recursiva.
+    Compatibilidad con salidas ANTIGUAS de cline-cli (<= 3.0.7x, 9-dic): ahi el modelo aparecia
+    dentro de un `agent_event` como `{"id": "...", "provider": "...", "info": {...}}` y el subtipo
+    exacto del evento no estaba identificado, por eso la busqueda es recursiva.
+
+    En las salidas ACTUALES (14-dic) ningun `agent_event` trae `model`: el modelo viene en el
+    `run_result` de primer nivel (ver `extraer_modelo_run_result`).
     """
     if not isinstance(evento, dict) or evento.get("type") != "agent_event":
         return None
@@ -109,6 +111,31 @@ def extraer_modelo_agent_event(evento) -> tuple[str, str | None] | None:
     return modelo["id"].strip(), provider
 
 
+def extraer_modelo_run_result(obj) -> tuple[str, str | None] | None:
+    """(model.id, model.provider) del `run_result` de un despacho; None si no lo trae.
+
+    Forma real observada en los logs de cline-cli 3.0.76 (14-dic): el cierre del proceso trae el
+    modelo como objeto de PRIMER nivel:
+    `{"type": "run_result", "finishReason": "completed", ..., "model": {"id": "...", "provider": "..."}}`.
+    No hay busqueda recursiva: el campo es de primer nivel (o no esta).
+
+    Limite honesto: es lo que cline-cli INFORMA haber usado (mismo nivel de confianza que el
+    `agent_event` anterior); no prueba que endpoint del proveedor respondio ni que modelo hay
+    detras de un `@preset`.
+    """
+    if not isinstance(obj, dict) or obj.get("type") != "run_result":
+        return None
+    modelo = obj.get("model")
+    if not isinstance(modelo, dict):
+        return None
+    id_modelo = modelo.get("id")
+    if not isinstance(id_modelo, str) or not id_modelo.strip():
+        return None
+    provider = modelo.get("provider")
+    provider = provider.strip() if isinstance(provider, str) and provider.strip() else None
+    return id_modelo.strip(), provider
+
+
 def modelo_coincide(real: str, declarado: str, provider: str | None = None) -> bool:
     """Igualdad exacta (sin mayusculas), tolerando solo el prefijo `<provider>/` en el real."""
     r, d = real.strip().casefold(), declarado.strip().casefold()
@@ -118,9 +145,14 @@ def modelo_coincide(real: str, declarado: str, provider: str | None = None) -> b
     return bool(p) and r == f"{p}/{d}"
 
 
-def verificar_procedencia_evento(rol: str, modelo_evento: tuple[str, str | None] | None) -> Procedencia:
+def verificar_procedencia_evento(
+    rol: str, modelo_evento: tuple[str, str | None] | None, origen: str = "agent_event"
+) -> Procedencia:
     """Procedencia de lo que Cline PIDIO: compara el modelo/provider DECLARADO del rol (SSOT) con
-    el objeto `model` que Cline registro en un `agent_event` (`model.id` y `model.provider`).
+    el objeto `model` que Cline registro en su salida (`model.id` y `model.provider`).
+
+    `origen` dice de DONDE salio ese objeto y se guarda en `Procedencia.origen`:
+    `"run_result"` (cierre del proceso; fuente actual) o `"agent_event"` (salidas antiguas).
 
     - No aparece (o aparece sin `provider`) => UNKNOWN, ok=False. No se asume MATCH.
     - `model.id` o `model.provider` distinto del declarado => MISMATCH, ok=False.
@@ -133,7 +165,7 @@ def verificar_procedencia_evento(rol: str, modelo_evento: tuple[str, str | None]
         return Procedencia(
             rol=rol, modelo_declarado=None, modelo_real="", provider_declarado=None,
             provider_real=None, prioridad=None, veredicto=VEREDICTO_DESCONOCIDO, ok=False,
-            ts=datetime.now(UTC).isoformat(), origen="agent_event",
+            ts=datetime.now(UTC).isoformat(), origen=origen,
         )
     prov_dec, mod_dec, prio = declarado
     if modelo_evento is None or modelo_evento[1] is None:
@@ -141,7 +173,7 @@ def verificar_procedencia_evento(rol: str, modelo_evento: tuple[str, str | None]
         return Procedencia(
             rol=rol, modelo_declarado=mod_dec, modelo_real=id_real, provider_declarado=prov_dec,
             provider_real=None, prioridad=prio, veredicto=VEREDICTO_UNKNOWN, ok=False,
-            ts=datetime.now(UTC).isoformat(), origen="agent_event",
+            ts=datetime.now(UTC).isoformat(), origen=origen,
         )
     id_real, prov_real = modelo_evento
     ok = modelo_coincide(id_real, mod_dec, prov_dec) and prov_real.casefold() == prov_dec.casefold()
@@ -149,7 +181,7 @@ def verificar_procedencia_evento(rol: str, modelo_evento: tuple[str, str | None]
         rol=rol, modelo_declarado=mod_dec, modelo_real=id_real, provider_declarado=prov_dec,
         provider_real=prov_real, prioridad=prio,
         veredicto=VEREDICTO_MATCH if ok else VEREDICTO_MISMATCH, ok=ok,
-        ts=datetime.now(UTC).isoformat(), origen="agent_event",
+        ts=datetime.now(UTC).isoformat(), origen=origen,
     )
 
 

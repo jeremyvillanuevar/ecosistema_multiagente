@@ -3,15 +3,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
+from src.core import presupuesto
 from src.core.auditoria import log_execution
 from src.core.consola import habilitar_utf8
 from src.core.gate_modelos import (
     extraer_modelo_agent_event,
+    extraer_modelo_run_result,
     registrar_procedencia,
     verificar_procedencia,
     verificar_procedencia_evento,
@@ -90,6 +94,10 @@ IDEMPOTENCIA_TTL_SEGUNDOS = 300
 # bloquea duplicados solo mientras corre. Asi un despacho INTERRUMPIDO no envenena el
 # ledger 300s (fallo observado: "timeout del shell + despacho omitido").
 IDEMPOTENCIA_EN_VUELO_SEGUNDOS = 90
+
+# Estados de cierre que cuentan como despacho COMPLETADO (y por tanto anotado en el ledger):
+# procedencia verificada (MATCH) o exito sin fuente de modelo (UNKNOWN -> no verificado).
+ESTADOS_COMPLETADOS = ("completado", "completado_no_verificado")
 
 # Directorio de salida de despachos en segundo plano (override por env para tests).
 _ENV_LOGS_DIR = "ECOSISTEMA_DELEGATION_LOGS_DIR"
@@ -319,12 +327,87 @@ def _leer_si_existe(ruta, limite: int = 20000) -> str:
         return ""
 
 
-def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera):
+# --- Tope de costo EJECUTABLE por despacho (S2.21, H-5) ---
+# cline-cli 3.0.76 no tiene flag de tope: se hace cumplir desde FUERA. El vigilante (proceso
+# aparte, `presupuesto vigilar`) y la espera del despacho comprueban el `totalCost` acumulado
+# contra el tope y detienen el arbol del hijo. El marcador `deleg_<tag>.tope.json` los hace
+# idempotentes entre si (solo el primero mata).
+_SIGUE_CORRIENDO = object()
+
+
+def _supera_tope(ruta_salida, tope_usd, pid) -> bool:
+    """True si el costo acumulado ya supera el tope (deja el marcador y detiene el arbol)."""
+    if tope_usd is None:
+        return False
+    if presupuesto.ruta_marcador(ruta_salida).exists():
+        return True
+    costo = presupuesto.costo_acumulado(ruta_salida)
+    if costo <= tope_usd:
+        return False
+    logger.warning(f"Tope de costo superado: US$ {costo:.6f} > US$ {tope_usd:.6f} (pid={pid})")
+    presupuesto.detener_por_tope(
+        ruta_salida, pid, costo, tope_usd, detener=presupuesto.detener_proceso
+    )
+    return True
+
+
+def _esperar_hijo(proc, ruta_salida, tope_usd, espera, intervalo=2.0):
+    """Espera al hijo en tramos de `intervalo`, comprobando el costo contra el tope.
+
+    `espera` falsy = sin limite (modo sincrono): bloquea hasta que el hijo termine.
+    Devuelve el returncode, o `_SIGUE_CORRIENDO` si vencio la ventana (o no murio tras el tope).
+    """
+    inicio = time.monotonic()
+    while True:
+        restante = None if not espera else espera - (time.monotonic() - inicio)
+        if restante is not None and restante <= 0:
+            return _SIGUE_CORRIENDO
+        try:
+            return proc.wait(timeout=intervalo if restante is None else min(intervalo, restante))
+        except subprocess.TimeoutExpired:
+            if _supera_tope(ruta_salida, tope_usd, proc.pid):
+                try:
+                    return proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    return _SIGUE_CORRIENDO
+            time.sleep(0.05)  # solo relevante con procesos falsos (wait real ya espero)
+
+
+def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad):
+    """Lanza `python -m src.core.presupuesto vigilar` en segundo plano (muere con el hijo)."""
+    cmd = [
+        sys.executable, "-m", "src.core.presupuesto", "vigilar",
+        "--salida", str(ruta_salida),
+        "--pid", str(pid),
+        "--tope", str(tope_usd),
+        "--intervalo", str(presupuesto.intervalo_vigilancia()),
+    ]
+    try:
+        return subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=entorno_hijo(profundidad),
+            cwd=str(_ROOT),
+        )
+    except OSError as exc:  # el tope se sigue vigilando desde la espera del despacho
+        logger.warning(f"No se pudo lanzar el vigilante de presupuesto: {exc}")
+        return None
+
+
+def _despachar_en_segundo_plano(
+    agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, tope_usd=None, flujo=None
+):
     """Lanza el hijo con salida a archivo y espera hasta `espera` segundos.
 
     - Si el hijo termina dentro de la ventana => resultado normal (rc + salida).
     - Si no => se deja corriendo y se devuelve `pid` + rutas para consultarlo.
       Se anota el despacho como "lanzado" (bloqueo corto; no impide reintentos).
+
+    Tope de costo (S2.21): `meta.json` guarda `tope_usd` y `flujo`; tras lanzar el hijo se lanza
+    el vigilante (`presupuesto vigilar`) y la espera comprueba el costo acumulado en cada vuelta
+    (doble seguro, idempotente con el marcador `deleg_<tag>.tope.json`).
 
     Motivo: el shell del orquestador mata los comandos a ~30s; un despacho que invoca
     `cline-cli` (trabajo multi-paso) puede exceder ese limite. Asi no se pierde.
@@ -337,8 +420,9 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
 
     fo = open(out_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
     fe = open(err_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
-    # Un reintento reutiliza el mismo tag: borra el cierre de la corrida anterior.
+    # Un reintento reutiliza el mismo tag: borra el cierre y el marcador de tope anteriores.
     _ruta_hermana(out_path, "cierre").unlink(missing_ok=True)
+    _ruta_hermana(out_path, "tope").unlink(missing_ok=True)
     proc = subprocess.Popen(
         cmd,
         stdout=fo,
@@ -359,17 +443,23 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
                     "panel": str(panel),
                     "pid": proc.pid,
                     "ts": time.time(),
+                    "tope_usd": tope_usd,
+                    "flujo": flujo,
                 },
                 ensure_ascii=False,
             ),
             encoding="utf-8",
         )
-    try:
-        rc = proc.wait(timeout=espera) if espera else proc.wait()
-    except subprocess.TimeoutExpired:
+    if tope_usd is not None:
+        _lanzar_vigilante(out_path, proc.pid, tope_usd, profundidad)
+    rc = _esperar_hijo(proc, out_path, tope_usd, espera, intervalo=presupuesto.intervalo_vigilancia())
+    if rc is _SIGUE_CORRIENDO:
         # El hijo sigue corriendo: NO se cierran fo/fe (el hijo heredo los handles).
         if clave is not None:
-            anotar_despacho(clave, panel, estado="lanzado")
+            extra = {"tope_usd": tope_usd}
+            if flujo:
+                extra["flujo"] = flujo
+            anotar_despacho(clave, panel, estado="lanzado", extra=extra)
         logger.info(
             f"Despacho '{agent_id}' sigue en segundo plano (pid={proc.pid}, salida={out_path.name})"
         )
@@ -384,6 +474,8 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
             "salida": str(out_path),
             "error": str(err_path),
             "clave": clave,
+            "tope_usd": tope_usd,
+            "flujo": flujo,
         }
 
     fo.close()
@@ -391,7 +483,8 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
     if rc != 0:
         logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | error={err_path.name}")
     # Idempotencia: SOLO se marca COMPLETADO si el despacho tuvo exito y la procedencia real
-    # (el objeto `model` de un agent_event) no contradice el modelo declarado. Ver cerrar_despacho.
+    # (el objeto `model` del `run_result` o, en salidas antiguas, de un agent_event) no
+    # contradice el modelo declarado. Ver cerrar_despacho.
     cierre = cerrar_despacho(out_path, returncode=rc) if clave is not None else None
     return {
         "cierre": cierre,
@@ -401,12 +494,14 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
         "prioridad": prioridad,
         "detached": True,
         # True solo si el proceso termino con rc=0 Y el cierre no rechazo la procedencia.
-        "completado": rc == 0 and (cierre is None or cierre["estado"] == "completado"),
+        "completado": rc == 0 and (cierre is None or cierre["estado"] in ESTADOS_COMPLETADOS),
         "returncode": rc,
         "pid": proc.pid,
         "salida": str(out_path),
         "error": str(err_path),
         "clave": clave,
+        "tope_usd": tope_usd,
+        "flujo": flujo,
         "stdout": _leer_si_existe(out_path),
         "stderr": _leer_si_existe(err_path),
     }
@@ -480,15 +575,27 @@ def buscar_run_result(ruta_salida):
     return ultimo
 
 
-def buscar_modelo_agent_event(ruta_salida):
-    """(model.id, model.provider) del PRIMER `agent_event` que contenga un objeto `model` con `id`.
+def buscar_modelo_despacho(ruta_salida):
+    """Modelo que Cline registro en la salida del despacho: `((model.id, model.provider), origen)`.
 
-    `run_result` NO trae modelo (forma real de cline-cli 3.0.76). Tolerante a lineas corruptas.
+    Orden de busqueda (el mas fiable primero):
+      1. el ULTIMO `run_result` que traiga `model` (origen `"run_result"`; forma actual 14-dic);
+      2. si no hay, el PRIMER `agent_event` con `model` (origen `"agent_event"`; salidas antiguas).
+
+    None si ninguna fuente trae el modelo (=> procedencia UNKNOWN, nunca se asume MATCH).
+    Tolerante a lineas corruptas del JSONL.
     """
+    run_result = None
+    for obj in _iterar_eventos_jsonl(ruta_salida):
+        if isinstance(obj, dict) and obj.get("type") == "run_result" and obj.get("model") is not None:
+            run_result = obj  # se queda con el ULTIMO run_result que traiga modelo
+    hallado = extraer_modelo_run_result(run_result) if run_result is not None else None
+    if hallado is not None:
+        return hallado, "run_result"
     for obj in _iterar_eventos_jsonl(ruta_salida):
         hallado = extraer_modelo_agent_event(obj)
         if hallado is not None:
-            return hallado
+            return hallado, "agent_event"
     return None
 
 
@@ -538,17 +645,79 @@ def _ruta_hermana(ruta_salida, sufijo):
     return Path(ruta_salida).with_name(f"deleg_{tag}.{sufijo}.json")
 
 
+def _extras_de_tope(meta) -> dict:
+    """Campos de tope/flujo que acompanan a las lineas del ledger y al cierre (si los hay)."""
+    extra = {}
+    if meta.get("flujo") is not None:
+        extra["flujo"] = meta["flujo"]
+    if meta.get("tope_usd") is not None:
+        extra["tope_usd"] = meta["tope_usd"]
+    return extra
+
+
+def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
+    """Cierre de un despacho DETENIDO por tope: estado `detenido_por_tope` y costo real.
+
+    Se anota en el ledger aunque NO haya `run_result` (el hijo fue matado a mitad): el costo
+    sale de los eventos `usage` ya emitidos (`costo_acumulado`), con el del marcador como respaldo.
+    La logica de procedencia de la tarea 24 no cambia: se calcula igual, solo cambia el estado.
+    """
+    try:
+        marcador = json.loads(ruta_tope.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        marcador = {}
+    costo = presupuesto.costo_acumulado(ruta_salida)
+    if costo <= 0:
+        costo = float(marcador.get("costo_usd") or 0.0)
+    modelo_despacho = buscar_modelo_despacho(ruta_salida)
+    modelo_evento, origen = modelo_despacho if modelo_despacho is not None else (None, "desconocido")
+    proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
+    registrar_procedencia(proc)
+    metricas = extraer_metricas(buscar_run_result(ruta_salida))
+    metricas["totalCost"] = round(float(costo), 9)
+    extras = _extras_de_tope(meta)
+    cierre = {
+        "estado": "detenido_por_tope",
+        "agent_id": meta["agent_id"],
+        "clave": meta["clave"],
+        **extras,
+        "costo_usd": round(float(costo), 9),
+        "modelo_declarado": proc.modelo_declarado,
+        "modelo_cline": proc.modelo_real or None,
+        "provider_cline": proc.provider_real,
+        "procedencia": proc.veredicto,
+        "origen_procedencia": proc.origen,
+        "verificado": False,
+        **metricas,
+    }
+    logger.warning(
+        f"Despacho '{meta['agent_id']}' DETENIDO por tope: US$ {costo:.6f} "
+        f"(tope {marcador.get('tope_usd', meta.get('tope_usd'))})"
+    )
+    anotar_despacho(
+        meta["clave"], Path(meta["panel"]), estado="detenido_por_tope",
+        extra={**cierre, "verificado": False},
+    )
+    ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    return cierre
+
+
 def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj=None):
     """Cierra el ciclo de un despacho en segundo plano (N4), valida la procedencia (H4) y
     registra las metricas de uso/costo en el ledger.
 
     - Lee `deleg_<tag>.meta.json` (escrito al lanzar). Sin meta (despacho antiguo) => None.
-    - `run_result` llega DESPUES de `done`, y el modelo esta en un `agent_event` (no en run_result):
-      espera hasta `gracia` segundos a que esten ambos, salvo que se sepa que el proceso ya termino.
+    - `run_result` llega DESPUES de `done` y es el que trae `model` (y `usage`): espera hasta
+      `gracia` segundos a que aparezca, salvo que se sepa que el proceso ya termino.
+      La fuente del modelo la decide `buscar_modelo_despacho` (run_result; agent_event de respaldo).
     - Exito: returncode == 0 si se conoce; si no, run_result.finishReason == "completed"
       (o, sin run_result, done.reason == "completed").
-    - Procedencia (model.id y model.provider del agent_event vs SSOT):
-      MISMATCH o UNKNOWN (no aparece) => NO se anota completado (estado "procedencia_rechazada").
+    - Procedencia (model.id y model.provider informados por Cline vs SSOT):
+      * MATCH + exito   => "completado" (ledger con verificado=true y origen_procedencia);
+      * MISMATCH        => "procedencia_rechazada" (NO se anota completado);
+      * UNKNOWN + exito => "completado_no_verificado": SI se anota en el ledger (la idempotencia
+        funciona) con procedencia UNKNOWN y verificado=false, y se avisa con `logger.warning`.
+        Nunca se presenta como MATCH.
     - Ledger: la linea "completado" lleva ademas las metricas de `extraer_metricas` y la procedencia.
     - Idempotente: la primera llamada escribe `deleg_<tag>.cierre.json` y las siguientes lo devuelven.
     """
@@ -565,17 +734,23 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
             pass  # cierre corrupto: se recalcula
     meta = json.loads(ruta_meta.read_text(encoding="utf-8"))
 
+    # Tope de costo (S2.21): si el vigilante dejo el marcador, el cierre es "detenido_por_tope"
+    # aunque no haya `run_result` (el hijo fue matado). Idempotente via `deleg_<tag>.cierre.json`.
+    ruta_tope = _ruta_hermana(ruta_salida, "tope")
+    if ruta_tope is not None and ruta_tope.exists():
+        return _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope)
+
     inicio = reloj()
     run_result = buscar_run_result(ruta_salida)
-    modelo_evento = buscar_modelo_agent_event(ruta_salida)
+    modelo_despacho = buscar_modelo_despacho(ruta_salida)
     # `done` llega ANTES que `run_result`: se espera (hasta `gracia`) a que aparezca `run_result`
-    # (trae `usage`) salvo que se sepa que el proceso ya termino.
+    # (trae `usage` y `model`) salvo que se sepa que el proceso ya termino.
     while reloj() - inicio < gracia:
         if returncode is not None or run_result is not None:
             break  # el proceso ya termino: no llegara nada mas
         dormir(0.2)
         run_result = buscar_run_result(ruta_salida)
-        modelo_evento = buscar_modelo_agent_event(ruta_salida)
+        modelo_despacho = buscar_modelo_despacho(ruta_salida)
 
     if returncode is not None:
         exito = returncode == 0
@@ -585,40 +760,87 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
         done = buscar_evento_done(ruta_salida)
         exito = done is not None and done.get("reason") == "completed"
 
-    proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento)
+    modelo_evento, origen = modelo_despacho if modelo_despacho is not None else (None, "desconocido")
+    proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
     registrar_procedencia(proc)
     metricas = extraer_metricas(run_result)
-    if proc.veredicto in ("MISMATCH", "UNKNOWN"):
+    extras_tope = _extras_de_tope(meta)
+    procedencia = {
+        "agent_id": meta["agent_id"],
+        "modelo_declarado": proc.modelo_declarado,
+        "modelo_cline": proc.modelo_real or None,
+        "provider_cline": proc.provider_real,
+        "procedencia": proc.veredicto,
+        "origen_procedencia": proc.origen,
+        **metricas,
+        **extras_tope,
+    }
+    if proc.veredicto in ("MISMATCH", "ROL_DESCONOCIDO"):
         estado = "procedencia_rechazada"
+        verificado = False
         logger.error(f"Procedencia rechazada para '{meta['agent_id']}': {proc.veredicto} real={proc.modelo_real!r}")
+    elif proc.veredicto == "UNKNOWN" and exito:
+        # Exito del hijo SIN fuente de modelo: se anota (idempotencia) pero NUNCA como MATCH.
+        estado = "completado_no_verificado"
+        verificado = False
+        logger.warning(
+            f"Despacho '{meta['agent_id']}' completado SIN verificar el modelo "
+            f"(procedencia=UNKNOWN, origen={proc.origen}): declarado={proc.modelo_declarado!r}"
+        )
+        anotar_despacho(
+            meta["clave"], Path(meta["panel"]), estado=estado,
+            extra={**procedencia, "verificado": False},
+        )
     elif exito:
         estado = "completado"
+        verificado = True
         anotar_despacho(
-            meta["clave"], Path(meta["panel"]),
-            extra={
-                "agent_id": meta["agent_id"],
-                "modelo_declarado": proc.modelo_declarado,
-                "modelo_cline": proc.modelo_real or None,
-                "provider_cline": proc.provider_real,
-                "procedencia": proc.veredicto,
-                **metricas,
-            },
+            meta["clave"], Path(meta["panel"]), estado=estado,
+            extra={**procedencia, "verificado": True},
         )
     else:
         estado = "fallido"
+        verificado = False
 
     cierre = {
         "estado": estado,
         "agent_id": meta["agent_id"],
         "clave": meta["clave"],
+        **extras_tope,
         "modelo_declarado": proc.modelo_declarado,
         "modelo_cline": proc.modelo_real or None,
         "provider_cline": proc.provider_real,
         "procedencia": proc.veredicto,
+        "origen_procedencia": proc.origen,
+        "verificado": verificado,
         **metricas,
     }
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
     return cierre
+
+
+def _tope_y_pid_de_meta(ruta_salida):
+    """(tope_usd, pid) del `deleg_<tag>.meta.json` del despacho; (None, None) si no hay meta."""
+    ruta_meta = _ruta_hermana(ruta_salida, "meta")
+    if ruta_meta is None or not ruta_meta.exists():
+        return None, None
+    try:
+        meta = json.loads(ruta_meta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    tope = meta.get("tope_usd")
+    return (float(tope) if isinstance(tope, (int, float)) else None), meta.get("pid")
+
+
+def _resultado_detenido(ruta, clave, dormir, reloj):
+    """Resultado del monitor cuando el despacho fue detenido por tope (cierra y anota el ledger)."""
+    resultado = {"completado": False, "estado": "detenido_por_tope", "salida": str(ruta), "clave": clave}
+    cierre = cerrar_despacho(ruta, dormir=dormir, reloj=reloj)
+    if cierre is not None:
+        resultado["cierre"] = cierre
+        resultado["estado"] = cierre["estado"]
+        resultado["costo_usd"] = cierre.get("costo_usd", cierre.get("totalCost"))
+    return resultado
 
 
 def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, dormir=None, reloj=None):
@@ -629,9 +851,16 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
     del usuario. Aqui la espera ocurre DENTRO de Python, en una sola invocacion.
 
     Devuelve un dict:
-      - completado=True  -> evento `done` presente: incluye `evento` (con `evento.texto`).
-      - completado=False -> `estado` = "en_curso" (aun corre) o "sin_salida" (no existe el
-        archivo todavia): incluye `salida` y `clave` para volver a monitorear.
+      - completado=True  -> evento `done` presente: incluye `evento` (con `evento.texto`). Con
+        `cierre`, True solo si el estado del cierre esta en ESTADOS_COMPLETADOS (procedencia
+        verificada o completado sin verificar).
+      - completado=False -> `estado` = "en_curso" (aun corre), "sin_salida" (no existe el
+        archivo todavia) o "detenido_por_tope": incluye `salida` y `clave` para volver a monitorear.
+
+    Tope de costo (S2.21): en cada vuelta se comprueba el `costo_acumulado` contra el
+    `tope_usd` de `meta.json` (doble seguro con el vigilante; idempotente por el marcador).
+    Si el marcador `deleg_<tag>.tope.json` ya existe, el despacho se cierra como
+    `detenido_por_tope` aunque el `done` haya llegado.
 
     `clave`: clave de idempotencia del despacho (la devuelve el modo --detach). Si no se indica,
     se deriva el tag de la propia RUTA_SALIDA (`deleg_<tag>.out.json`).
@@ -645,8 +874,11 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
     max_espera = max(0.0, float(max_espera))
     intervalo = max(0.05, float(intervalo))
     inicio = reloj()
+    tope_usd, pid = _tope_y_pid_de_meta(ruta)
 
     while True:
+        if presupuesto.ruta_marcador(ruta).exists():
+            return _resultado_detenido(ruta, clave, dormir, reloj)
         evento = buscar_evento_done(ruta)
         if evento is not None:
             resultado = {
@@ -660,8 +892,10 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
             if cierre is not None:
                 resultado["cierre"] = cierre
                 resultado["estado"] = cierre["estado"]
-                resultado["completado"] = cierre["estado"] == "completado"
+                resultado["completado"] = cierre["estado"] in ESTADOS_COMPLETADOS
             return resultado
+        if _supera_tope(ruta, tope_usd, pid):
+            return _resultado_detenido(ruta, clave, dormir, reloj)
         transcurrido = reloj() - inicio
         if transcurrido >= max_espera:
             return {
@@ -676,7 +910,17 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
 
 @log_execution
 def lanzar_agente_rol(
-    agent_id, task, timeout=0, json_output=True, dry_run=False, yolo=True, detach=False, espera=25, forzar=False
+    agent_id,
+    task,
+    timeout=0,
+    json_output=True,
+    dry_run=False,
+    yolo=True,
+    detach=False,
+    espera=25,
+    forzar=False,
+    tope_usd=None,
+    flujo=None,
 ):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
 
@@ -689,6 +933,11 @@ def lanzar_agente_rol(
     si el hijo termina dentro de la ventana se devuelve el resultado normal; si no, se
     devuelve su `pid` + las rutas de salida (`salida`/`error`) para consultarlo. Evita
     que el limite del shell (~30s) mate un despacho de larga duracion (timeout observado).
+
+    Tope de costo (S2.21, H-5): `tope_usd` (default: config `tope_usd_por_despacho`) es el
+    tope de ESTA corrida; `flujo` agrupa varias corridas con un tope acumulado
+    (`tope_usd_por_flujo`). Si el flujo ya gasto su tope, NO se lanza nada y se devuelve
+    `bloqueado_por_presupuesto` (la CLI sale con rc 4). Tope efectivo = min(tope, saldo).
     """
     # Alias legado -> id del SSOT: `--agent rol-aula` y `--agent programador` son
     # el MISMO despacho (misma clave de idempotencia). Antes del cortacircuito y del ledger.
@@ -705,6 +954,28 @@ def lanzar_agente_rol(
             f"Delegacion bloqueada (fail-closed): profundidad {profundidad} >= {MAX_DEPTH}. "
             "Un agente terminal no puede re-delegar."
         )
+
+    # Tope de costo (S2.21, H-5): fail-closed ANTES de lanzar. Sin `--flujo` solo se fija el
+    # tope del despacho; con `--flujo` se comprueba el gasto acumulado del flujo y el tope
+    # efectivo baja al saldo disponible. dry_run no lanza nada: no se comprueba.
+    tope_efectivo = presupuesto.tope_por_despacho() if tope_usd is None else float(tope_usd)
+    if not dry_run and flujo:
+        try:
+            saldo = presupuesto.verificar_presupuesto(flujo, presupuesto.tope_por_flujo(), ruta_ledger())
+        except presupuesto.PresupuestoSobrepasadoError as exc:
+            logger.error(f"Despacho bloqueado por presupuesto: {exc}")
+            return _con_nombre_operativo(
+                {
+                    "agent_id": agent_id,
+                    "bloqueado_por_presupuesto": True,
+                    "flujo": flujo,
+                    "tope_usd": presupuesto.tope_por_flujo(),
+                    "motivo": str(exc),
+                    "completado": False,
+                },
+                agent_id,
+            )
+        tope_efectivo = min(tope_efectivo, saldo)
 
     # Idempotencia: no repetir el MISMO despacho ya COMPLETADO dentro de la ventana TTL.
     # El registro se hace DESPUES de una ejecucion exitosa (mas abajo): un despacho
@@ -749,6 +1020,8 @@ def lanzar_agente_rol(
                 "prioridad": prioridad,
                 "profundidad": profundidad,
                 "dry_run": True,
+                "tope_usd": tope_efectivo,
+                "flujo": flujo,
                 "comando": cmd,
             },
             agent_id,
@@ -758,38 +1031,93 @@ def lanzar_agente_rol(
     if detach:
         return _con_nombre_operativo(
             _despachar_en_segundo_plano(
-                agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera
+                agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera,
+                tope_usd=tope_efectivo, flujo=flujo,
             ),
             agent_id,
         )
 
-    # Via sincrona (legado): bloquea hasta que el hijo termina.
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=(timeout or None),
-        check=False,
-        env=entorno_hijo(profundidad),
-    )
-    if proc.returncode != 0:
-        logger.error(f"Fallo al generar '{agent_id}' | rc={proc.returncode} | stderr={proc.stderr[:500]}")
-    elif clave is not None:
-        # Idempotencia: SOLO se marca COMPLETADO cuando el despacho tuvo exito.
-        # Un despacho interrumpido no se registra => los reintentos no se omiten.
-        anotar_despacho(clave, panel)
-    return _con_nombre_operativo(
-        {
-            "agent_id": agent_id,
-            "provider": provider,
-            "model": model,
-            "returncode": proc.returncode,
-            "stdout": proc.stdout,
-            "stderr": proc.stderr,
-        },
-        agent_id,
-    )
+    # Via sincrona (legado): bloquea hasta que el hijo termina, comprobando el costo contra el
+    # tope en cada vuelta. La salida va a un directorio temporal (el tope se mide sobre el JSONL
+    # incremental, igual que en --detach) que se borra al terminar.
+    tmp = Path(tempfile.mkdtemp(prefix="ecosistema_deleg_sync_"))
+    out_path = tmp / "deleg_sync.out.json"
+    err_path = tmp / "deleg_sync.err.txt"
+    vencido = False
+    try:
+        with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=fo,
+                stderr=fe,
+                stdin=subprocess.DEVNULL,
+                env=entorno_hijo(profundidad),
+                cwd=str(_ROOT),
+            )
+            rc = _esperar_hijo(
+                proc, out_path, tope_efectivo, timeout, intervalo=presupuesto.intervalo_vigilancia()
+            )
+            if rc is _SIGUE_CORRIENDO:
+                # Regresion de 9c84b36: `subprocess.run(timeout=)` mataba al hijo al vencer la
+                # espera; con Popen el hijo seguia vivo y el `finally` borraba su directorio de
+                # salida (huerfano gastando sin tope ni registro). Se detiene el ARBOL antes de
+                # cerrar los handles y de borrar `tmp`.
+                vencido = True
+                presupuesto.detener_proceso(proc.pid)
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    logger.error(
+                        f"Despacho '{agent_id}' no murio 10 s tras detenerlo (pid={proc.pid})"
+                    )
+                rc = proc.returncode if proc.returncode is not None else -1
+        stdout = _leer_si_existe(out_path)
+        stderr = _leer_si_existe(err_path)
+        costo = presupuesto.costo_acumulado(out_path)
+        detenido = presupuesto.ruta_marcador(out_path).exists()
+        extra = {"agent_id": agent_id, "totalCost": costo, "tope_usd": tope_efectivo}
+        if flujo:
+            extra["flujo"] = flujo
+        if vencido:
+            motivo = "tope" if detenido else "timeout"
+            logger.error(
+                f"Despacho '{agent_id}' detenido por {motivo} (sincrono): "
+                f"arbol terminado, rc={rc}, costo US$ {costo:.6f}"
+            )
+        if detenido:
+            logger.error(f"Despacho '{agent_id}' DETENIDO por tope (sincrono): US$ {costo:.6f}")
+            if clave is not None:
+                anotar_despacho(clave, panel, estado="detenido_por_tope", extra=extra)
+        elif vencido:
+            # Hijo interrumpido: NO se anota `completado` en el ledger (un despacho cortado no
+            # debe envenenar la idempotencia; el reintento vuelve a ejecutarse).
+            pass
+        elif rc != 0:
+            logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | stderr={stderr[:500]}")
+        elif clave is not None:
+            # Idempotencia: SOLO se marca COMPLETADO cuando el despacho tuvo exito.
+            # Un despacho interrumpido no se registra => los reintentos no se omiten.
+            anotar_despacho(clave, panel, extra=extra)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    resultado = {
+        "agent_id": agent_id,
+        "provider": provider,
+        "model": model,
+        "returncode": rc,
+        "detenido_por_tope": detenido,
+        "costo_usd": costo,
+        "tope_usd": tope_efectivo,
+        "flujo": flujo,
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+    if detenido:
+        resultado["estado"] = "detenido_por_tope"
+    elif vencido:
+        resultado["timeout"] = True
+        resultado["estado"] = "detenido_por_timeout"
+    return _con_nombre_operativo(resultado, agent_id)
 
 
 # --- Compatibilidad: gateway de delegacion legado ---
@@ -893,6 +1221,19 @@ def _main(argv=None):
         default=None,
         help="Clave de idempotencia del despacho vigilado (la devuelve --detach); si falta, se deriva de RUTA_SALIDA",
     )
+    parser.add_argument(
+        "--tope-usd",
+        type=float,
+        default=None,
+        metavar="USD",
+        help="Tope de costo de ESTE despacho (default: tope_usd_por_despacho de config_presupuesto.json)",
+    )
+    parser.add_argument(
+        "--flujo",
+        default=None,
+        metavar="ID",
+        help="Flujo al que pertenece el despacho: su gasto acumulado no puede superar tope_usd_por_flujo",
+    )
     args = parser.parse_args(argv)
 
     # Modo monitor: NO despacha; vigila una salida ya lanzada y sale en cuanto aparece `done`.
@@ -970,12 +1311,22 @@ def _main(argv=None):
         detach=args.detach,
         espera=args.espera,
         forzar=args.force,
+        tope_usd=args.tope_usd,
+        flujo=args.flujo,
     )
     if decision is not None:
         resultado = {**resultado, "enrutamiento": decision.a_dict()}
         if aviso_fallback:
             resultado["aviso_fallback"] = True
     print(json.dumps(resultado, ensure_ascii=False, indent=2))
+    # Presupuesto agotado (S2.21): no se lanzo nada; rc 4 lo distingue de un fallo del hijo.
+    if resultado.get("bloqueado_por_presupuesto"):
+        print(
+            "AVISO: despacho bloqueado por presupuesto "
+            f"(flujo={resultado.get('flujo')}): {resultado.get('motivo')}",
+            file=sys.stderr,
+        )
+        return 4
     # Despacho omitido por idempotencia: NO es un exito silencioso (antes salia con 0).
     if resultado.get("omitido"):
         print(

@@ -625,3 +625,13 @@ def test_json_del_lanzamiento_ignora_logs_con_llaves_y_usa_el_json_final():
     assert datos["clave"] == "x"
     assert runner._json_del_lanzamiento("sin json") == {}
 
+
+def test_rc_de_cierre_completado_no_verificado_no_es_fallo():
+    """S2.20: exito SIN fuente de modelo (`completado_no_verificado`) no es fallo del caso.
+
+    Antes ese cierre era `procedencia_rechazada`; si el banco lo contara como fallo, todo
+    despacho sin modelo en la salida bajaria el puntaje por un pendiente de observabilidad.
+    """
+    assert runner._rc_de_cierre({"estado": "completado_no_verificado", "procedencia": "UNKNOWN"}, None, 1) == 0
+    assert runner._rc_de_cierre({"estado": "completado", "procedencia": "MATCH"}, None, 1) == 0
+    assert runner._rc_de_cierre({"estado": "fallido"}, None, 0) == 1

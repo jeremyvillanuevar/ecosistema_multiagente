@@ -126,6 +126,8 @@ es `test_ssot_vigente_coincide_con_el_sello_autorizado` (y `candado_ssot --check
 el SSOT cambió por la vía pre-autorizada («séllalo») y el resello lo hace Nexo despachando a
 `arquitecto-ecosistema`.
 
+**Actualización (14-dic-2026):** el SSOT se reselló por la vía documentada (arquitecto-ecosistema despachado, `candado_ssot --sellar`) en el commit `b118871`; `candado_ssot --check` en rc 0. Mergeado a `main` en el PR #5 (`312070e`).
+
 ## Revisión con agy
 
 **revisión agy: omitida por indicación del encargo (cuota).** No se ejecutó `agy` ni

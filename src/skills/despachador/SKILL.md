@@ -50,4 +50,9 @@ Cuando Jeremy te da un archivo de encargo, no exploras el repo: lees solo el enc
 3. Verifica antes de subir: `git log origin/semana2..HEAD`, `git diff --name-only origin/semana2..HEAD` contra la lista «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy.
 4. Sube **solo** con `& scripts\push_semana2.ps1` (verifica rama y auditoría; nunca `--force`). Si algo falla, no subas y reporta.
 
+## Tope de costo (S2.21, ejecutable)
+- Cada despacho lleva tope real: `--tope-usd USD` (default `tope_usd_por_despacho` = 0.05) y `--flujo ID` (gasto acumulado; si el flujo ya lo agotó, la CLI sale **rc 4** y no lanza nada).
+- Si el hijo lo supera, el vigilante lo detiene y el cierre queda `"estado": "detenido_por_tope"` (no `completado`).
+- Reporte FinOps unificado (agentes + `finops_log`): `& .venv\Scripts\python.exe -m src.core.presupuesto reporte [--desde AAAA-MM-DD] [--hasta AAAA-MM-DD] [--json]`.
+
 
