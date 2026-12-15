@@ -2,11 +2,35 @@
 tipo: bitacora
 estado: vigente
 fecha: 2026-12-15
-tema: "S2.28: higiene estructural (H-15 y H-14)"
-resumen: "Encargo 33c (S2.28): H-15 nombres que no mienten (`llamar_llm_seguro` con alias) y H-14 código muerto borrado (`ACCIONES_SISTEMA`, `config_app`, proxies vacíos, fixtures `dummy`)."
+tema: "S2.28: higiene estructural (E4/H-16, H-15 y H-14)"
+resumen: "Encargo 33 (S2.28): convención única de pruebas en src/**/test_*.py (E4/H-16), H-15 nombres que no mienten (llamar_llm_seguro con alias) y H-14 código muerto borrado."
 ---
 
-# Bitácora — Encargo 33c (S2.28): higiene estructural (H-15 y H-14)
+# Bitácora — Encargo 33 (S2.28): higiene estructural (E4/H-16, H-15 y H-14)
+
+Esta bitácora cubre los **dos despachos** del encargo 33: **33b** (E4/H-16, §1b) y **33c**
+(H-15 y H-14, §1 a §7). Las secciones §1–§7 son de 33c; §1b documenta 33b.
+
+## 1b. Alcance E4/H-16 (despacho 33b): convención única de pruebas
+
+**Decisión del arquitecto:** toda prueba vive dentro de `src/`, junto al paquete que prueba, con
+nombre `test_*.py`; **`tests/` desaparece**. Mover la minoría (10 archivos frente a 36) es el menor
+churn y el menor riesgo, y `pytest.ini` deja de declarar dos raíces. Las pruebas de gobernanza del
+repositorio (CI, push, revisor de diff, roles, skills, logging) van a `src/core/`, que es el paquete
+de gobernanza; las de genealogía a `src/systems/genealogia/`.
+
+| Archivo | Qué se hizo |
+| :--- | :--- |
+| `tests/test_{arquitectura_router,ci_config,enrutamiento_real,logging,push_semana2,revisor_agy,roles_operativos,skills_especialista}.py` | `git mv` a `src/core/`; los seis que calculan la raíz con `Path(__file__).resolve().parents[1]` pasan a `parents[2]`. |
+| `tests/test_db_real_guard.py`, `tests/test_transcripcion.py` | `git mv` a `src/systems/genealogia/` (no usan `Path(__file__)`; `conftest` se importa por `pythonpath`). |
+| `pytest.ini` | `testpaths = src` (una sola raíz). |
+| `src/core/qa_verificador.py` | `run_qa_suite()` sin rutas fijas: `ruff check .` y `pytest` con `cwd` = raíz del repo; mismos dos comandos y mismo contrato de código de salida. |
+| `src/core/test_qa_verificador.py` | Nueva `test_e4_qa_suite_no_usa_rutas_fijas_de_tests`: fija los dos comandos exactos (invariante E4). |
+| `src/core/test_ci_config.py` | `testpaths` pasa a `== {"src"}` (misma invariante: `pytest.ini` declara sus raíces; convención nueva). |
+| `.clinerules`, `.cline/skills/python-pytest-ruff/SKILL.md`, `ruff.toml` | La convención documentada en una línea cada uno (el `ruff.toml`, solo el comentario). |
+
+`git mv` conserva historia; la carpeta `tests/` quedó vacía y se borró del disco (nada rastreado).
+
 
 ## 1. Tarea
 
@@ -139,5 +163,114 @@ Ninguna prueba se relajó: dos aserciones se trasladaron al nombre nuevo (misma 
 
 ## 8. Revisión del arquitecto, costos reales y propuestas de banco
 
-_(Sección vacía: la completa el arquitecto.)_
+### 8.1 Revisión (arquitecto-ecosistema, sesión raíz)
+
+Revisado el diff completo de los dos commits (`8b8c3a0` = 33b, `b42e9ec` = 33c) contra el alcance
+del encargo 33. Veredicto: **conforme**. Nada fuera de la lista cerrada; ni SSOT, ni sello, ni
+`.env`, ni `logs/*` reales, ni genealogía real, ni agy.
+
+- **E4/H-16 (33b):** los 10 `git mv` son renombres reales (git los detecta con `-M`), los índices de
+  `Path(__file__)` están corregidos donde hacía falta y no se tocó ningún cuerpo de prueba salvo la
+  aserción de `testpaths` (misma invariante, convención nueva). `qa_verificador` corre el repo
+  completo desde la raíz y conserva el contrato de código de salida; la prueba nueva lo fija.
+- **H-15 (33c):** el alias es asignación de módulo (`llamar_bionic_seguro = llamar_llm_seguro`), no
+  un envoltorio: no hay copia de lógica ni segunda fuente de verdad, y la prueba nueva demuestra
+  `is` + fail-closed. `radar_pycache/` fuera del disco y en `.gitignore`. Los fixtures `dummy`
+  borrados con `git rm` (decisión mía, documentada en el encargo 33c: eran 5 bytes sin consumidor).
+- **H-14 (33c):** los cinco símbolos muertos borrados de definición **y** de la fachada
+  `delegacion.py` (`__all__` incluido), con `git grep` previo documentado en §3. La única prueba
+  eliminada cubría un proxy que solo llamaba a `resolver_modelo_rol`, cuya invariante fail-closed
+  sigue cubierta por otras dos pruebas: **no se perdió cobertura**.
+- **Extra del arquitecto (no del programador):** `shared/RUNBOOK_PUBLICACION_GITHUB.md:24` y
+  `shared/RUNBOOK_REDESPLIEGUE.md:26` listaban `tests/` como carpeta del repo; corregidas a `src/`
+  (drift documental del propio E4).
+
+### 8.2 Verificación del cierre (medida por el arquitecto, no reportada por el hijo)
+
+| Comprobación | Resultado |
+| :--- | :--- |
+| `pytest -q` | **624 passed, 1 skipped** (60,9 s) — igual que la línea base tras 33b, y ≥ 623/1 de partida |
+| `ruff check .` | `All checks passed!` |
+| `python -m src.core.qa_verificador --qa-suite` | exit **0** (sin rutas fijas) |
+| `python -m src.systems.radar.audit_secrets` | `No se encontraron secretos evidentes` (rc 0) |
+| `python -m src.core.candado_ssot --check` | `"ok": true` — *coincide con el sello autorizado* (no se selló) |
+| `python -m src.core.gen_registro_roles --check` | `REGISTRO_ROLES.md OK (coincide con el SSOT)` |
+| `python -m src.core.gen_indice_docs --check` | `INDICE.md OK (54 documentos con ficha, 31 excluidos)` |
+| `python -m src.systems.evals.ejecutar_evals --solo-ruteo` | **28/28** (exactitud 1.000; 1 acierto por fallback; sin misroutes) |
+| `git grep 'tests/'` | solo documentos históricos (bitácoras, auditoría, `EVALUACION_SISTEMA_Y_MULTIPLEXER.md`) |
+| `git grep 'ACCIONES_SISTEMA\|broadcast_mensaje\|enviar_mensaje_agente\|delegar_tarea_run_task\|config_app'` | solo documentos históricos |
+| `git grep 'llamar_bionic_seguro'` | alias en `guardrails_llm.py`, su prueba, y menciones históricas/documentales |
+
+Sobre el «625» del criterio de aceptación de 33c: el cálculo del encargo no descontaba la prueba
+eliminada del proxy borrado; el neto real es **+1 −1 = 0** y se cumple «mismo número o más». La
+observación del hijo (§6) es correcta.
+
+### 8.3 Costos reales e iteraciones
+
+| Sesión | Rol | Encargo | Costo real | Iteraciones | Cierre |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `deleg_5d6f90951e17` | programador | 33b (E4/H-16) | **US$ 0,007709** | 45 | `completado` + MATCH (`8b8c3a0`) |
+| `deleg_0bbf7c554b9d` | programador | 33c (H-15 + H-14) | **US$ 0,035584** | 91 | `completado` + MATCH (`b42e9ec`) |
+| `deleg_78c6be23e9b5` | arquitecto-ecosistema (raíz 1) | 33 | **US$ 0,049100** | 101 / 100 | **cortada** por iteraciones (`detenido_por_iteraciones`) |
+| `deleg_0bca95a8c3f0` | arquitecto-ecosistema (raíz 2) | 33d (cierre) | **US$ ~0,030** (estimada; la fija el ledger, tope 0,08) | ~35 / 60 | este commit + push |
+
+- Flujo `backlog-f1`: **US$ 0,043293** de programador contra un tope de 0,13 ⇒ **33 %**.
+- Raíces: **US$ 0,0491 + ~0,030 ≈ 0,079** para los dos intentos de cierre (el corte se pagó dos veces;
+  la causa fue la revisión documento a documento de la sesión 1, no el código).
+- Tasa de caché del hijo largo: 97,5 % (`0bbf7c554b9d`), 96,5 % (`5d6f90951e17`).
+- Cero rondas de corrección en los dos despachos: ambos cerraron con la suite en verde a la primera.
+
+### 8.4 Propuestas de casos de banco (pendientes de aprobación de Nexo; no se agregaron)
+
+1. **B-E4-01 · Invariante de convención única de pruebas:** `pytest.ini` declara `testpaths` sin
+   `tests`, no existe la carpeta `tests/` en la raíz y todo `test_*.py` rastreado vive bajo `src/`.
+   Cubre la regresión «alguien vuelve a crear `tests/`» (hoy solo lo vigila `test_ci_config`).
+2. **B-E4-02 · `qa_verificador` sin rutas:** ya cubierto por
+   `test_e4_qa_suite_no_usa_rutas_fijas_de_tests`; se propone **graduarlo al banco** como caso de
+   regresión de arquitectura (no repetirlo como prueba suelta).
+3. **B-H14-01 · Cero símbolos muertos en la fachada:** ninguna prueba ni módulo referencia
+   `broadcast_mensaje`, `enviar_mensaje_agente`, `delegar_tarea_run_task`, `ACCIONES_SISTEMA` ni
+   `config_app` (el `git grep` de hoy es manual; convertirlo en prueba evita que reaparezcan).
+4. **B-H15-01 · El alias no puede divergir:** `llamar_bionic_seguro is llamar_llm_seguro` y ambos
+   fail-closed (ya existe como prueba en `test_guardrails_ecosistema.py`); propuesto al banco como
+   caso de «alias deprecado que se reimplementa y se salta la allowlist».
+5. **B-SKILL-01 · Skills de `.cline/skills/` todos vigilados:** incluir `auditoria-secretos` en la
+   lista `NOMBRES` de `src/core/test_skills_especialista.py` (quedó fuera de la lista cerrada del
+   encargo; hoy su frontmatter y su tope de líneas no están vigilados como los otros seis).
+
+### 8.5 Pendientes que quedan para Jeremy / próximos encargos
+
+- `pydantic-settings` sin consumidor tras borrar `config_app.py` (decidir retirada en
+  `requirements.txt`; el encargo prohibía tocarlo).
+- `src/systems/radar/test_ecosistema.db` sigue en el disco (ignorado por `*.db`; es ruido de árbol
+  de E3, no de este encargo).
+- `src/core/ejecutor_bionic.py.tmp` sigue en el árbol (ruido de árbol, E3/encargo 34).
+- Revisión agy: **omitida por indicación del encargo** en los dos despachos.
+
+### 8.6 Corte de la raíz 1 y relanzamiento (encargo 33d)
+
+La primera sesión raíz (`deleg_78c6be23e9b5`) revisó los dos commits, escribió §8 y las correcciones
+documentales de §8.1, pero **se cortó en la iteración 101** (tope 100) antes de commitear: los cinco
+archivos quedaron modificados y sin commit (`INDICE.md`, `docs/bitacora_cline/33_higiene_estructural.md`,
+`docs/bitacora_cline/INDICE.md`, `shared/RUNBOOK_PUBLICACION_GITHUB.md`, `shared/RUNBOOK_REDESPLIEGUE.md`).
+Causa: revisión documento a documento en vez de `git diff --stat` + diff acotado. No fue falla del código.
+
+El relanzamiento (encargo 33d, `deleg_0bca95a8c3f0`, tope 0,08 / 60 iteraciones) **revisó el diff de los
+cinco archivos, lo completó y re-midió todo una sola vez**:
+
+| Comprobación (medida en 33d) | Resultado |
+| :--- | :--- |
+| `pytest -q` | **624 passed, 1 skipped** (59,47 s) — idéntico a §8.2 y ≥ 623/1 de partida |
+| `ruff check .` | `All checks passed!` |
+| `python -m src.systems.radar.audit_secrets` | rc **0**, `No se encontraron secretos evidentes` |
+| `python -m src.core.candado_ssot --check` | `"ok": true`, `coincide con el sello autorizado` (rc 0; **no se selló**) |
+| `python -m src.core.gen_registro_roles --check` | `REGISTRO_ROLES.md OK` |
+| `python -m src.core.gen_indice_docs --check` | `INDICE.md OK (54 documentos con ficha, 31 excluidos)` |
+| `python -m src.systems.evals.ejecutar_evals --solo-ruteo` | **28/28** (exactitud 1.000; 1 fallback; sin misroutes) |
+
+Los dos runbooks citaban `tests/` como carpeta del repo (drift del propio E4) y quedan corregidos a
+`src/`, con la nota de la convención en el de redespliegue. Sin PR, sin tocar el SSOT y sin cambios de
+código: el relanzamiento es **solo documental**.
+
+
 

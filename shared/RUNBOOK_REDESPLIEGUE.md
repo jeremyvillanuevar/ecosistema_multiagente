@@ -23,7 +23,7 @@ resumen: Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT
 
 | Artefacto | ¿En git? | Nota |
 | :--- | :--- | :--- |
-| Código (`src/`, `tests/`, `shared/`) | ✅ Sí | Fuente de verdad. |
+| Código (`src/`, `shared/`) | ✅ Sí | Fuente de verdad. Las pruebas viven dentro de `src/**/test_*.py` (S2.28). |
 | `requirements.txt` | ✅ Sí | Pinneado; SSOT de dependencias. |
 | `.clinerules`, `.gitignore`, `ruff.toml`, `pytest.ini` | ✅ Sí | Gobernanza. |
 | `.env` | ❌ No | Secretos + `GENEALOGIA_ROOT`. Se copia aparte. |

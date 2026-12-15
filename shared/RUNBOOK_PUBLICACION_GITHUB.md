@@ -21,7 +21,7 @@ El repositorio **está listo para publicarse**. Evidencia local:
 ## 1. Regla de oro (SSOT de publicación)
 | Artefacto | ¿Se sube? |
 | :--- | :--- |
-| Código (`src/`, `tests/`, `shared/`) | Sí |
+| Código (`src/`, `shared/`) | Sí |
 | `requirements.txt`, `.gitignore`, `ruff.toml`, `pytest.ini`, `.github/` | Sí |
 | `.clinerules`, `.clineignore` | Sí, pero **son visibles**: contienen la gobernanza interna (decidir visibilidad). |
 | `.env`, `.venv/`, `*.db`, `logs/*`, `local/`, `Reciclaje_Ecosistema/` | **NO** (ya ignorados). |

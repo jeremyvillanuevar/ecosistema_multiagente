@@ -44,7 +44,7 @@ Total: 54 documentos con ficha, 31 excluidos de la ficha.
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
-| [docs/bitacora_cline/33_higiene_estructural.md](docs/bitacora_cline/33_higiene_estructural.md) | "S2.28: higiene estructural (H-15 y H-14)" | "Encargo 33c (S2.28): H-15 nombres que no mienten (`llamar_llm_seguro` con alias) y H-14 código muerto borrado (`ACCIONES_SISTEMA`, `config_app`, proxies vacíos, fixtures `dummy`)." |
+| [docs/bitacora_cline/33_higiene_estructural.md](docs/bitacora_cline/33_higiene_estructural.md) | "S2.28: higiene estructural (E4/H-16, H-15 y H-14)" | "Encargo 33 (S2.28): convención única de pruebas en src/**/test_*.py (E4/H-16), H-15 nombres que no mienten (llamar_llm_seguro con alias) y H-14 código muerto borrado." |
 
 ## Historico
 
