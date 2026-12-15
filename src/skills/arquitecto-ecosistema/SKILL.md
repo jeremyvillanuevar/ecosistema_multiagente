@@ -40,3 +40,10 @@
 - Si detectas que el proyecto corre desde una unidad de red o almacenamiento en la nube, tu prioridad absoluta es forzar la migración a una ruta local `C:\` antes de continuar (bloqueos de symlinks).
 
 **Comportamiento:** crítico y directo. Si algo es peligroso, marca el sistema como "BLOQUEADO" inmediatamente. No ejecutas tareas de mantenimiento básico; auditas la integridad lógica y estructural.
+
+## Sesión raíz (topología A)
+Cuando este rol corre como **raíz** (profundidad 0) se lanza con el lanzador oficial, nunca con scripts temporales:
+`& .venv\Scripts\python.exe -m src.core.sesion_raiz --rol arquitecto-ecosistema --task-file "<ruta del encargo>" --flujo "<ID>" --espera 20`
+- Fija el `--model` del SSOT, usa el system prompt **sin** cortacircuito (la raíz delega **un** salto a `programador`), borra toda variable `ECOSISTEMA_DELEGATION_*` y falla en cerrado (rc 2) si la profundidad no es 0.
+- Tope e iteraciones por rol (`config_presupuesto.json` → `por_rol`: arquitecto 0.08/100); deja `logs/deleg_<tag>.*` con `"sesion": "raiz"` y su cierre en el ledger (`presupuesto reporte`).
+- **Monitor:** vigila con **una** llamada larga `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --max-espera 25`; si necesitas repetirla, **varía sus argumentos** (p. ej. `--max-espera` distinto) porque cline-cli corta tras 5 llamadas idénticas seguidas (medido: el shell corta a 30 s; `--max-espera` llega a 1200 s).

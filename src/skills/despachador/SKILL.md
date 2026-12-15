@@ -66,3 +66,11 @@ Aprobada por Jeremy. El arbol de despacho tiene **un solo salto**:
 
 El arquitecto revisa el resultado, corrige lo menor (maximo 2 rondas), lo anota en la
 bitacora y sube el.
+
+## Sesión raíz (topología A)
+La raíz se lanza **siempre** con el lanzador oficial (nunca con scripts temporales fuera del repo):
+`& .venv\Scripts\python.exe -m src.core.sesion_raiz --rol arquitecto-ecosistema --task-file "<ruta del encargo>" --flujo "<ID>" --espera 20`
+- Fija el `--model` del SSOT, usa el system prompt **sin** cortacircuito (la raíz delega **un** salto a `programador`), borra toda variable `ECOSISTEMA_DELEGATION_*` del entorno y falla en cerrado (rc 2) si la profundidad no es 0.
+- Topes por rol (`src/core/config_presupuesto.json` → `por_rol`): `programador` 0.12/120, `arquitecto-ecosistema` 0.08/100, `_otros` 0.05/60; tope de flujo 0.20. `--tope-usd`, `--max-iteraciones` y `--tope-flujo-usd` siguen mandando.
+- Escribe `logs/deleg_<tag>.out.json`/`.meta.json` con `"sesion": "raiz"`, lanza el mismo vigilante de costo e iteraciones y su cierre (costo, procedencia, estado, `sesion`) se anota en el ledger y sale en `presupuesto reporte`.
+- **Monitor:** vigila con **una** llamada larga `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --max-espera 25`; si necesitas repetirla, **varía sus argumentos** (p. ej. `--max-espera` distinto) porque cline-cli corta tras 5 llamadas idénticas seguidas. Medido en el encargo 27: el shell del orquestador corta a **30 s** (`time.sleep(75)` se cortó a los 30 s), así que conviene quedarse por debajo de ese corte; `--max-espera` acepta hasta 1200 s.

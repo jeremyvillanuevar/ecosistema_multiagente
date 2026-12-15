@@ -29,3 +29,4 @@ resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se m
 - `24b_tope_costo_finops.md` — Bitácora — Encargo 24b (S2.21): tope de costo ejecutable por despacho y por flujo (vigilante, `detenido_por_tope`) y reporte FinOps unificado de agentes + `finops_log`
 - `25_retencion_logs.md` — Bitácora — Encargo 25 (E3): retención de logs (H-12) — rotación segura del log de la aplicación, retención opt-in de `deleg_*` y backups `.log.N` en seco por defecto, sin tocar ledgers `.jsonl`, `logs/evals/` ni despachos en curso
 - `26_costos_falsos_iteraciones.md` — Bitácora — Encargo 26 (E4): costos falsos fuera de la base real (guardia de pytest), límite de iteraciones ejecutable y tope de flujo por CLI
+- `27_sesion_raiz_y_topes_por_rol.md` — Bitácora — Encargo 27 (S2.22): lanzador de sesión raíz (topología A) por el camino del `--detach`, monitor de espera larga, topes por rol y procedencia `no_verificado_por_corte`

@@ -133,8 +133,49 @@ def test_verificar_presupuesto_devuelve_saldo_y_falla_al_alcanzar_el_tope(tmp_pa
 
 def test_config_del_tope_es_la_acordada():
     assert presupuesto.tope_por_despacho() == pytest.approx(0.05)
-    assert presupuesto.tope_por_flujo() == pytest.approx(0.05)
+    assert presupuesto.tope_por_flujo() == pytest.approx(0.20)
     assert presupuesto.intervalo_vigilancia() == pytest.approx(2.0)
+
+
+# --- Encargo 27: topes POR ROL (programador / arquitecto / _otros / global) -----------------
+
+
+def test_tope_por_despacho_resuelve_el_rol_y_cae_a_otros():
+    # Calibracion de la tarea 27 (corridas observadas del 14-dic).
+    assert presupuesto.tope_por_despacho("programador") == pytest.approx(0.12)
+    assert presupuesto.tope_por_despacho("arquitecto-ecosistema") == pytest.approx(0.08)
+    # Un rol sin entrada propia cae a `_otros`; `rol=None` tambien (no hay rol que resolver).
+    assert presupuesto.tope_por_despacho("consulta-genealogia") == pytest.approx(0.05)
+    assert presupuesto.tope_por_despacho() == pytest.approx(0.05)
+
+
+def test_tope_por_despacho_sin_bloque_por_rol_usa_el_global():
+    config = {"tope_usd_por_despacho": 0.07}
+    assert presupuesto.tope_por_despacho("programador", config) == pytest.approx(0.07)
+    # `_otros` sin `tope_usd` tambien cae al global (no se inventa un valor).
+    config = {"tope_usd_por_despacho": 0.07, "por_rol": {"_otros": {"max_iteraciones": 30}}}
+    assert presupuesto.tope_por_despacho("programador", config) == pytest.approx(0.07)
+
+
+def test_max_iteraciones_resuelve_el_rol_y_cae_a_otros():
+    assert presupuesto.max_iteraciones("programador") == 120
+    assert presupuesto.max_iteraciones("arquitecto-ecosistema") == 100
+    assert presupuesto.max_iteraciones("consulta-genealogia") == 60
+    assert presupuesto.max_iteraciones() == 60  # sin rol: `_otros`
+
+
+def test_los_topes_por_rol_quedan_por_encima_de_las_corridas_observadas():
+    # Calibracion: el programador se corto con 0.05/85 iteraciones sin terminar y el arquitecto
+    # gasto hasta 0.038 en 76 iteraciones; los topes nuevos deben cubrir esas corridas.
+    assert presupuesto.tope_por_despacho("programador") > 0.05
+    assert presupuesto.max_iteraciones("programador") > 85
+    assert presupuesto.tope_por_despacho("arquitecto-ecosistema") > 0.038
+    assert presupuesto.max_iteraciones("arquitecto-ecosistema") > 76
+    # El tope del flujo alcanza para la raiz (arquitecto) + el salto al programador.
+    assert presupuesto.tope_por_flujo() >= (
+        presupuesto.tope_por_despacho("arquitecto-ecosistema")
+        + presupuesto.tope_por_despacho("programador")
+    )
 
 
 # --- detener_proceso ----------------------------------------------------------------------
@@ -417,11 +458,15 @@ def _iteracion(numero):
 
 
 def test_max_iteraciones_lee_la_config_real_y_respeta_el_override():
-    assert presupuesto.max_iteraciones() == 40
-    assert presupuesto.max_iteraciones({"max_iteraciones_por_despacho": 7}) == 7
+    # Sin rol se resuelve por `_otros` (encargo 27); un rol con entrada propia usa la suya.
+    assert presupuesto.max_iteraciones() == 60
+    assert presupuesto.max_iteraciones("programador") == 120
+    assert presupuesto.max_iteraciones("programador", {"max_iteraciones_por_despacho": 7}) == 7
     # Sin la clave o con un valor no numerico se usa el defecto (no se inventa un limite).
-    assert presupuesto.max_iteraciones({}) == 40
-    assert presupuesto.max_iteraciones({"max_iteraciones_por_despacho": "muchas"}) == 40
+    assert presupuesto.max_iteraciones(None, {}) == 40
+    assert presupuesto.max_iteraciones(None, {"max_iteraciones_por_despacho": "muchas"}) == 40
+    # Una entrada de rol invalida cae a `_otros`/global, nunca rompe.
+    assert presupuesto.max_iteraciones("programador", {"por_rol": {"programador": {"max_iteraciones": "muchas"}}}) == 40
 
 
 def test_iteraciones_acumuladas_cuenta_iteration_start_e_ignora_lo_demas(tmp_path):

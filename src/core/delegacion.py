@@ -16,6 +16,7 @@ from src.core.consola import habilitar_utf8
 from src.core.gate_modelos import (
     extraer_modelo_agent_event,
     extraer_modelo_run_result,
+    procedencia_por_corte,
     registrar_procedencia,
     verificar_procedencia,
     verificar_procedencia_evento,
@@ -403,8 +404,12 @@ def _esperar_hijo(proc, ruta_salida, tope_usd, espera, intervalo=2.0, max_iterac
             time.sleep(0.05)  # solo relevante con procesos falsos (wait real ya espero)
 
 
-def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=None):
-    """Lanza `python -m src.core.presupuesto vigilar` en segundo plano (muere con el hijo)."""
+def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=None, env=None):
+    """Lanza `python -m src.core.presupuesto vigilar` en segundo plano (muere con el hijo).
+
+    `env` permite pasar el entorno de una SESION RAIZ (`sesion_raiz.entorno_raiz()`, sin
+    `ECOSISTEMA_DELEGATION_*`); por defecto se usa el del hijo (profundidad incrementada).
+    """
     cmd = [
         sys.executable, "-m", "src.core.presupuesto", "vigilar",
         "--salida", str(ruta_salida),
@@ -420,7 +425,7 @@ def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=N
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            env=entorno_hijo(profundidad),
+            env=entorno_hijo(profundidad) if env is None else env,
             cwd=str(_ROOT),
         )
     except OSError as exc:  # el tope se sigue vigilando desde la espera del despacho
@@ -430,7 +435,7 @@ def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=N
 
 def _despachar_en_segundo_plano(
     agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, tope_usd=None,
-    flujo=None, max_iteraciones=None,
+    flujo=None, max_iteraciones=None, env=None, sesion=None,
 ):
     """Lanza el hijo con salida a archivo y espera hasta `espera` segundos.
 
@@ -443,8 +448,14 @@ def _despachar_en_segundo_plano(
     acumulado y las iteraciones en cada vuelta (doble seguro, idempotente con los marcadores
     `deleg_<tag>.tope.json` y `deleg_<tag>.iteraciones.json`).
 
-    Motivo: el shell del orquestador mata los comandos a ~30s; un despacho que invoca
-    `cline-cli` (trabajo multi-paso) puede exceder ese limite. Asi no se pierde.
+    `env`/`sesion` (encargo 27) permiten reutilizar ESTE camino para la sesion raiz sin duplicarlo:
+    la raiz pasa su entorno (sin `ECOSISTEMA_DELEGATION_*`) y `sesion="raiz"`, que se guarda en
+    `meta.json` y viaja al cierre y al ledger (`--monitor`, `cerrar_despacho`, `presupuesto
+    reporte` y la retencion tratan la raiz igual que un despacho). El system prompt de la raiz lo
+    fija quien construye `cmd` (`sesion_raiz.construir_comando_raiz`, sin cortacircuito).
+
+    Motivo: el shell del orquestador mata los comandos a ~30 s (medido en el encargo 27: 30 s); un
+    despacho que invoca `cline-cli` (trabajo multi-paso) puede exceder ese limite. Asi no se pierde.
     """
     tag = (clave or clave_idempotencia(agent_id, cmd[-1]))[:12]
     base = ruta_logs_delegacion()
@@ -463,31 +474,30 @@ def _despachar_en_segundo_plano(
         stdout=fo,
         stderr=fe,
         stdin=subprocess.DEVNULL,
-        env=entorno_hijo(profundidad),
+        env=entorno_hijo(profundidad) if env is None else env,
         cwd=str(_ROOT),
     )
     if clave is not None:
         # Metadatos para cerrar el ciclo AUNQUE el hijo termine despues de la ventana de espera.
+        meta = {
+            "agent_id": agent_id,
+            "provider": provider,
+            "model": model,
+            "clave": clave,
+            "panel": str(panel),
+            "pid": proc.pid,
+            "ts": time.time(),
+            "tope_usd": tope_usd,
+            "flujo": flujo,
+            "max_iteraciones": max_iteraciones,
+        }
+        if sesion is not None:
+            meta["sesion"] = sesion
         _ruta_hermana(out_path, "meta").write_text(
-            json.dumps(
-                {
-                    "agent_id": agent_id,
-                    "provider": provider,
-                    "model": model,
-                    "clave": clave,
-                    "panel": str(panel),
-                    "pid": proc.pid,
-                    "ts": time.time(),
-                    "tope_usd": tope_usd,
-                    "flujo": flujo,
-                    "max_iteraciones": max_iteraciones,
-                },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
+            json.dumps(meta, ensure_ascii=False), encoding="utf-8"
         )
     if tope_usd is not None:
-        _lanzar_vigilante(out_path, proc.pid, tope_usd, profundidad, max_iteraciones)
+        _lanzar_vigilante(out_path, proc.pid, tope_usd, profundidad, max_iteraciones, env=env)
     rc = _esperar_hijo(
         proc, out_path, tope_usd, espera,
         intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=max_iteraciones,
@@ -498,11 +508,13 @@ def _despachar_en_segundo_plano(
             extra = {"tope_usd": tope_usd}
             if flujo:
                 extra["flujo"] = flujo
+            if sesion is not None:
+                extra["sesion"] = sesion
             anotar_despacho(clave, panel, estado="lanzado", extra=extra)
         logger.info(
             f"Despacho '{agent_id}' sigue en segundo plano (pid={proc.pid}, salida={out_path.name})"
         )
-        return {
+        resultado = {
             "agent_id": agent_id,
             "provider": provider,
             "model": model,
@@ -517,6 +529,9 @@ def _despachar_en_segundo_plano(
             "flujo": flujo,
             "max_iteraciones": max_iteraciones,
         }
+        if sesion is not None:
+            resultado["sesion"] = sesion
+        return resultado
 
     fo.close()
     fe.close()
@@ -526,7 +541,7 @@ def _despachar_en_segundo_plano(
     # (el objeto `model` del `run_result` o, en salidas antiguas, de un agent_event) no
     # contradice el modelo declarado. Ver cerrar_despacho.
     cierre = cerrar_despacho(out_path, returncode=rc) if clave is not None else None
-    return {
+    resultado = {
         "cierre": cierre,
         "agent_id": agent_id,
         "provider": provider,
@@ -546,6 +561,9 @@ def _despachar_en_segundo_plano(
         "stdout": _leer_si_existe(out_path),
         "stderr": _leer_si_existe(err_path),
     }
+    if sesion is not None:
+        resultado["sesion"] = sesion
+    return resultado
 
 
 # --- Monitoreo acotado de un despacho en segundo plano (anti-bucle del arnes) ---
@@ -554,6 +572,31 @@ def _despachar_en_segundo_plano(
 # del usuario. Este modo hace la espera DENTRO de Python (una sola invocacion) y sale EN CUANTO
 # aparece el evento `done` del hijo.
 _TIPOS_EVENTO_DONE = ("done",)
+# Espera maxima de UNA llamada al monitor (encargo 27). El sondeo ocurre DENTRO de Python, asi que
+# una espera larga no necesita comandos de shell repetidos (que el arnes corta a las 5 llamadas
+# identicas). Medido en el encargo 27: la herramienta de comandos del orquestador corta a 30 s, por
+# eso la recomendacion operativa es quedarse por debajo de ese corte; 1200 s es el techo duro.
+MAX_ESPERA_MONITOR = 1200
+
+
+def _max_espera_valida(valor):
+    """`--max-espera` del monitor: segundos en 0..MAX_ESPERA_MONITOR (tipo de argparse).
+
+    Un valor fuera de rango se rechaza con un error claro en vez de esperar de menos en silencio.
+    """
+    import argparse
+
+    try:
+        segundos = float(valor)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(
+            f"--max-espera: '{valor}' no es un numero de segundos"
+        ) from None
+    if segundos < 0 or segundos > MAX_ESPERA_MONITOR:
+        raise argparse.ArgumentTypeError(
+            f"--max-espera: {segundos:g} s fuera de rango (0..{MAX_ESPERA_MONITOR} s)"
+        )
+    return segundos
 
 
 def _iterar_eventos_jsonl(ruta):
@@ -687,13 +730,30 @@ def _ruta_hermana(ruta_salida, sufijo):
 
 
 def _extras_de_tope(meta) -> dict:
-    """Campos de tope/flujo que acompanan a las lineas del ledger y al cierre (si los hay)."""
+    """Campos de tope/flujo/sesion que acompanan a las lineas del ledger y al cierre (si los hay)."""
     extra = {}
     if meta.get("flujo") is not None:
         extra["flujo"] = meta["flujo"]
     if meta.get("tope_usd") is not None:
         extra["tope_usd"] = meta["tope_usd"]
+    if meta.get("sesion") is not None:
+        extra["sesion"] = meta["sesion"]
     return extra
+
+
+def _procedencia_del_cierre(ruta_salida, meta):
+    """Procedencia del cierre de un despacho CORTADO (tope o iteraciones).
+
+    Encargo 27: si NINGUNA fuente trae el modelo (el hijo fue matado antes de emitir su
+    `run_result`), el cierre queda `no_verificado_por_corte` con el `modelo_declarado` del SSOT y
+    `modelo_cline` vacio: nunca MATCH y nunca el UNKNOWN generico de un despacho que si termino.
+    Si llego el modelo (p. ej. un `run_result`), se aplica el veredicto normal de la tarea 24.
+    """
+    modelo_despacho = buscar_modelo_despacho(ruta_salida)
+    if modelo_despacho is None:
+        return procedencia_por_corte(meta["agent_id"])
+    modelo_evento, origen = modelo_despacho
+    return verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
 
 
 def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
@@ -710,9 +770,7 @@ def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
     costo = presupuesto.costo_acumulado(ruta_salida)
     if costo <= 0:
         costo = float(marcador.get("costo_usd") or 0.0)
-    modelo_despacho = buscar_modelo_despacho(ruta_salida)
-    modelo_evento, origen = modelo_despacho if modelo_despacho is not None else (None, "desconocido")
-    proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
+    proc = _procedencia_del_cierre(ruta_salida, meta)
     registrar_procedencia(proc)
     metricas = extraer_metricas(buscar_run_result(ruta_salida))
     metricas["totalCost"] = round(float(costo), 9)
@@ -760,9 +818,7 @@ def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
     if not isinstance(iteraciones, int) or isinstance(iteraciones, bool):
         iteraciones = presupuesto.iteraciones_acumuladas(ruta_salida)
     maximo = marcador.get("max_iteraciones", meta.get("max_iteraciones"))
-    modelo_despacho = buscar_modelo_despacho(ruta_salida)
-    modelo_evento, origen = modelo_despacho if modelo_despacho is not None else (None, "desconocido")
-    proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
+    proc = _procedencia_del_cierre(ruta_salida, meta)
     registrar_procedencia(proc)
     metricas = extraer_metricas(buscar_run_result(ruta_salida))
     metricas["totalCost"] = round(float(costo), 9)
@@ -1083,10 +1139,12 @@ def lanzar_agente_rol(
     # tope del despacho; con `--flujo` se comprueba el gasto acumulado del flujo y el tope
     # efectivo baja al saldo disponible. dry_run no lanza nada: no se comprueba.
     # `tope_flujo_usd` (encargo 26) sobreescribe `tope_usd_por_flujo` sin tocar la config.
-    tope_efectivo = presupuesto.tope_por_despacho() if tope_usd is None else float(tope_usd)
+    # Topes POR ROL (encargo 27): el defecto sale de `por_rol.<rol>` -> `_otros` -> global; las
+    # CLI `--tope-usd`/`--max-iteraciones` siguen mandando cuando se indican.
+    tope_efectivo = presupuesto.tope_por_despacho(agent_id) if tope_usd is None else float(tope_usd)
     tope_flujo = presupuesto.tope_por_flujo() if tope_flujo_usd is None else float(tope_flujo_usd)
-    # Limite de iteraciones (encargo 26): `None` toma la config; `<= 0` desactiva el freno.
-    limite_iter = presupuesto.max_iteraciones() if max_iteraciones is None else int(max_iteraciones)
+    # Limite de iteraciones (encargo 26): `None` toma el del rol; `<= 0` desactiva el freno.
+    limite_iter = presupuesto.max_iteraciones(agent_id) if max_iteraciones is None else int(max_iteraciones)
     if limite_iter <= 0:
         limite_iter = None
     if not dry_run and flujo:
@@ -1355,9 +1413,13 @@ def _main(argv=None):
     )
     parser.add_argument(
         "--max-espera",
-        type=int,
-        default=25,
-        help="Segundos maximos que --monitor espera el evento 'done' antes de devolver un estado",
+        type=_max_espera_valida,
+        default=25.0,
+        help=(
+            "Segundos maximos que --monitor espera el evento 'done' antes de devolver un estado "
+            f"(0..{MAX_ESPERA_MONITOR}; el shell del orquestador corta a ~30 s, ver la nota del "
+            "monitor de espera larga)"
+        ),
     )
     parser.add_argument(
         "--intervalo",
