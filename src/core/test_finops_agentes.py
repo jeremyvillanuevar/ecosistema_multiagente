@@ -158,18 +158,24 @@ def test_la_base_real_sigue_protegida_por_la_guardia(monkeypatch):
         registrar_costo_despacho("clave-real", "programador", "m", costo_usd=0.05, ahora=AHORA)
 
 
-def test_sin_la_base_real_el_fail_soft_no_la_crea(monkeypatch):
-    """Caso del CI, comprobado en local: si la base real NO existe, el fail-soft sale sin crearla.
+def test_base_real_inexistente_es_fail_soft_en_ambos_entornos(monkeypatch):
+    """Caso del CI reproducido en local: si la base real NO existe, el fail-soft sale sin crearla.
 
     En el CI `shared/db/ecosistema.db` no existe: `registrar_costo_despacho` debe devolver `None`
-    por el fail-soft de «base inexistente» y no debe crear el archivo. En la laptop la base real
-    existe, asi que la prueba se salta: el caso solo aplica cuando el archivo falta.
+    por el fail-soft de «base inexistente» y no debe crear el archivo. La ausencia se simula con
+    `Path.exists` solo para ESA ruta (el archivo real no se abre, no se crea ni se borra), asi la
+    prueba es determinista en la laptop y en el CI.
     """
     monkeypatch.delenv("ECOSISTEMA_DB_FINOPS", raising=False)
     ruta_real = (_c.DIR_DB_REAL / "ecosistema.db").resolve()
     monkeypatch.setattr(finops_agentes.init_db, "DB_PATH", ruta_real)
-    if ruta_real.exists():
-        pytest.skip("la base real existe en este equipo: el caso de este test es el del CI")
+    existe_original = Path.exists
+    existia_antes = existe_original(ruta_real)
+
+    def _no_existe_la_real(ruta):
+        return False if Path(ruta).resolve() == ruta_real else existe_original(ruta)
+
+    monkeypatch.setattr(Path, "exists", _no_existe_la_real)
 
     assert registrar_costo_despacho("clave-sin-base", "programador", "m", costo_usd=0.05, ahora=AHORA) is None
-    assert not ruta_real.exists(), "el fail-soft no debe crear la base real"
+    assert existe_original(ruta_real) == existia_antes, "la prueba no debe crear ni borrar la base real"

@@ -36,15 +36,21 @@ hoja, **sin agy** por indicación del encargo):
 - `.cline/rules/flujo_autonomo.md` (paso de cierre: cómo se fija la versión vigente).
 - `INDICE.md` (regenerado), `BACKLOG.md` (una línea), bitácora y su línea en el índice.
 
+En el changelog se eligió **celda** (cuarta columna `Corridas` de la tabla de versiones) y no una
+línea suelta: `shared/ESTADO_PROYECTO.md` guarda el changelog como tabla y una línea fuera de ella
+rompería su formato; la celda respeta el texto exacto pedido y las filas que no son versiones
+(E3, E4) quedan con la celda vacía.
+
 ## Pruebas antes y después
 
 | Momento | pytest | ruff |
 | :--- | :--- | :--- |
 | Línea base `be97e70` | 645 passed, 1 skipped (60,5 s) | limpio |
-| Tras el cambio | 659 passed, 2 skipped (61,4 s) | limpio |
+| Tras el cambio | 660 passed, 1 skipped (63,3 s) | limpio |
 
 - Las 15 pruebas nuevas: 14 de `test_archivo_despachos.py` y 1 de `test_finops_agentes.py`
-  (el caso «la base real no existe» se salta en la laptop porque la base existe; en el CI corre).
+  (el caso «la base real no existe» del CI, simulado en local con `Path.exists` sin abrir, crear
+  ni borrar el archivo real).
 - La guardia de huella de `conftest.py` hizo su trabajo en una corrida intermedia: detectó que
   `shared/ESTADO_PROYECTO.md` cambió durante el pytest (era la edición de esta misma bitácora de
   cierre, no una prueba); la corrida limpia posterior quedó en verde.
