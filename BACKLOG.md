@@ -43,6 +43,22 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 | Topes de iteración escritos en el prompt no obedecidos | El modelo no respeta frases del tipo «~25 iteraciones»; el freno real es `max_iteraciones_por_despacho` (encargo 26) |
 | Retención sin purga de grupos sin cierre | La rotación de logs del encargo 25 no borra los grupos `deleg_*` que nunca escribieron `cierre`: quedan huérfanos |
 
+## Heredado de las fases 1–3 (antes de la auditoría)
+
+Estas filas venían de la versión anterior de este archivo. Se conservan aquí, con su estado real
+comprobado en el repositorio (no se borran: un backlog vivo que pierde pendientes miente igual).
+
+| Ítem | Estado | Evidencia |
+| :--- | :--- | :--- |
+| Migración a GitHub | hecho | rama `semana2` y `main` con PR #1 y #2 (`shared/ESTADO_PROYECTO.md`, Hitos) |
+| CI/CD con GitHub Actions (ruff y pytest) | hecho | `.github/workflows/ci.yml`, corre en `main` y `semana2` (S2.15) |
+| Gestión de secretos con GitHub Secrets | **abierto** | no hay workflow que consuma secretos; los valores viven en `.env`, que nunca se sube |
+| Event Bus | hecho | `src/core/event_bus.py` |
+| Evento `NUEVA_GENEALOGIA_DETECTADA` | **abierto** | no aparece en `src/` (`git grep`) |
+| Configuración dinámica con pydantic-settings | **abierto** | `pydantic` está instalado; la migración de JSON a variables de entorno no se hizo |
+| Logger centralizado | hecho | `src/core/logging_config.py` con rotación acotada (E3, encargo 25) |
+| Health checks previos a la ejecución | parcial | `src/core/qa_verificador.py::bionic_health` existe, pero es manual: no hay autodiagnóstico previo automático |
+
 ## Cerrado recientemente
 
 - S2.23 · Bloque D (gobernanza y documentación) → `docs/bitacora_cline/28_bloque_d_gobernanza.md`
