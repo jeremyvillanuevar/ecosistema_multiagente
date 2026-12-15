@@ -1,0 +1,137 @@
+"""Guardia de la base REAL del ecosistema (encargo 26).
+
+Motivacion: `src/systems/genealogia/grafo_genealogia.py` tenia un mock que llamaba a
+`registrar_costo(...)` y `registrar_costo` insertaba en la base REAL
+`shared/db/ecosistema.db` (tabla `finops_log`). Cada corrida de `pytest` que reanudaba el
+`interrupt` del flujo manuscrito agregaba una fila falsa de US$ 0,05: el reporte FinOps y la
+alerta de Telegram quedaron inflados (203 filas `AgenteTranscriptor` = US$ 10,15).
+
+Este `conftest.py` hace que una corrida de pruebas (o el CI) NO pueda escribir en la base real,
+sin cambiar el comportamiento del codigo en corridas reales:
+
+1. Redirige por ENTORNO las dos bases que el codigo resuelve por variable
+   (`ECOSISTEMA_DB_FINOPS` y `ECOSISTEMA_DB_CHECKPOINTS`) a un directorio temporal de sesion.
+   Se hace a nivel de MODULO (no en una fixture) porque las pruebas importan
+   `grafo_genealogia` durante la coleccion y la conexion del checkpointer se abre al importar.
+2. Intercepta `sqlite3.connect`: cualquier intento de abrir algo bajo `<raiz>/shared/db/`
+   lanza `BaseDatosRealTocada` (cubre `Path`, texto y URI `file:///...`).
+3. Toma una huella (mtime, tamano y filas de `finops_log`) de la base real al empezar y la
+   compara al terminar: si cambio, la sesion falla con un mensaje claro.
+
+No bloquea el directorio temporal ni ninguna base de `tmp_path`.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import tempfile
+from pathlib import Path
+
+import pytest
+
+# Raiz del repo (este archivo vive en la raiz) y carpeta de la base REAL.
+RAIZ = Path(__file__).resolve().parent
+DIR_DB_REAL = (RAIZ / "shared" / "db").resolve()
+
+# `sqlite3.connect` original: la huella de la base real lo necesita (y solo en lectura).
+_connect_original = sqlite3.connect
+
+
+class BaseDatosRealTocada(RuntimeError):
+    """Una prueba intento abrir (y por tanto escribir) la base REAL del ecosistema.
+
+    El archivo senalado vive en `<raiz>/shared/db/` y es la base de produccion
+    (`ecosistema.db`, `genealogia_checkpoints.db`): escribir ahi desde `pytest` contamina
+    `finops_log` con costos falsos y ensucia los checkpoints del grafo.
+
+    Que hacer: usar `tmp_path` para el archivo y apuntar el codigo ahi con `monkeypatch`
+    (variables `ECOSISTEMA_DB_FINOPS`/`ECOSISTEMA_DB_CHECKPOINTS` o `init_db(ruta)`).
+    """
+
+
+# --- 1. Redireccion por entorno (a nivel de modulo: las pruebas importan el grafo al coleccionar)
+_TMP_DB = Path(tempfile.mkdtemp(prefix="ecosistema_pytest_db_"))
+# `setdefault`: si el entorno ya define un override explicito, se respeta.
+os.environ.setdefault("ECOSISTEMA_DB_FINOPS", str(_TMP_DB / "ecosistema.db"))
+os.environ.setdefault("ECOSISTEMA_DB_CHECKPOINTS", str(_TMP_DB / "genealogia_checkpoints.db"))
+
+
+def _normalizar(database) -> str:
+    """Normaliza el destino de `sqlite3.connect` a texto comparable (`Path` y URI incluidos)."""
+    return str(database).replace("\\", "/").lower()
+
+
+def _connect_vigilado(database, *args, **kwargs):
+    """Envoltorio de `sqlite3.connect`: prohibe la carpeta de la base REAL y delega el resto."""
+    destino = _normalizar(database)
+    if "/shared/db/" in destino:
+        raise BaseDatosRealTocada(
+            f"Una prueba intento abrir la base REAL del ecosistema: {database!r}. "
+            "Esa base es la de produccion (finops_log y checkpoints del grafo): escribir ahi "
+            "desde pytest mete costos falsos y ensucia el estado real. Usa `tmp_path` para el "
+            "archivo y apunta el codigo con `monkeypatch` "
+            "(ECOSISTEMA_DB_FINOPS / ECOSISTEMA_DB_CHECKPOINTS) o `init_db(ruta)`."
+        )
+    return _connect_original(database, *args, **kwargs)
+
+
+sqlite3.connect = _connect_vigilado
+
+
+# --- 2. Huella de la base real (antes/despues de la sesion) --------------------------------
+
+
+def _huella(ruta):
+    """(mtime_ns, size, filas de finops_log) de la base real, o None si no existe.
+
+    Lee con el `connect` ORIGINAL y en solo lectura (`mode=ro`): nunca crea ni modifica el
+    archivo. Si la base no existe devuelve None y la sesion exigira que siga sin existir.
+    """
+    ruta = Path(ruta)
+    if not ruta.exists():
+        return None
+    try:
+        conexion = _connect_original(f"{ruta.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return ("sin_lectura",)
+    try:
+        try:
+            filas = conexion.execute("SELECT count(*) FROM finops_log").fetchone()[0]
+        except sqlite3.Error:
+            filas = None  # base sin la tabla: el conteo no aplica
+    finally:
+        conexion.close()
+    datos = ruta.stat()
+    return (datos.st_mtime_ns, datos.st_size, filas)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def huella_db_real():
+    """Falla la sesion si la base REAL cambio durante la corrida.
+
+    Si hay un despacho real corriendo en paralelo, esa escritura es ajena al pytest: el mensaje
+    del assert lo dice para no culpar a las pruebas.
+    """
+    antes = _huella(DIR_DB_REAL / "ecosistema.db")
+    yield
+    despues = _huella(DIR_DB_REAL / "ecosistema.db")
+    if antes is None:
+        assert despues is None, (
+            "una corrida de pytest CREO la base REAL shared/db/ecosistema.db (no existia antes)"
+        )
+        return
+    assert despues == antes, (
+        "una corrida de pytest toco la base REAL shared/db/ecosistema.db: "
+        f"huella antes={antes} despues={despues}. "
+        "Ninguna prueba debe escribir en la base de produccion; usa tmp_path + monkeypatch. "
+        "(Si hay un despacho real corriendo en paralelo, esa escritura es ajena a pytest.)"
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _limpiar_temporal_db():
+    """Borra el directorio temporal de bases al terminar la sesion."""
+    yield
+    shutil.rmtree(_TMP_DB, ignore_errors=True)

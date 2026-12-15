@@ -9,7 +9,10 @@ resumen: Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revi
 # Flujo autónomo de Cline: tarea → pruebas → revisión con agy → filtro → commit → push (Etapa 1)
 
 Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican cuando Jeremy te da un **archivo de encargo**.
-**Camino normal (S2.8): delegación de un salto.**
+**Camino normal (S2.8): delegación de un salto.** Topología **A** (aprobada por Jeremy el
+14-dic-2026): el árbol de despacho tiene un solo salto. Profundidad 0 = arquitecto raíz, que
+diseña, despacha y revisa; profundidad 1 = programador, que es **HOJA** y no re-delega (el
+cortacircuito lo bloquea fail-closed). `MAX_DEPTH` no cambia: sigue valiendo 1.
 
 - **Si eres la sesión raíz** (no tienes el bloque «CORTACIRCUITO DE DELEGACION» en tu system prompt y
   `$env:ECOSISTEMA_DELEGATION_DEPTH` está vacío), eres el **despachador liviano**:

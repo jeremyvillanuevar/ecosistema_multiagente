@@ -48,31 +48,56 @@ class State(TypedDict):
 # Rutas ancladas a la raiz del repo: no dependen del CWD del proceso (misma clase de
 # bug que el circuito de localizacion del GEDCOM).
 _RAIZ_REPO = Path(__file__).resolve().parents[3]
-checkpoint_path = str(_RAIZ_REPO / "shared" / "db" / "genealogia_checkpoints.db")
+# El override por entorno (ECOSISTEMA_DB_CHECKPOINTS) es SOLO para pruebas: la conexion del
+# checkpointer es de modulo y se abre al importar, por lo que la ruta se resuelve aqui.
+# En produccion no se define la variable y se usa la base real del ecosistema.
+checkpoint_path = os.environ.get("ECOSISTEMA_DB_CHECKPOINTS") or str(
+    _RAIZ_REPO / "shared" / "db" / "genealogia_checkpoints.db"
+)
 os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
 conn = sqlite3.connect(checkpoint_path, check_same_thread=False)
 memory = SqliteSaver(conn)
 
+# Base FinOps por DEFECTO (la real del ecosistema). `ruta_db_finops()` puede sobreescribirla
+# con ECOSISTEMA_DB_FINOPS (pruebas); el comportamiento en corridas reales no cambia.
 DB_FINOPS = str(_RAIZ_REPO / "shared" / "db" / "ecosistema.db")
 
-_db_lista = False
+# Rutas cuya base FinOps ya tiene el esquema creado. Antes era un booleano global: con una base
+# temporal distinta por prueba, el segundo registro se saltaba la creacion del esquema y el
+# INSERT fallaba con "no such table: finops_log".
+_dbs_listas: set = set()
 
 
-def _asegurar_esquema_finops():
-    """Garantiza el esquema FinOps antes de registrar (SSOT: src/core/init_db.py).
+def ruta_db_finops() -> Path:
+    """Ruta de la base FinOps: `ECOSISTEMA_DB_FINOPS` si esta definida; si no, `DB_FINOPS`.
+
+    Se lee en CADA llamada (no al importar): asi `monkeypatch.setenv` funciona en las pruebas.
+    """
+    return Path(os.environ.get("ECOSISTEMA_DB_FINOPS") or DB_FINOPS)
+
+
+def _asegurar_esquema_finops(ruta):
+    """Garantiza el esquema FinOps de `ruta` antes de registrar (SSOT: src/core/init_db.py).
 
     Evita el fallo 'no such table: finops_log' cuando el grafo corre sin que
     alguien haya ejecutado init_db() manualmente.
     """
-    global _db_lista
-    if not _db_lista:
-        _init_db()
-        _db_lista = True
+    destino = Path(ruta)
+    if destino in _dbs_listas:
+        return
+    _init_db(destino)
+    _dbs_listas.add(destino)
 
 
 def registrar_costo(sistema: str, agente: str, modelo: str, tokens_in: int, tokens_out: int, costo: float):
-    _asegurar_esquema_finops()
-    with sqlite3.connect(DB_FINOPS) as conn:
+    """Inserta una fila de costo en la base FinOps resuelta por `ruta_db_finops()`.
+
+    La firma y el SQL no cambian; lo unico que cambia es que la ruta ya no es una constante:
+    las pruebas apuntan a una base temporal y la base REAL deja de recibir filas falsas.
+    """
+    ruta = ruta_db_finops()
+    _asegurar_esquema_finops(ruta)
+    with sqlite3.connect(ruta) as conn:
         conn.execute(
             "INSERT INTO finops_log (timestamp_lima, sistema, agente, modelo, tokens_in, tokens_out, costo_usd) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (datetime.now().isoformat(), sistema, agente, modelo, tokens_in, tokens_out, costo)

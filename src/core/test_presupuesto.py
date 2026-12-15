@@ -13,6 +13,7 @@ from src.core import presupuesto
 from src.core.presupuesto import (
     PresupuestoSobrepasadoError,
     costo_acumulado,
+    detener_por_iteraciones,
     detener_proceso,
     gasto_flujo,
     reporte,
@@ -399,3 +400,199 @@ def test_cli_reporte_json_y_tabla(tmp_path, capsys):
     assert "Reporte FinOps unificado" in salida
     assert "NO disponible" in salida
     assert "Por fuente" in salida
+
+
+# --- Encargo 26: limite de iteraciones EJECUTABLE ------------------------------------------
+
+
+def _iteracion(numero):
+    """Evento `iteration_start` con la forma real de cline-cli (`agent_event`)."""
+    return json.dumps(
+        {
+            "ts": "t",
+            "type": "agent_event",
+            "event": {"type": "iteration_start", "iteration": numero, "agentId": "agent_a"},
+        }
+    )
+
+
+def test_max_iteraciones_lee_la_config_real_y_respeta_el_override():
+    assert presupuesto.max_iteraciones() == 40
+    assert presupuesto.max_iteraciones({"max_iteraciones_por_despacho": 7}) == 7
+    # Sin la clave o con un valor no numerico se usa el defecto (no se inventa un limite).
+    assert presupuesto.max_iteraciones({}) == 40
+    assert presupuesto.max_iteraciones({"max_iteraciones_por_despacho": "muchas"}) == 40
+
+
+def test_iteraciones_acumuladas_cuenta_iteration_start_e_ignora_lo_demas(tmp_path):
+    salida = tmp_path / "deleg_abc.out.json"
+    salida.write_text(
+        "\n".join(
+            [
+                _iteracion(1),
+                "{linea corrupta",
+                _usage("agent_a", 0.01),  # evento de otro tipo: no cuenta
+                _iteracion(2),
+                json.dumps({"type": "agent_event", "event": {"type": "message"}}),
+                _done(),
+                _iteracion(3),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert presupuesto.iteraciones_acumuladas(salida) == 3
+    assert presupuesto.iteraciones_acumuladas(tmp_path / "no_existe.json") == 0
+
+
+def test_iteraciones_acumuladas_usa_run_result_como_cota_inferior(tmp_path):
+    # Sin eventos `iteration_start` (salida truncada) manda el cierre del proceso.
+    salida = tmp_path / "deleg_abc.out.json"
+    salida.write_text(
+        json.dumps({"type": "run_result", "finishReason": "completed", "iterations": 28}) + "\n",
+        encoding="utf-8",
+    )
+    assert presupuesto.iteraciones_acumuladas(salida) == 28
+
+    # Con menos eventos que las iteraciones reales, gana el run_result.
+    salida.write_text(
+        _iteracion(1) + "\n" + json.dumps({"type": "run_result", "iterations": 9}) + "\n",
+        encoding="utf-8",
+    )
+    assert presupuesto.iteraciones_acumuladas(salida) == 9
+
+
+def test_vigilar_detiene_por_iteraciones_y_no_vuelve_a_matar(tmp_path):
+    salida = tmp_path / "deleg_1122334455aa.out.json"
+    salida.write_text(_iteracion(1) + "\n", encoding="utf-8")
+    estado, reloj = _reloj_manual()
+    detenidos = []
+    contador = {"n": 1}
+
+    def dormir(segundos):
+        estado["t"] += segundos
+        contador["n"] += 1
+        with salida.open("a", encoding="utf-8") as f:  # el JSONL crece por encima del limite
+            f.write(_iteracion(contador["n"]) + "\n")
+
+    def detener(pid):
+        detenidos.append(pid)
+        return True
+
+    resultado = vigilar(
+        salida,
+        4343,
+        1.0,
+        intervalo=1,
+        max_iteraciones=2,
+        dormir=dormir,
+        reloj=reloj,
+        pid_vivo=lambda _pid: True,
+        detener=detener,
+    )
+    assert resultado["estado"] == "detenido_por_iteraciones"
+    assert resultado["detenido_por_iteraciones"] is True
+    assert resultado["detenido_por_tope"] is False
+    assert resultado["max_iteraciones"] == 2
+    assert resultado["iteraciones"] > 2
+    assert detenidos == [4343]  # UNA sola vez
+
+    marcador = json.loads((tmp_path / "deleg_1122334455aa.iteraciones.json").read_text(encoding="utf-8"))
+    assert marcador["estado"] == "detenido_por_iteraciones"
+    assert marcador["pid"] == 4343
+    assert marcador["max_iteraciones"] == 2
+    assert marcador["iteraciones"] > 2
+
+    # Idempotente: el marcador ya existe => no se vuelve a matar.
+    segundo = vigilar(
+        salida,
+        4343,
+        1.0,
+        intervalo=1,
+        max_iteraciones=2,
+        dormir=dormir,
+        reloj=reloj,
+        pid_vivo=lambda _pid: True,
+        detener=detener,
+    )
+    assert segundo["estado"] == "detenido_por_iteraciones"
+    assert detenidos == [4343]
+
+
+def test_vigilar_con_max_iteraciones_cero_no_detiene(tmp_path):
+    salida = tmp_path / "deleg_50iter.out.json"
+    salida.write_text("\n".join(_iteracion(n) for n in range(1, 51)) + "\n", encoding="utf-8")
+    estado, reloj = _reloj_manual()
+
+    def dormir(segundos):
+        estado["t"] += segundos
+
+    resultado = vigilar(
+        salida,
+        4343,
+        1.0,
+        intervalo=1,
+        max_segundos=2,
+        max_iteraciones=0,  # freno desactivado
+        dormir=dormir,
+        reloj=reloj,
+        pid_vivo=lambda _pid: True,
+        detener=lambda _pid: pytest.fail("con max_iteraciones=0 no debe detener nada"),
+    )
+    assert resultado["estado"] == "en_curso"
+    assert resultado["detenido_por_iteraciones"] is False
+    assert resultado["iteraciones"] == 50
+    assert not (tmp_path / "deleg_50iter.iteraciones.json").exists()
+
+
+def test_detener_por_iteraciones_es_idempotente(tmp_path):
+    salida = tmp_path / "deleg_abcdabcdabcd.out.json"
+    detenidos = []
+
+    def detener(pid):
+        detenidos.append(pid)
+        return True
+
+    primero = detener_por_iteraciones(salida, 555, 12, 10, detener=detener)
+    assert primero["estado"] == "detenido_por_iteraciones"
+    assert (primero["iteraciones"], primero["max_iteraciones"]) == (12, 10)
+    assert primero["pid"] == 555
+    assert detenidos == [555]
+
+    segundo = detener_por_iteraciones(salida, 555, 12, 10, detener=detener)
+    assert segundo == primero  # devuelve el marcador tal cual, sin volver a matar
+    assert detenidos == [555]
+
+
+def test_cli_vigilar_detiene_por_iteraciones_con_el_marcador(tmp_path, capsys):
+    salida = tmp_path / "deleg_998877665544.out.json"
+    salida.write_text(_iteracion(1) + "\n", encoding="utf-8")
+    # Marcador ya escrito por el vigilante: la CLI solo lo LEE (no vuelve a matar nada).
+    detener_por_iteraciones(salida, 666, 5, 1, detener=lambda _pid: True)
+    marcador = presupuesto.ruta_marcador_iteraciones(salida)
+    antes = json.loads(marcador.read_text(encoding="utf-8"))
+
+    assert (
+        presupuesto._main(
+            ["vigilar", "--salida", str(salida), "--pid", "666", "--tope", "1", "--max-iteraciones", "1"]
+        )
+        == 0
+    )
+    datos = json.loads(capsys.readouterr().out)
+    assert datos["estado"] == "detenido_por_iteraciones"
+    assert datos["detenido_por_iteraciones"] is True
+    assert datos["max_iteraciones"] == 1
+    # El marcador queda intacto: nadie lo reescribio (no hubo una segunda detencion).
+    assert json.loads(marcador.read_text(encoding="utf-8")) == antes
+
+
+# --- Encargo 26 / Bloque 3: tope del flujo sobreescribible ----------------------------------
+
+
+def test_verificar_presupuesto_con_tope_de_flujo_sobreescrito(tmp_path):
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(json.dumps({"flujo": "f", "totalCost": 0.06}) + "\n", encoding="utf-8")
+
+    assert verificar_presupuesto("f", 0.10, ledger) == pytest.approx(0.04)
+    with pytest.raises(PresupuestoSobrepasadoError):
+        verificar_presupuesto("f", 0.001, ledger)
