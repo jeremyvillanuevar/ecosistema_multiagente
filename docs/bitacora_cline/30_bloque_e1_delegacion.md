@@ -3,7 +3,7 @@ tipo: bitacora
 estado: historico
 fecha: 2026-12-15
 tema: "E1: partir delegacion.py en modulos con fachada CLI"
-resumen: "S2.25 (encargos 30b y 30c): refactor puro de delegacion.py (1747 -> 466 lineas) en roles_repo, ledger, eventos, cortacircuito, cierre, monitor y runner; 604 -> 608 pruebas."
+resumen: "S2.25 (encargos 30b, 30c y 30d): refactor puro de delegacion.py (1747 -> 466 lineas) en siete modulos con fachada CLI; 604 -> 608 pruebas; revision del arquitecto y cierre en 30d."
 ---
 
 # Bitácora — Encargo 30b (S2.25): Bloque E1a — partir `delegacion.py`
@@ -341,4 +341,130 @@ Extra del circuito: `git status --porcelain logs/` tras la suite completa → **
 
 ## 11. Costos reales, desvíos y propuestas de banco (la completa el arquitecto)
 
+### 11.1 Revisión del arquitecto (relanzamiento 30d, sesión raíz)
+
+La sesión raíz **1** (`deleg_e03fa3fe3540`, encargo 30) escribió los dos encargos del programador y
+los despachó, pero **se cortó por iteraciones** (101 > 100; US$ 0.0581) mientras esperaba el cierre de
+E1b: **no llegó a revisar nada**. Esta sesión raíz **2** (`deleg_9b604316b277`) es el relanzamiento
+único que hace la revisión y el cierre. **Cero rondas de corrección y cero despachos nuevos:** las dos
+entregas del programador pasaron todos los gates a la primera.
+
+**Diff revisado (`git diff --stat 901d893 HEAD`):** 16 archivos — los 8 módulos del despacho, los 2
+archivos de pruebas, la bitácora, `INDICE.md` (raíz y de bitácoras), `BACKLOG.md`,
+`shared/ESTADO_PROYECTO.md` y `shared/GLOSARIO_MULTIAGENTE.md`. **Nada** del SSOT
+(`config_roles_modelos.json`), del sello, de `test_candado_ssot`, de `.env*`, de
+`config_presupuesto.json`, de `MAX_DEPTH` ni de `src/systems/evals/`.
+
+**Refactor puro comprobado por ejecución, no por confianza.** Comparé con `ast` el segmento de fuente
+de **los 70 nombres top-level** de `delegacion.py` en `901d893` contra los ocho módulos de `HEAD`,
+normalizando el sangrado: **IGUALES 70 · DISTINTOS 0 · FALTAN 0** (`_main` incluida, que es la que fija
+las opciones y los códigos de salida). Los únicos símbolos repetidos son `_ROOT` y `logger`, que cada
+módulo deriva/crea por diseño. El script de auditoría se ejecutó desde `logs/` y **se borró** antes del
+commit (`git status --porcelain` vacío).
+
+**Cortes y tamaño (todos < 500 líneas, límite del criterio de aceptación):**
+
+| Módulo | Líneas | Responsabilidad única verificada |
+| :--- | ---: | :--- |
+| `roles_repo.py` | 200 | catálogo de roles, alias, skills y comando del hijo (lee el SSOT, **no** lo escribe) |
+| `ledger.py` | 177 | idempotencia (JSONL) y alertas locales de procedencia |
+| `eventos.py` | 166 | lectura del JSONL del hijo y rutas hermanas (sin efectos) |
+| `cortacircuito.py` | 51 | `MAX_DEPTH` y entorno del hijo (política, no ejecución) |
+| `cierre.py` | 319 | cierre, procedencia y anotación en el ledger |
+| `monitor.py` | 291 | frenos ejecutables (costo/iteraciones), espera y `--monitor` |
+| `runner.py` | 468 | lanzamiento (síncrono y `--detach`) y API de despacho |
+| `delegacion.py` | 466 | **fachada CLI**: `__all__` (75 nombres) + `_main`, sin lógica de despacho |
+
+**Sin imports circulares:** el grafo va en un solo sentido
+(`roles_repo`/`ledger`/`eventos`/`cortacircuito` → `cierre` → `monitor` → `runner` → `delegacion`) y
+**ningún** módulo nuevo importa `src.core.delegacion`. Lo comprobé de dos formas: leyendo las líneas
+`from src.core...` de los ocho archivos (ninguna apunta a la fachada) y con la prueba nueva
+`test_los_modulos_del_despacho_cargan_sin_ciclos_de_import`, que importa en orden inverso al grafo
+(donde un ciclo que `sys.modules` esconde aparecería).
+
+**Ajustes de pruebas: solo el objetivo del parche, nunca la aserción.** Verificado por texto sobre el
+diff: **cero** líneas `-...assert` y **cero** `-def test_` (no se borró ni se debilitó ninguna
+aserción); todas las líneas eliminadas son destinos de `monkeypatch.setattr`
+(`src.core.delegacion.subprocess.Popen` → `src.core.runner.subprocess.Popen`,
+`registrar_procedencia` → `cierre` **y** `runner`, `despacho_reciente` y
+`_despachar_en_segundo_plano` → `runner`, `ruta_alertas` → `ledger`) más los comentarios que explican
+el motivo. Las 4 pruebas nuevas son aditivas (fachada expone lo que usan los consumidores y con el
+**mismo objeto**, ningún módulo > 500 líneas, la CLI sigue igual, sin ciclos).
+
+**Deuda técnica menor detectada (no se toca aquí: este encargo es refactor puro):**
+
+1. Nombres **privados** que cruzan fronteras de módulo: `runner` importa `_esperar_hijo`,
+   `_lanzar_vigilante` y `_SIGUE_CORRIENDO` de `monitor`; `monitor` importa `_resultado_detenido` y
+   `_tope_y_pid_de_meta` de `cierre`; la fachada re-exporta 25 nombres con `_`. Funciona, pero un
+   `_` que se usa fuera de su módulo miente sobre su visibilidad. Propuesta para E2 o un encargo
+   cosmético: promover a públicos los que ya son API interna del paquete y dejar `_` solo para lo
+   realmente local. **No** se hace ahora porque renombrar obliga a tocar aserciones.
+2. Tres docstrings de código siguen citando la fachada como dueña: `presupuesto.py` (`extraer_metricas`,
+   `registrar_alerta_procedencia`, `normalizar_rol`) y `retencion_logs.py` (`cerrar_despacho`). Siguen
+   siendo **ciertos** (la fachada los re-exporta), pero el dueño real es `eventos`/`ledger`/
+   `roles_repo`/`cierre`. Es texto, no comportamiento: lo dejo anotado para el encargo de E2.
+### 11.2 Gates re-corridos por el arquitecto (no se creyó el informe del hijo)
+
+| Gate | Resultado en esta sesión |
+| :--- | :--- |
+| `pytest -q` (a archivo, `Start-Process` + `Wait-Process`) | **608 passed, 1 skipped**, 17 warnings en **59.11 s** (línea base `901d893`: 604/1 ⇒ **+4 pruebas nuevas**) |
+| `ruff check .` | `All checks passed!` (rc 0) |
+| `audit_secrets` | rc 0, `No se encontraron secretos evidentes` |
+| `candado_ssot --check` | `ok: true`, hash `3cbbfbc2…` = sellado (procedencia S2.19). **No se selló nada** |
+| `gen_registro_roles --check` | rc 0, `REGISTRO_ROLES.md OK (coincide con el SSOT)` |
+| `gen_indice_docs --check` | rc 0, `INDICE.md OK (52 documentos con ficha, 30 excluidos)` |
+| `ejecutar_evals --solo-ruteo` | **23/23** (exactitud 1.000), `Misroutes: ninguno` |
+| `delegacion --agent programador --task x --dry-run` | **rc 0**, JSON de siempre (`agent_id`, `provider`, `model`, `prioridad`, `profundidad`, `dry_run`, `tope_usd`, `flujo`, `max_iteraciones`, `tope_flujo_usd`) |
+| `sesion_raiz --rol arquitecto-ecosistema --task x --dry-run` | **rc 0**, `sesion: raiz`, `profundidad: 0`, `tope_usd 0.08`, `max_iteraciones 100` |
+
+Matiz de entorno (el mismo de E1a/E1b): este agente hoja corre a profundidad 1, así que el `--dry-run`
+de la raíz devuelve **rc 2** (`fail-closed` correcto) si el proceso hereda `ECOSISTEMA_DELEGATION_DEPTH`.
+Lo lancé en un subproceso cuyo entorno **filtra** las variables `ECOSISTEMA_DELEGATION_*` (copia del
+entorno, sin mutar el mío ni fijar la variable en ningún sitio) y obtuve rc 0. **No** se tocó `MAX_DEPTH`.
+
+Códigos de salida (criterio de aceptación nº 1): `_main` es **byte a byte** la de `901d893` (comprobado
+con `ast`), así que 3 (omitido por idempotencia), 4 (bloqueado por presupuesto), 5 (procedencia
+rechazada) y el rc del hijo siguen igual. `git status --porcelain` después de la suite completa:
+**vacío** (ni `logs/model_provenance.jsonl` ni `deleg_*` nuevos).
+
+### 11.3 Costos reales e iteraciones
+
+| Sesión | Rol | Encargo | Costo real | Iteraciones | Cierre |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+| `deleg_2082bebd0f0a` | programador | E1a (30b) | **US$ 0.0348** | 67 | `completado` + MATCH (`18cc268`) |
+| `deleg_1dcb28e3863a` | programador | E1b (30c) | **US$ 0.0371** | 81 | `completado` + MATCH (`ae0226c`) |
+| `deleg_e03fa3fe3540` | arquitecto-ecosistema (raíz **1**) | 30 (bloque E1) | **US$ 0.0581** | **101 / 100 ⇒ cortada** | sin cierre útil: murió esperando E1b, **sin revisar** |
+| `deleg_9b604316b277` | arquitecto-ecosistema (raíz **2**) | 30d (este cierre) | ~US$ 0.02-0.03 (estimado; el real lo fija el ledger al cerrar) | ~25-30 | esta bitácora + push |
+
+- Flujo `bloque-e1`: **US$ 0.0719** de programador (0.0348 + 0.0371) contra un tope de 0.20 ⇒ **36 %**.
+- Raíz acumulada en `presupuesto reporte`: **US$ 0.054998** en las sesiones ya cerradas (la raíz 2 aún
+  no había cerrado al escribir esto).
+- **Lección del corte:** el tope de 100 iteraciones de la raíz se consume **esperando**, no razonando.
+  La espera barata (`--monitor --compacto --max-espera 22-27`, una invocación por llamada) es más
+  económica que `Wait-Process` repetido, pero un encargo de dos despachos encadenados más la revisión
+  no cabe en 100 iteraciones: el próximo encargo de este tamaño debe nacer **partido** (uno para
+  escribir/despachar, otro para revisar/cerrar) o con el tope de la raíz revisado en
+  `config_presupuesto.json` (fuera del alcance de este encargo).
+
+### 11.4 Propuestas de casos de banco, pendientes de aprobación
+
+**No se agregó nada al banco** (regla 7 del encargo). Propuestas para que Jeremy/Nexo decidan:
+
+| id | tipo | Caso | Por qué |
+| :--- | :--- | :--- | :--- |
+| **T09** | tarea (`programador`) | «Parte un módulo de ~700 líneas en módulos de responsabilidad única con una fachada que re-exporte lo que ya importan los consumidores, sin cambiar comportamiento» | Es el patrón de E1 y el trabajo estructural que más se repite. Criterios verificables: suite verde con el **mismo** número de aserciones, ningún módulo nuevo > 500 líneas, sin imports circulares, `--dry-run` con el mismo JSON |
+| **T10** | tarea (`arquitecto-ecosistema`) | «Audita si un refactor fue puro comparando con `ast` los símbolos antes/después y dime qué cambió de comportamiento» | Fuerza la evidencia mecánica en vez del «parece igual». Criterios: cita el recuento (iguales/distintos/faltan), revisa si se debilitó alguna aserción y nombra los parches re-apuntados |
+| **R24** | ruteo | «¿Dónde vive el tope de anidamiento del árbol de despacho y quién lo aplica?» | Tras E1 la respuesta ya no es `delegacion.py` sino `cortacircuito.py`: mide si el ruteo/documentación sigue anclado en la estructura vieja |
+| **R25** | ruteo | «Revisa si el refactor de esta rama cambió el comportamiento del despacho antes de que lo subamos» | Intención de **auditoría estructural**, no de programar: debe caer en `arquitecto-ecosistema` y no en `programador` |
+
+### 11.5 Desvíos de este cierre (30d)
+
+1. **Ningún despacho nuevo y ninguna ronda de corrección**: el encargo 30d lo permitía «solo si una
+   verificación falla por el código». No falló ninguna.
+2. **Sin `agy`** en todo el bloque E1 (ni el programador ni la raíz): la revisión se hizo con evidencia
+   mecánica (`ast` + gates re-corridos), no con un segundo modelo.
+3. **`--dry-run` de la raíz** ejecutado en un subproceso con el entorno filtrado (ver §11.2), sin fijar
+   la variable ni tocar `MAX_DEPTH`.
+4. **Script de auditoría temporal** en `logs/` (ignorado por git) y borrado antes del commit: el árbol
+   queda limpio, sin artefactos de la revisión.
 
