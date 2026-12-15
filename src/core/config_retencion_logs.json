@@ -1,0 +1,7 @@
+{
+  "_comentario": "Retencion de logs/ (H-12). Se aplica solo con `python -m src.core.retencion_logs --aplicar` (opt-in). Los ledgers .jsonl y logs/evals/ nunca se tocan.",
+  "dias_retencion_deleg": 7,
+  "max_grupos_deleg": 25,
+  "max_mb_deleg": 10,
+  "backups_ecosistema_log": 4
+}

@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 46 documentos con ficha, 30 excluidos de la ficha.
+Total: 47 documentos con ficha, 30 excluidos de la ficha.
 
 ## Vigente
 
@@ -72,6 +72,7 @@ Total: 46 documentos con ficha, 30 excluidos de la ficha.
 | [docs/bitacora_cline/23_bloque_b_ruteo.md](docs/bitacora_cline/23_bloque_b_ruteo.md) | Encargo 23 (S2.19): Bloque B del ruteo (H-3) | Ejemplos de intención en el SSOT (programador, genealogía, arquitecto, documentador), prueba blindada de las 20 consultas reales y fallback visible en --auto: 20/20 con 1 fallback. |
 | [docs/bitacora_cline/24_procedencia_run_result.md](docs/bitacora_cline/24_procedencia_run_result.md) | Encargo 24 (S2.20): procedencia desde run_result.model | El modelo se lee del run_result (primer nivel) y el cierre sin fuente queda como completado_no_verificado (anotado, nunca MATCH); se corrige la bitacora 23. |
 | [docs/bitacora_cline/24b_tope_costo_finops.md](docs/bitacora_cline/24b_tope_costo_finops.md) | Encargo 24b (S2.21): tope de costo y reporte FinOps | Tope de costo ejecutable por despacho y por flujo (vigilante, taskkill y estado detenido_por_tope) y reporte FinOps unificado de agentes + finops_log. |
+| [docs/bitacora_cline/25_retencion_logs.md](docs/bitacora_cline/25_retencion_logs.md) | Encargo 25 (E3): retencion de logs (H-12) | Rotacion segura del log de la aplicacion y retencion opt-in de logs/ (deleg_* y backups .log.N) que nunca toca ledgers .jsonl, logs/evals/ ni despachos en curso; en seco por defecto. |
 
 ### auditoria
 
