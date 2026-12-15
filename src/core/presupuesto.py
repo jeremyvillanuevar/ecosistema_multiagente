@@ -49,8 +49,13 @@ _LIMA = timezone(timedelta(hours=-5))
 _TOPE_DESPACHO_DEFAULT = 0.05
 _TOPE_FLUJO_DEFAULT = 0.05
 _INTERVALO_DEFAULT = 2.0
+# Limite de iteraciones por despacho (encargo 26). Antes el freno era una frase en las reglas
+# ("~25 iteraciones") que el LLM podia ignorar; ahora se cuenta y se hace cumplir igual que el
+# costo. `<= 0` en la config o en el flag DESACTIVA el freno.
+_MAX_ITERACIONES_DEFAULT = 40
 
 _ESTADO_DETENIDO = "detenido_por_tope"
+_ESTADO_DETENIDO_ITER = "detenido_por_iteraciones"
 _ESTADO_LANZADO = "lanzado"
 
 
@@ -95,6 +100,12 @@ def intervalo_vigilancia(config=None) -> float:
     """Segundos entre sondeos del vigilante (>= 0.05 para no martillear el disco)."""
     cfg = cargar_config() if config is None else config
     return max(0.05, _numero(cfg.get("intervalo_vigilancia_s"), _INTERVALO_DEFAULT))
+
+
+def max_iteraciones(config=None) -> int:
+    """Iteraciones maximas por despacho (`--max-iteraciones` lo sobreescribe; `<= 0` no frena)."""
+    cfg = cargar_config() if config is None else config
+    return int(_numero(cfg.get("max_iteraciones_por_despacho"), _MAX_ITERACIONES_DEFAULT))
 
 
 # --- Lectura tolerante de JSONL -----------------------------------------------------------
@@ -162,6 +173,33 @@ def costo_acumulado(ruta_salida) -> float:
     return round(max(sum(por_agente.values()), total_run_result), 9)
 
 
+def iteraciones_acumuladas(ruta_salida) -> int:
+    """Iteraciones del ARBOL de un despacho, contadas en su salida JSONL de cline-cli.
+
+    Se cuentan TODOS los eventos `agent_event` cuyo `event.type` es `iteration_start` (los
+    subagentes emiten los suyos): la suma es el trabajo total del arbol. El
+    `run_result.iterations` del cierre se usa como COTA INFERIOR (`max`), igual que
+    `costo_acumulado` hace con `totalCost`: si la salida no trae los eventos (o llego truncada)
+    el cierre sigue informando las iteraciones reales.
+
+    Tolerante a lineas corruptas y a archivo inexistente (0).
+    """
+    contadas = 0
+    total_run_result = 0
+    for obj in _iterar_jsonl(ruta_salida):
+        if not isinstance(obj, dict):
+            continue
+        if obj.get("type") == "run_result":
+            valor = obj.get("iterations")
+            if isinstance(valor, int) and not isinstance(valor, bool):
+                total_run_result = max(total_run_result, valor)
+            continue
+        evento = obj.get("event")
+        if isinstance(evento, dict) and evento.get("type") == "iteration_start":
+            contadas += 1
+    return max(contadas, total_run_result)
+
+
 def _hay_cierre(ruta_salida) -> bool:
     """True si la salida ya trae el `done` del agente o el `run_result` de cierre."""
     for obj in _iterar_jsonl(ruta_salida):
@@ -225,6 +263,21 @@ def ruta_marcador(ruta_salida) -> Path:
         tag = nombre[len(prefijo):-len(sufijo)]
         return ruta.with_name(f"deleg_{tag}.tope.json")
     return ruta.with_name(f"{nombre}.tope.json")
+
+
+def ruta_marcador_iteraciones(ruta_salida) -> Path:
+    """`deleg_<tag>.out.json` -> `deleg_<tag>.iteraciones.json` (junto a la salida del despacho).
+
+    Para cualquier otra ruta se agrega el sufijo: `<nombre>.iteraciones.json`. Es la gemela de
+    `ruta_marcador` (marcador de tope de costo).
+    """
+    ruta = Path(ruta_salida)
+    nombre = ruta.name
+    prefijo, sufijo = "deleg_", ".out.json"
+    if nombre.startswith(prefijo) and nombre.endswith(sufijo):
+        tag = nombre[len(prefijo):-len(sufijo)]
+        return ruta.with_name(f"deleg_{tag}.iteraciones.json")
+    return ruta.with_name(f"{nombre}.iteraciones.json")
 
 
 def detener_proceso(pid, ejecutar=subprocess.run) -> bool:
@@ -313,6 +366,34 @@ def detener_por_tope(ruta_salida, pid, costo, tope, detener=detener_proceso) -> 
     return datos
 
 
+def detener_por_iteraciones(ruta_salida, pid, iteraciones, maximo, detener=detener_proceso) -> dict:
+    """Detiene el arbol del proceso y deja el marcador `deleg_<tag>.iteraciones.json`.
+
+    Idempotente: si el marcador ya existe se devuelve TAL CUAL y NO se vuelve a matar (el
+    vigilante, la espera del despacho y el monitor pueden coincidir; solo el primero actua).
+
+    Marcador: `{"estado": "detenido_por_iteraciones", "iteraciones", "max_iteraciones", "pid", "ts"}`.
+    """
+    marcador = ruta_marcador_iteraciones(ruta_salida)
+    if marcador.exists():
+        try:
+            return json.loads(marcador.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass  # marcador corrupto: se reescribe
+    if pid is not None:
+        detener(pid)
+    datos = {
+        "estado": _ESTADO_DETENIDO_ITER,
+        "iteraciones": int(iteraciones),
+        "max_iteraciones": int(maximo),
+        "pid": int(pid) if pid is not None else None,
+        "ts": time.time(),
+    }
+    marcador.parent.mkdir(parents=True, exist_ok=True)
+    marcador.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    return datos
+
+
 def vigilar(
     ruta_salida,
     pid,
@@ -320,45 +401,61 @@ def vigilar(
     *,
     intervalo=2.0,
     max_segundos=None,
+    max_iteraciones=None,
     dormir=time.sleep,
     reloj=time.monotonic,
     pid_vivo=pid_vivo,
     detener=detener_proceso,
 ) -> dict:
-    """Vigila un despacho y lo DETIENE si el costo acumulado supera `tope`.
+    """Vigila un despacho y lo DETIENE si el costo o las iteraciones superan su limite.
 
-    Sale cuando: (a) la salida ya trae `done`/`run_result` (termino solo), (b) el pid ya no
-    existe, (c) se supero el tope (detiene y escribe el marcador) o (d) vencio `max_segundos`.
-    Si el marcador ya existe, devuelve ese estado sin volver a matar (idempotente).
+    Sale cuando: (a) ya existe un marcador de tope o de iteraciones (detenido), (b) la salida ya
+    trae `done`/`run_result` o el pid ya no existe (termino solo), (c) se supero el tope de costo,
+    (d) se supero `max_iteraciones` (solo si `maximo > 0`; `0` o negativo desactiva el freno) o
+    (e) vencio `max_segundos`. Si el marcador ya existe, devuelve ese estado sin volver a matar
+    (idempotente).
+
+    Devuelve siempre `iteraciones`, `max_iteraciones`, `detenido_por_iteraciones` y
+    `detenido_por_tope` para que quien lo lea (CLI, `_esperar_hijo`, el monitor) sepa cual de los
+    dos frenos actuo.
 
     `dormir`/`reloj`/`pid_vivo`/`detener` son inyectables: las pruebas usan un JSONL que crece
     y fakes, nunca procesos reales.
     """
     ruta = Path(ruta_salida)
     marcador = ruta_marcador(ruta)
+    marcador_iter = ruta_marcador_iteraciones(ruta)
     tope = float(tope)
+    maximo = int(max_iteraciones) if max_iteraciones is not None else 0
     intervalo = max(0.05, float(intervalo))
     inicio = reloj()
 
     while True:
-        if marcador.exists():
+        if marcador.exists() or marcador_iter.exists():
+            por_iteraciones = not marcador.exists()
             return {
-                "estado": _ESTADO_DETENIDO,
-                "detenido_por_tope": True,
+                "estado": _ESTADO_DETENIDO_ITER if por_iteraciones else _ESTADO_DETENIDO,
+                "detenido_por_tope": not por_iteraciones,
+                "detenido_por_iteraciones": por_iteraciones,
                 "salida": str(ruta),
                 "pid": pid,
-                "marcador": str(marcador),
+                "marcador": str(marcador_iter if por_iteraciones else marcador),
                 "costo_usd": costo_acumulado(ruta),
                 "tope_usd": tope,
+                "iteraciones": iteraciones_acumuladas(ruta),
+                "max_iteraciones": maximo,
             }
         if _hay_cierre(ruta) or (pid is not None and not pid_vivo(pid)):
             return {
                 "estado": "terminado",
                 "detenido_por_tope": False,
+                "detenido_por_iteraciones": False,
                 "salida": str(ruta),
                 "pid": pid,
                 "costo_usd": costo_acumulado(ruta),
                 "tope_usd": tope,
+                "iteraciones": iteraciones_acumuladas(ruta),
+                "max_iteraciones": maximo,
             }
         costo = costo_acumulado(ruta)
         if costo > tope:
@@ -366,21 +463,42 @@ def vigilar(
             return {
                 "estado": _ESTADO_DETENIDO,
                 "detenido_por_tope": True,
+                "detenido_por_iteraciones": False,
                 "salida": str(ruta),
                 "pid": pid,
                 "marcador": str(marcador),
                 "costo_usd": datos.get("costo_usd", costo),
                 "tope_usd": tope,
+                "iteraciones": iteraciones_acumuladas(ruta),
+                "max_iteraciones": maximo,
+            }
+        iteraciones = iteraciones_acumuladas(ruta)
+        if maximo > 0 and iteraciones > maximo:
+            datos = detener_por_iteraciones(ruta, pid, iteraciones, maximo, detener=detener)
+            return {
+                "estado": _ESTADO_DETENIDO_ITER,
+                "detenido_por_tope": False,
+                "detenido_por_iteraciones": True,
+                "salida": str(ruta),
+                "pid": pid,
+                "marcador": str(marcador_iter),
+                "costo_usd": costo,
+                "tope_usd": tope,
+                "iteraciones": datos.get("iteraciones", iteraciones),
+                "max_iteraciones": maximo,
             }
         transcurrido = reloj() - inicio
         if max_segundos is not None and transcurrido >= max_segundos:
             return {
                 "estado": "en_curso",
                 "detenido_por_tope": False,
+                "detenido_por_iteraciones": False,
                 "salida": str(ruta),
                 "pid": pid,
                 "costo_usd": costo,
                 "tope_usd": tope,
+                "iteraciones": iteraciones,
+                "max_iteraciones": maximo,
                 "segundos_esperados": round(transcurrido, 1),
             }
         espera = intervalo if max_segundos is None else min(intervalo, max(0.0, max_segundos - transcurrido))
@@ -585,6 +703,16 @@ def _main(argv=None):
     vig.add_argument("--salida", metavar="RUTA", required=True, help="Salida JSONL del hijo")
     vig.add_argument("--pid", type=int, required=True, help="PID del hijo (se mata su arbol)")
     vig.add_argument("--tope", type=float, required=True, help="Tope del despacho en US$")
+    vig.add_argument(
+        "--max-iteraciones",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "Iteraciones maximas del arbol antes de detenerlo "
+            "(default: max_iteraciones_por_despacho de config_presupuesto.json; <= 0 no frena)"
+        ),
+    )
     vig.add_argument("--intervalo", type=float, default=None, help="Segundos entre sondeos")
     vig.add_argument("--max-espera", type=float, default=None, help="Salir tras N segundos")
 
@@ -599,8 +727,14 @@ def _main(argv=None):
         return 0
 
     intervalo = args.intervalo if args.intervalo is not None else intervalo_vigilancia()
+    maximo = args.max_iteraciones if args.max_iteraciones is not None else max_iteraciones()
     resultado = vigilar(
-        args.salida, args.pid, args.tope, intervalo=intervalo, max_segundos=args.max_espera
+        args.salida,
+        args.pid,
+        args.tope,
+        intervalo=intervalo,
+        max_segundos=args.max_espera,
+        max_iteraciones=maximo,
     )
     print(json.dumps(resultado, ensure_ascii=False, indent=2))
     return 0

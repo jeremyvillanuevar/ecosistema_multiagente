@@ -1117,3 +1117,157 @@ def test_sincrono_vencido_detiene_el_arbol_y_no_anota_completado(monkeypatch, tm
     estados = _estados(panel) if panel.exists() else []
     assert "completado" not in estados
 
+
+# --- Encargo 26: limite de iteraciones EJECUTABLE en el despacho ----------------------------
+
+
+def _linea_iteracion(numero):
+    """Evento `iteration_start` con la forma real de cline-cli."""
+    return json.dumps(
+        {
+            "ts": "t",
+            "type": "agent_event",
+            "event": {"type": "iteration_start", "iteration": numero, "agentId": "agent_x"},
+        }
+    )
+
+
+def test_cierre_detenido_por_iteraciones_anota_el_ledger(monkeypatch, tmp_path):
+    panel, salida, _clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _usage_de("agent_x", 0.02) + "\n" + "\n".join(_linea_iteracion(n) for n in range(1, 4)) + "\n",
+        encoding="utf-8",
+    )
+    presupuesto.detener_por_iteraciones(salida, 4242, 3, 2, detener=lambda _pid: True)
+
+    cierre = delegacion.cerrar_despacho(salida)
+
+    assert cierre["estado"] == "detenido_por_iteraciones"
+    assert cierre["iteraciones"] == 3
+    assert cierre["max_iteraciones"] == 2
+    assert cierre["verificado"] is False
+    assert cierre["costo_usd"] == pytest.approx(0.02)
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "detenido_por_iteraciones"
+    assert linea["verificado"] is False
+    assert linea["iteraciones"] == 3
+
+    # Idempotente: el cierre queda cacheado y no se vuelve a anotar.
+    n = len(_estados(panel))
+    assert delegacion.cerrar_despacho(salida)["estado"] == "detenido_por_iteraciones"
+    assert len(_estados(panel)) == n
+
+
+def test_monitor_devuelve_detenido_por_iteraciones_cuando_hay_marcador(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text("\n".join(_linea_iteracion(n) for n in range(1, 4)) + "\n", encoding="utf-8")
+    presupuesto.detener_por_iteraciones(salida, 4242, 3, 2, detener=lambda _pid: True)
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+
+    assert res["completado"] is False
+    assert res["estado"] == "detenido_por_iteraciones"
+    assert res["cierre"]["estado"] == "detenido_por_iteraciones"
+    assert res["cierre"]["iteraciones"] == 3
+
+
+class _PopenPorIteraciones:
+    """Hijo falso que solo termina cuando `detener_proceso` lo marca como detenido."""
+
+    def __init__(self):
+        self.pid = 8888
+        self.returncode = None
+        self.detenido = False
+
+    def wait(self, timeout=None):
+        if not self.detenido:
+            raise subprocess.TimeoutExpired(cmd="cline-cli", timeout=timeout)
+        self.returncode = -9
+        return self.returncode
+
+
+def test_esperar_hijo_detiene_por_iteraciones_y_devuelve_entero(monkeypatch, tmp_path):
+    salida = tmp_path / "deleg_112233445566.out.json"
+    salida.write_text("\n".join(_linea_iteracion(n) for n in range(1, 6)) + "\n", encoding="utf-8")
+    proc = _PopenPorIteraciones()
+    detenidos = []
+
+    def detener(pid):
+        detenidos.append(pid)
+        proc.detenido = True
+        return True
+
+    monkeypatch.setattr("src.core.presupuesto.detener_proceso", detener)
+
+    rc = delegacion._esperar_hijo(proc, salida, None, 1, intervalo=0.05, max_iteraciones=2)
+
+    assert detenidos == [8888]
+    assert isinstance(rc, int)
+    assert rc is not delegacion._SIGUE_CORRIENDO
+    assert rc == -9
+    assert presupuesto.ruta_marcador_iteraciones(salida).exists()
+
+
+def test_dry_run_informa_el_limite_de_iteraciones():
+    assert lanzar_agente_rol("programador", "x", dry_run=True)["max_iteraciones"] == 40
+    assert lanzar_agente_rol("programador", "x", dry_run=True, max_iteraciones=7)["max_iteraciones"] == 7
+    # `<= 0` desactiva el freno: no se pasa limite (None) al despacho.
+    assert lanzar_agente_rol("programador", "x", dry_run=True, max_iteraciones=0)["max_iteraciones"] is None
+
+
+def test_main_acepta_max_iteraciones_y_tope_flujo(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+
+    rc = delegacion._main(
+        [
+            "--agent", "programador", "--task", "x", "--dry-run",
+            "--max-iteraciones", "7", "--tope-flujo-usd", "0.2",
+        ]
+    )
+    salida = json.loads(capsys.readouterr().out)
+
+    assert rc == 0
+    assert salida["max_iteraciones"] == 7
+    assert salida["tope_flujo_usd"] == pytest.approx(0.2)
+
+
+# --- Encargo 26 / Bloque 3: --tope-flujo-usd ------------------------------------------------
+
+
+def test_flujo_agotado_no_llama_al_despacho(monkeypatch, tmp_path):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    _ledger_con_gasto(panel, "f", 0.06)  # config: tope del flujo 0.05 => agotado
+
+    monkeypatch.setattr(
+        "src.core.delegacion._despachar_en_segundo_plano",
+        lambda *_a, **_k: pytest.fail("el flujo agoto su tope: no debe lanzarse nada"),
+    )
+
+    resultado = lanzar_agente_rol("programador", "x", flujo="f", detach=True)
+
+    assert resultado["bloqueado_por_presupuesto"] is True
+    assert resultado["tope_usd"] == pytest.approx(0.05)
+
+
+def test_tope_flujo_por_parametro_desbloquea_y_usa_el_saldo(monkeypatch, tmp_path):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    _ledger_con_gasto(panel, "f", 0.06)  # saldo con tope 0.10 => 0.04
+    llamadas = {}
+
+    def falso(*args, **kwargs):
+        llamadas["args"] = args
+        llamadas["kwargs"] = kwargs
+        return {"completado": True, "estado": "completado"}
+
+    monkeypatch.setattr("src.core.delegacion._despachar_en_segundo_plano", falso)
+
+    resultado = lanzar_agente_rol("programador", "x", flujo="f", detach=True, tope_flujo_usd=0.10)
+
+    assert resultado.get("bloqueado_por_presupuesto") is None
+    assert resultado["completado"] is True
+    # Tope efectivo del despacho = min(tope_usd_por_despacho 0.05, saldo 0.04)
+    assert resultado["tope_usd"] == pytest.approx(0.04)
+    assert resultado["tope_flujo_usd"] == pytest.approx(0.10)
+    assert llamadas["kwargs"]["tope_usd"] == pytest.approx(0.04)
+

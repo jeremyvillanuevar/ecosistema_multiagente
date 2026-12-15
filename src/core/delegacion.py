@@ -332,6 +332,9 @@ def _leer_si_existe(ruta, limite: int = 20000) -> str:
 # aparte, `presupuesto vigilar`) y la espera del despacho comprueban el `totalCost` acumulado
 # contra el tope y detienen el arbol del hijo. El marcador `deleg_<tag>.tope.json` los hace
 # idempotentes entre si (solo el primero mata).
+# Encargo 26: el freno de ITERACIONES deja de ser una frase de las reglas y se vuelve ejecutable
+# por las mismas cuatro vias (vigilante, espera del --detach, --monitor y via sincrona), con su
+# propio marcador `deleg_<tag>.iteraciones.json` y el estado `detenido_por_iteraciones`.
 _SIGUE_CORRIENDO = object()
 
 
@@ -351,11 +354,33 @@ def _supera_tope(ruta_salida, tope_usd, pid) -> bool:
     return True
 
 
-def _esperar_hijo(proc, ruta_salida, tope_usd, espera, intervalo=2.0):
-    """Espera al hijo en tramos de `intervalo`, comprobando el costo contra el tope.
+def _supera_iteraciones(ruta_salida, maximo, pid) -> bool:
+    """True si el arbol ya supero `maximo` iteraciones (deja el marcador y detiene el arbol).
+
+    Espejo de `_supera_tope`: `maximo` falsy (None o 0) desactiva el freno y, si el marcador ya
+    existe, devuelve True sin volver a matar (idempotente con el vigilante y el monitor).
+    `detener_proceso` se resuelve EN LA LLAMADA (no en el `def`) para que las pruebas lo puedan
+    monkeypatchear: asi nunca se mata un proceso real.
+    """
+    if not maximo:
+        return False
+    if presupuesto.ruta_marcador_iteraciones(ruta_salida).exists():
+        return True
+    iteraciones = presupuesto.iteraciones_acumuladas(ruta_salida)
+    if iteraciones <= maximo:
+        return False
+    logger.warning(f"Limite de iteraciones superado: {iteraciones} > {maximo} (pid={pid})")
+    presupuesto.detener_por_iteraciones(
+        ruta_salida, pid, iteraciones, maximo, detener=presupuesto.detener_proceso
+    )
+    return True
+
+
+def _esperar_hijo(proc, ruta_salida, tope_usd, espera, intervalo=2.0, max_iteraciones=None):
+    """Espera al hijo en tramos de `intervalo`, comprobando el costo y las iteraciones.
 
     `espera` falsy = sin limite (modo sincrono): bloquea hasta que el hijo termine.
-    Devuelve el returncode, o `_SIGUE_CORRIENDO` si vencio la ventana (o no murio tras el tope).
+    Devuelve el returncode, o `_SIGUE_CORRIENDO` si vencio la ventana (o no murio tras el freno).
     """
     inicio = time.monotonic()
     while True:
@@ -370,10 +395,15 @@ def _esperar_hijo(proc, ruta_salida, tope_usd, espera, intervalo=2.0):
                     return proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     return _SIGUE_CORRIENDO
+            if _supera_iteraciones(ruta_salida, max_iteraciones, proc.pid):
+                try:
+                    return proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    return _SIGUE_CORRIENDO
             time.sleep(0.05)  # solo relevante con procesos falsos (wait real ya espero)
 
 
-def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad):
+def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=None):
     """Lanza `python -m src.core.presupuesto vigilar` en segundo plano (muere con el hijo)."""
     cmd = [
         sys.executable, "-m", "src.core.presupuesto", "vigilar",
@@ -382,6 +412,8 @@ def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad):
         "--tope", str(tope_usd),
         "--intervalo", str(presupuesto.intervalo_vigilancia()),
     ]
+    if max_iteraciones:
+        cmd += ["--max-iteraciones", str(int(max_iteraciones))]
     try:
         return subprocess.Popen(
             cmd,
@@ -397,7 +429,8 @@ def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad):
 
 
 def _despachar_en_segundo_plano(
-    agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, tope_usd=None, flujo=None
+    agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, tope_usd=None,
+    flujo=None, max_iteraciones=None,
 ):
     """Lanza el hijo con salida a archivo y espera hasta `espera` segundos.
 
@@ -405,9 +438,10 @@ def _despachar_en_segundo_plano(
     - Si no => se deja corriendo y se devuelve `pid` + rutas para consultarlo.
       Se anota el despacho como "lanzado" (bloqueo corto; no impide reintentos).
 
-    Tope de costo (S2.21): `meta.json` guarda `tope_usd` y `flujo`; tras lanzar el hijo se lanza
-    el vigilante (`presupuesto vigilar`) y la espera comprueba el costo acumulado en cada vuelta
-    (doble seguro, idempotente con el marcador `deleg_<tag>.tope.json`).
+    Topes (S2.21 y encargo 26): `meta.json` guarda `tope_usd`, `flujo` y `max_iteraciones`; tras
+    lanzar el hijo se lanza el vigilante (`presupuesto vigilar`) y la espera comprueba el costo
+    acumulado y las iteraciones en cada vuelta (doble seguro, idempotente con los marcadores
+    `deleg_<tag>.tope.json` y `deleg_<tag>.iteraciones.json`).
 
     Motivo: el shell del orquestador mata los comandos a ~30s; un despacho que invoca
     `cline-cli` (trabajo multi-paso) puede exceder ese limite. Asi no se pierde.
@@ -420,9 +454,10 @@ def _despachar_en_segundo_plano(
 
     fo = open(out_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
     fe = open(err_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
-    # Un reintento reutiliza el mismo tag: borra el cierre y el marcador de tope anteriores.
+    # Un reintento reutiliza el mismo tag: borra el cierre y los marcadores anteriores.
     _ruta_hermana(out_path, "cierre").unlink(missing_ok=True)
     _ruta_hermana(out_path, "tope").unlink(missing_ok=True)
+    _ruta_hermana(out_path, "iteraciones").unlink(missing_ok=True)
     proc = subprocess.Popen(
         cmd,
         stdout=fo,
@@ -445,14 +480,18 @@ def _despachar_en_segundo_plano(
                     "ts": time.time(),
                     "tope_usd": tope_usd,
                     "flujo": flujo,
+                    "max_iteraciones": max_iteraciones,
                 },
                 ensure_ascii=False,
             ),
             encoding="utf-8",
         )
     if tope_usd is not None:
-        _lanzar_vigilante(out_path, proc.pid, tope_usd, profundidad)
-    rc = _esperar_hijo(proc, out_path, tope_usd, espera, intervalo=presupuesto.intervalo_vigilancia())
+        _lanzar_vigilante(out_path, proc.pid, tope_usd, profundidad, max_iteraciones)
+    rc = _esperar_hijo(
+        proc, out_path, tope_usd, espera,
+        intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=max_iteraciones,
+    )
     if rc is _SIGUE_CORRIENDO:
         # El hijo sigue corriendo: NO se cierran fo/fe (el hijo heredo los handles).
         if clave is not None:
@@ -476,6 +515,7 @@ def _despachar_en_segundo_plano(
             "clave": clave,
             "tope_usd": tope_usd,
             "flujo": flujo,
+            "max_iteraciones": max_iteraciones,
         }
 
     fo.close()
@@ -502,6 +542,7 @@ def _despachar_en_segundo_plano(
         "clave": clave,
         "tope_usd": tope_usd,
         "flujo": flujo,
+        "max_iteraciones": max_iteraciones,
         "stdout": _leer_si_existe(out_path),
         "stderr": _leer_si_existe(err_path),
     }
@@ -702,6 +743,58 @@ def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
     return cierre
 
 
+def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
+    """Cierre de un despacho DETENIDO por iteraciones: estado `detenido_por_iteraciones`.
+
+    Gemela de `_cerrar_por_tope`. Se anota en el ledger aunque NO haya `run_result` (el hijo fue
+    matado a mitad): las iteraciones salen del marcador y, si faltaran, de la propia salida
+    (`iteraciones_acumuladas`), y el costo de los eventos `usage` ya emitidos. La logica de
+    procedencia de la tarea 24 no cambia: se calcula igual, solo cambia el estado.
+    """
+    try:
+        marcador = json.loads(ruta_iteraciones.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        marcador = {}
+    costo = presupuesto.costo_acumulado(ruta_salida)
+    iteraciones = marcador.get("iteraciones")
+    if not isinstance(iteraciones, int) or isinstance(iteraciones, bool):
+        iteraciones = presupuesto.iteraciones_acumuladas(ruta_salida)
+    maximo = marcador.get("max_iteraciones", meta.get("max_iteraciones"))
+    modelo_despacho = buscar_modelo_despacho(ruta_salida)
+    modelo_evento, origen = modelo_despacho if modelo_despacho is not None else (None, "desconocido")
+    proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
+    registrar_procedencia(proc)
+    metricas = extraer_metricas(buscar_run_result(ruta_salida))
+    metricas["totalCost"] = round(float(costo), 9)
+    extras = _extras_de_tope(meta)
+    cierre = {
+        "estado": "detenido_por_iteraciones",
+        "agent_id": meta["agent_id"],
+        "clave": meta["clave"],
+        **extras,
+        "iteraciones": int(iteraciones),
+        "max_iteraciones": maximo,
+        "costo_usd": round(float(costo), 9),
+        "modelo_declarado": proc.modelo_declarado,
+        "modelo_cline": proc.modelo_real or None,
+        "provider_cline": proc.provider_real,
+        "procedencia": proc.veredicto,
+        "origen_procedencia": proc.origen,
+        "verificado": False,
+        **metricas,
+    }
+    logger.warning(
+        f"Despacho '{meta['agent_id']}' DETENIDO por iteraciones: {cierre['iteraciones']} "
+        f"(maximo {maximo})"
+    )
+    anotar_despacho(
+        meta["clave"], Path(meta["panel"]), estado="detenido_por_iteraciones",
+        extra={**cierre, "verificado": False},
+    )
+    ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    return cierre
+
+
 def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj=None):
     """Cierra el ciclo de un despacho en segundo plano (N4), valida la procedencia (H4) y
     registra las metricas de uso/costo en el ledger.
@@ -739,6 +832,11 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
     ruta_tope = _ruta_hermana(ruta_salida, "tope")
     if ruta_tope is not None and ruta_tope.exists():
         return _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope)
+
+    # Limite de iteraciones (encargo 26): mismo mecanismo con su propio marcador.
+    ruta_iteraciones = _ruta_hermana(ruta_salida, "iteraciones")
+    if ruta_iteraciones is not None and ruta_iteraciones.exists():
+        return _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones)
 
     inicio = reloj()
     run_result = buscar_run_result(ruta_salida)
@@ -820,21 +918,30 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
 
 
 def _tope_y_pid_de_meta(ruta_salida):
-    """(tope_usd, pid) del `deleg_<tag>.meta.json` del despacho; (None, None) si no hay meta."""
+    """(tope_usd, max_iteraciones, pid) del `deleg_<tag>.meta.json`; (None, None, None) si no hay."""
     ruta_meta = _ruta_hermana(ruta_salida, "meta")
     if ruta_meta is None or not ruta_meta.exists():
-        return None, None
+        return None, None, None
     try:
         meta = json.loads(ruta_meta.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return None, None
+        return None, None, None
     tope = meta.get("tope_usd")
-    return (float(tope) if isinstance(tope, (int, float)) else None), meta.get("pid")
+    maximo = meta.get("max_iteraciones")
+    return (
+        float(tope) if isinstance(tope, (int, float)) and not isinstance(tope, bool) else None,
+        int(maximo) if isinstance(maximo, int) and not isinstance(maximo, bool) else None,
+        meta.get("pid"),
+    )
 
 
-def _resultado_detenido(ruta, clave, dormir, reloj):
-    """Resultado del monitor cuando el despacho fue detenido por tope (cierra y anota el ledger)."""
-    resultado = {"completado": False, "estado": "detenido_por_tope", "salida": str(ruta), "clave": clave}
+def _resultado_detenido(ruta, clave, dormir, reloj, estado="detenido_por_tope"):
+    """Resultado del monitor cuando el despacho fue detenido (cierra y anota el ledger).
+
+    `estado` es el freno que actuo (`detenido_por_tope` o `detenido_por_iteraciones`); si el
+    cierre existe, manda el estado REAL que quedo en `deleg_<tag>.cierre.json`.
+    """
+    resultado = {"completado": False, "estado": estado, "salida": str(ruta), "clave": clave}
     cierre = cerrar_despacho(ruta, dormir=dormir, reloj=reloj)
     if cierre is not None:
         resultado["cierre"] = cierre
@@ -855,12 +962,14 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
         `cierre`, True solo si el estado del cierre esta en ESTADOS_COMPLETADOS (procedencia
         verificada o completado sin verificar).
       - completado=False -> `estado` = "en_curso" (aun corre), "sin_salida" (no existe el
-        archivo todavia) o "detenido_por_tope": incluye `salida` y `clave` para volver a monitorear.
+        archivo todavia), "detenido_por_tope" o "detenido_por_iteraciones": incluye `salida` y
+        `clave` para volver a monitorear.
 
-    Tope de costo (S2.21): en cada vuelta se comprueba el `costo_acumulado` contra el
-    `tope_usd` de `meta.json` (doble seguro con el vigilante; idempotente por el marcador).
-    Si el marcador `deleg_<tag>.tope.json` ya existe, el despacho se cierra como
-    `detenido_por_tope` aunque el `done` haya llegado.
+    Topes (S2.21 y encargo 26): en cada vuelta se comprueban el `costo_acumulado` y las
+    `iteraciones_acumuladas` contra el `tope_usd` y el `max_iteraciones` de `meta.json` (doble
+    seguro con el vigilante; idempotente por los marcadores). Si cualquiera de los dos marcadores
+    ya existe, el despacho se cierra como `detenido_por_tope` o `detenido_por_iteraciones`
+    aunque el `done` haya llegado.
 
     `clave`: clave de idempotencia del despacho (la devuelve el modo --detach). Si no se indica,
     se deriva el tag de la propia RUTA_SALIDA (`deleg_<tag>.out.json`).
@@ -874,11 +983,16 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
     max_espera = max(0.0, float(max_espera))
     intervalo = max(0.05, float(intervalo))
     inicio = reloj()
-    tope_usd, pid = _tope_y_pid_de_meta(ruta)
+    tope_usd, max_iteraciones, pid = _tope_y_pid_de_meta(ruta)
 
     while True:
-        if presupuesto.ruta_marcador(ruta).exists():
-            return _resultado_detenido(ruta, clave, dormir, reloj)
+        if presupuesto.ruta_marcador(ruta).exists() or presupuesto.ruta_marcador_iteraciones(ruta).exists():
+            estado = (
+                "detenido_por_tope"
+                if presupuesto.ruta_marcador(ruta).exists()
+                else "detenido_por_iteraciones"
+            )
+            return _resultado_detenido(ruta, clave, dormir, reloj, estado=estado)
         evento = buscar_evento_done(ruta)
         if evento is not None:
             resultado = {
@@ -896,6 +1010,8 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
             return resultado
         if _supera_tope(ruta, tope_usd, pid):
             return _resultado_detenido(ruta, clave, dormir, reloj)
+        if _supera_iteraciones(ruta, max_iteraciones, pid):
+            return _resultado_detenido(ruta, clave, dormir, reloj, estado="detenido_por_iteraciones")
         transcurrido = reloj() - inicio
         if transcurrido >= max_espera:
             return {
@@ -921,6 +1037,8 @@ def lanzar_agente_rol(
     forzar=False,
     tope_usd=None,
     flujo=None,
+    max_iteraciones=None,
+    tope_flujo_usd=None,
 ):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
 
@@ -936,8 +1054,14 @@ def lanzar_agente_rol(
 
     Tope de costo (S2.21, H-5): `tope_usd` (default: config `tope_usd_por_despacho`) es el
     tope de ESTA corrida; `flujo` agrupa varias corridas con un tope acumulado
-    (`tope_usd_por_flujo`). Si el flujo ya gasto su tope, NO se lanza nada y se devuelve
-    `bloqueado_por_presupuesto` (la CLI sale con rc 4). Tope efectivo = min(tope, saldo).
+    (`tope_usd_por_flujo`, sobreescribible con `tope_flujo_usd`). Si el flujo ya gasto su
+    tope, NO se lanza nada y se devuelve `bloqueado_por_presupuesto` (la CLI sale con rc 4).
+    Tope efectivo = min(tope, saldo).
+
+    Limite de iteraciones (encargo 26): `max_iteraciones` (default: config
+    `max_iteraciones_por_despacho`) se cuenta sobre los eventos `iteration_start` del arbol y,
+    al superarse, el hijo se detiene y el cierre queda `detenido_por_iteraciones`. Un valor
+    `<= 0` DESACTIVA el freno (no se pasa limite). El resultado informa el limite efectivo.
     """
     # Alias legado -> id del SSOT: `--agent rol-aula` y `--agent programador` son
     # el MISMO despacho (misma clave de idempotencia). Antes del cortacircuito y del ledger.
@@ -958,10 +1082,16 @@ def lanzar_agente_rol(
     # Tope de costo (S2.21, H-5): fail-closed ANTES de lanzar. Sin `--flujo` solo se fija el
     # tope del despacho; con `--flujo` se comprueba el gasto acumulado del flujo y el tope
     # efectivo baja al saldo disponible. dry_run no lanza nada: no se comprueba.
+    # `tope_flujo_usd` (encargo 26) sobreescribe `tope_usd_por_flujo` sin tocar la config.
     tope_efectivo = presupuesto.tope_por_despacho() if tope_usd is None else float(tope_usd)
+    tope_flujo = presupuesto.tope_por_flujo() if tope_flujo_usd is None else float(tope_flujo_usd)
+    # Limite de iteraciones (encargo 26): `None` toma la config; `<= 0` desactiva el freno.
+    limite_iter = presupuesto.max_iteraciones() if max_iteraciones is None else int(max_iteraciones)
+    if limite_iter <= 0:
+        limite_iter = None
     if not dry_run and flujo:
         try:
-            saldo = presupuesto.verificar_presupuesto(flujo, presupuesto.tope_por_flujo(), ruta_ledger())
+            saldo = presupuesto.verificar_presupuesto(flujo, tope_flujo, ruta_ledger())
         except presupuesto.PresupuestoSobrepasadoError as exc:
             logger.error(f"Despacho bloqueado por presupuesto: {exc}")
             return _con_nombre_operativo(
@@ -969,7 +1099,9 @@ def lanzar_agente_rol(
                     "agent_id": agent_id,
                     "bloqueado_por_presupuesto": True,
                     "flujo": flujo,
-                    "tope_usd": presupuesto.tope_por_flujo(),
+                    "tope_usd": tope_flujo,
+                    "tope_flujo_usd": tope_flujo,
+                    "max_iteraciones": limite_iter,
                     "motivo": str(exc),
                     "completado": False,
                 },
@@ -1022,6 +1154,8 @@ def lanzar_agente_rol(
                 "dry_run": True,
                 "tope_usd": tope_efectivo,
                 "flujo": flujo,
+                "max_iteraciones": limite_iter,
+                "tope_flujo_usd": tope_flujo,
                 "comando": cmd,
             },
             agent_id,
@@ -1029,13 +1163,14 @@ def lanzar_agente_rol(
 
     # Modo segundo plano: evita que el limite del shell (~30s) mate el despacho.
     if detach:
-        return _con_nombre_operativo(
-            _despachar_en_segundo_plano(
-                agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera,
-                tope_usd=tope_efectivo, flujo=flujo,
-            ),
-            agent_id,
+        resultado = _despachar_en_segundo_plano(
+            agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera,
+            tope_usd=tope_efectivo, flujo=flujo, max_iteraciones=limite_iter,
         )
+        resultado["tope_usd"] = tope_efectivo
+        resultado["max_iteraciones"] = limite_iter
+        resultado["tope_flujo_usd"] = tope_flujo
+        return _con_nombre_operativo(resultado, agent_id)
 
     # Via sincrona (legado): bloquea hasta que el hijo termina, comprobando el costo contra el
     # tope en cada vuelta. La salida va a un directorio temporal (el tope se mide sobre el JSONL
@@ -1055,7 +1190,8 @@ def lanzar_agente_rol(
                 cwd=str(_ROOT),
             )
             rc = _esperar_hijo(
-                proc, out_path, tope_efectivo, timeout, intervalo=presupuesto.intervalo_vigilancia()
+                proc, out_path, tope_efectivo, timeout,
+                intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=limite_iter,
             )
             if rc is _SIGUE_CORRIENDO:
                 # Regresion de 9c84b36: `subprocess.run(timeout=)` mataba al hijo al vencer la
@@ -1075,11 +1211,12 @@ def lanzar_agente_rol(
         stderr = _leer_si_existe(err_path)
         costo = presupuesto.costo_acumulado(out_path)
         detenido = presupuesto.ruta_marcador(out_path).exists()
+        detenido_iter = presupuesto.ruta_marcador_iteraciones(out_path).exists()
         extra = {"agent_id": agent_id, "totalCost": costo, "tope_usd": tope_efectivo}
         if flujo:
             extra["flujo"] = flujo
         if vencido:
-            motivo = "tope" if detenido else "timeout"
+            motivo = "tope" if detenido else ("iteraciones" if detenido_iter else "timeout")
             logger.error(
                 f"Despacho '{agent_id}' detenido por {motivo} (sincrono): "
                 f"arbol terminado, rc={rc}, costo US$ {costo:.6f}"
@@ -1088,6 +1225,13 @@ def lanzar_agente_rol(
             logger.error(f"Despacho '{agent_id}' DETENIDO por tope (sincrono): US$ {costo:.6f}")
             if clave is not None:
                 anotar_despacho(clave, panel, estado="detenido_por_tope", extra=extra)
+        elif detenido_iter:
+            logger.error(
+                f"Despacho '{agent_id}' DETENIDO por iteraciones (sincrono): "
+                f"{presupuesto.iteraciones_acumuladas(out_path)} (maximo {limite_iter})"
+            )
+            if clave is not None:
+                anotar_despacho(clave, panel, estado="detenido_por_iteraciones", extra=extra)
         elif vencido:
             # Hijo interrumpido: NO se anota `completado` en el ledger (un despacho cortado no
             # debe envenenar la idempotencia; el reintento vuelve a ejecutarse).
@@ -1106,14 +1250,19 @@ def lanzar_agente_rol(
         "model": model,
         "returncode": rc,
         "detenido_por_tope": detenido,
+        "detenido_por_iteraciones": detenido_iter,
         "costo_usd": costo,
         "tope_usd": tope_efectivo,
         "flujo": flujo,
+        "max_iteraciones": limite_iter,
+        "tope_flujo_usd": tope_flujo,
         "stdout": stdout,
         "stderr": stderr,
     }
     if detenido:
         resultado["estado"] = "detenido_por_tope"
+    elif detenido_iter:
+        resultado["estado"] = "detenido_por_iteraciones"
     elif vencido:
         resultado["timeout"] = True
         resultado["estado"] = "detenido_por_timeout"
@@ -1234,6 +1383,26 @@ def _main(argv=None):
         metavar="ID",
         help="Flujo al que pertenece el despacho: su gasto acumulado no puede superar tope_usd_por_flujo",
     )
+    parser.add_argument(
+        "--max-iteraciones",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "Iteraciones maximas del arbol antes de detenerlo (default: max_iteraciones_por_despacho "
+            "de config_presupuesto.json). Sobreescribe la config; <= 0 desactiva el freno"
+        ),
+    )
+    parser.add_argument(
+        "--tope-flujo-usd",
+        type=float,
+        default=None,
+        metavar="USD",
+        help=(
+            "Tope acumulado del flujo (default: tope_usd_por_flujo de config_presupuesto.json). "
+            "Sobreescribe la config sin editarla"
+        ),
+    )
     args = parser.parse_args(argv)
 
     # Modo monitor: NO despacha; vigila una salida ya lanzada y sale en cuanto aparece `done`.
@@ -1313,6 +1482,8 @@ def _main(argv=None):
         forzar=args.force,
         tope_usd=args.tope_usd,
         flujo=args.flujo,
+        max_iteraciones=args.max_iteraciones,
+        tope_flujo_usd=args.tope_flujo_usd,
     )
     if decision is not None:
         resultado = {**resultado, "enrutamiento": decision.a_dict()}

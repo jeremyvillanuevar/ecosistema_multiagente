@@ -56,3 +56,13 @@ Cuando Jeremy te da un archivo de encargo, no exploras el repo: lees solo el enc
 - Reporte FinOps unificado (agentes + `finops_log`): `& .venv\Scripts\python.exe -m src.core.presupuesto reporte [--desde AAAA-MM-DD] [--hasta AAAA-MM-DD] [--json]`.
 
 
+## Topologia de despacho (A, 14-dic-2026)
+
+Aprobada por Jeremy. El arbol de despacho tiene **un solo salto**:
+
+- Profundidad 0 = arquitecto raiz: disena, despacha y revisa.
+- Profundidad 1 = programador: es **HOJA**, ejecuta el encargo y no re-delega (el cortacircuito lo bloquea fail-closed).
+- `MAX_DEPTH = 1` no cambia.
+
+El arquitecto revisa el resultado, corrige lo menor (maximo 2 rondas), lo anota en la
+bitacora y sube el.
