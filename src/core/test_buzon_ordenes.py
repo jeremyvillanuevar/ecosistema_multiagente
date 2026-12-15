@@ -1,9 +1,10 @@
-"""Pruebas herméticas del buzón de órdenes (encargo 36b, S2.30, parte 1).
+"""Pruebas herméticas del buzón de órdenes (encargo 36b, S2.30, parte 1; 36c, parte 2).
 
 Cero red, cero procesos y cero gasto: el despachador y el monitor son DOBLES inyectados, la cola
-vive en `tmp_path` (`ECOSISTEMA_DB_BUZON`) y el archivo de PID también
-(`ECOSISTEMA_BUZON_PID`), así que nada toca `shared/db/`, `logs/` ni el ledger real. El único
-`subprocess` (el de `--desacoplado`) se sustituye por un doble.
+vive en `tmp_path` (`ECOSISTEMA_DB_BUZON`) y el archivo de PID también (`ECOSISTEMA_BUZON_PID`),
+así que nada toca `shared/db/`, `logs/` ni el ledger real. El único `subprocess` (el de
+`--desacoplado`) se sustituye por un doble. En la parte 2 el envío por Telegram es otro DOBLE
+(`enviar_fn`): ninguna prueba llama a `api.telegram.org`.
 """
 
 import json
@@ -11,19 +12,24 @@ import sys
 
 import pytest
 
-from src.core import buzon_cola, buzon_ordenes
+from src.core import buzon_cola, buzon_ordenes, buzon_telegram
 from src.core.enrutador import METODO_FALLBACK, METODO_SEMANTICO, Decision
 
 FALSA = "sk-or-v1-INVENTADA0000000000"  # clave FALSA inventada para las pruebas
 
+CHAT_AUTORIZADO = "555000111"
+
 
 @pytest.fixture(autouse=True)
 def entorno(tmp_path, monkeypatch):
-    """Cola y PID en `tmp_path`; sin profundidad de delegación heredada del entorno."""
+    """Cola y PID en `tmp_path`; sin profundidad de delegación ni Telegram heredados del entorno."""
     monkeypatch.setenv("ECOSISTEMA_DB_BUZON", str(tmp_path / "buzon_ordenes.db"))
     monkeypatch.setenv("ECOSISTEMA_BUZON_PID", str(tmp_path / "buzon_ordenes.pid"))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.delenv(buzon_telegram.ENV_BOT, raising=False)
+    monkeypatch.delenv(buzon_telegram.ENV_CHAT, raising=False)
     return tmp_path
+
 
 
 class DespachadorFalso:
@@ -396,7 +402,9 @@ def test_estado_por_cli(entorno, monkeypatch, capsys):
         "gasto_dia_usd",
         "tope_diario_usd",
         "ultima",
+        "telegram",
     }
+    assert datos["telegram"] == {"configurado": False, "chat_configurado": False}
     assert datos["pid"] == 1234
     assert datos["vivo"] is True
     assert datos["pendientes"] == 1
@@ -448,6 +456,270 @@ def test_el_rol_de_la_orden_manda_sobre_el_prefijo():
 
     assert decision["rol"] == "programador"
     assert decision["texto"] == "/rol documentador revisa"
+
+
+# --------------------------------------------------- respuestas por Telegram (36c, parte 2)
+
+
+class EnviarFalso:
+    """Doble del envío por el bot: guarda los textos y dice si el envío se aceptó."""
+
+    def __init__(self, acepta=True):
+        self.textos = []
+        self.acepta = acepta
+
+    def __call__(self, texto):
+        self.textos.append(texto)
+        return self.acepta
+
+
+def _pasada_con_aviso(config, enviar, monitor=None, texto="ordena esto", **kwargs):
+    """Corre UNA pasada con el aviso de cierre cableado como en el bucle residente."""
+    buzon_cola.encolar(texto=texto, **kwargs)
+    return buzon_ordenes._pasada(
+        config=config,
+        despachar=DespachadorFalso(),
+        monitorear=monitor or MonitorFalso(),
+        enrutar_fn=lambda _texto: _decision("documentador"),
+        al_cerrar=lambda cerrada: buzon_ordenes._notificar_cierre(
+            cerrada, config=config, enviar_fn=enviar
+        ),
+    )
+
+
+def test_la_respuesta_del_cierre_se_envia_redactada_y_truncada(entorno):
+    config = buzon_ordenes.cargar_config()
+    enviar = EnviarFalso()
+    monitor = MonitorFalso(
+        {
+            "completado": True,
+            "estado": "completado",
+            "costo_usd": 0.01,
+            "respuesta": f"listo api_key={FALSA} " + "a" * 5000,
+        }
+    )
+
+    pasada = _pasada_con_aviso(
+        config, enviar, monitor=monitor, origen="telegram", update_id=901, chat_id=CHAT_AUTORIZADO
+    )
+
+    assert pasada["procesadas"] == 1
+    assert len(enviar.textos) == 1
+    enviado = enviar.textos[0]
+    assert FALSA not in enviado
+    assert "api_key=***" in enviado
+    assert len(enviado) <= config["max_largo_respuesta"]
+
+
+def test_genealogia_solo_dice_cerrado_ver_localmente(entorno):
+    config = buzon_ordenes.cargar_config()
+    enviar = EnviarFalso()
+    monitor = MonitorFalso(
+        {
+            "completado": True,
+            "estado": "completado",
+            "costo_usd": 0.01,
+            "respuesta": "nombre y fecha del acta de bautismo",
+        }
+    )
+
+    _pasada_con_aviso(
+        config,
+        enviar,
+        monitor=monitor,
+        texto="busca el acta",
+        rol="consulta-genealogia",
+        origen="telegram",
+        update_id=902,
+        chat_id=CHAT_AUTORIZADO,
+    )
+
+    assert enviar.textos == [buzon_ordenes.RESPUESTA_GENEALOGIA]
+    assert "acta de bautismo" not in enviar.textos[0]
+
+
+def test_una_orden_cli_sin_notificar_no_escribe_a_telegram(entorno):
+    config = buzon_ordenes.cargar_config()
+    enviar = EnviarFalso()
+
+    _pasada_con_aviso(config, enviar, texto="orden de consola", origen="cli")
+
+    assert enviar.textos == []
+
+
+def test_una_orden_cli_con_notificar_si_escribe_a_telegram(entorno, monkeypatch, capsys):
+    monkeypatch.setenv(buzon_telegram.ENV_CHAT, CHAT_AUTORIZADO)
+    assert buzon_ordenes.main(["encolar", "--texto", "avisa al cerrar", "--notificar"]) == 0
+    capsys.readouterr()
+
+    config = buzon_ordenes.cargar_config()
+    enviar = EnviarFalso()
+    pasada = buzon_ordenes._pasada(
+        config=config,
+        despachar=DespachadorFalso(),
+        monitorear=MonitorFalso({"completado": True, "estado": "completado",
+                                 "costo_usd": 0.0, "respuesta": "terminado"}),
+        enrutar_fn=lambda _texto: _decision("documentador"),
+        al_cerrar=lambda cerrada: buzon_ordenes._notificar_cierre(
+            cerrada, config=config, enviar_fn=enviar
+        ),
+    )
+
+    assert pasada["procesadas"] == 1
+    assert enviar.textos == ["terminado"]
+
+
+def test_notificar_sin_chat_configurado_no_guarda_aviso(entorno, capsys):
+    buzon_ordenes.main(["encolar", "--texto", "sin chat", "--notificar"])
+    capsys.readouterr()
+
+    assert buzon_cola.resumen()["ultima"]["chat_id"] is None
+    assert buzon_ordenes.debe_notificar(buzon_cola.resumen()["ultima"]) is False
+
+
+def test_un_update_ya_encolado_no_reenvia_el_acuse(entorno, monkeypatch):
+    monkeypatch.setenv(buzon_telegram.ENV_CHAT, CHAT_AUTORIZADO)
+    buzon_cola.encolar(
+        origen="telegram",
+        texto="ya estaba",
+        clave="tg:55",
+        update_id=55,
+        chat_id=CHAT_AUTORIZADO,
+    )
+    enviar = EnviarFalso()
+    update = {
+        "update_id": 55,
+        "message": {"date": 1700000000, "chat": {"id": int(CHAT_AUTORIZADO)}, "text": "ya estaba"},
+    }
+
+    sondeo = buzon_ordenes._pasada_telegram(
+        obtener=lambda **_kwargs: ([update], True), enviar_fn=enviar
+    )
+
+    assert sondeo == {"ok": True, "encoladas": 0, "offset": 56}
+    assert enviar.textos == []
+    assert buzon_cola.resumen()["pendientes"] == 1
+
+
+def test_debe_notificar_distingue_origen_y_aviso():
+    assert buzon_ordenes.debe_notificar({"origen": "telegram", "chat_id": None}) is True
+    assert buzon_ordenes.debe_notificar({"origen": "cli", "chat_id": "555"}) is True
+    assert buzon_ordenes.debe_notificar({"origen": "cli", "chat_id": None}) is False
+    assert buzon_ordenes.debe_notificar(None) is False
+
+
+# ------------------------------------------------- bucle residente con Telegram simulado (36c)
+
+
+def _json_de_salida(capsys):
+    """Último objeto JSON impreso (los logs del ecosistema también escriben en stdout)."""
+    for linea in reversed(capsys.readouterr().out.splitlines()):
+        texto = linea.strip()
+        if texto.startswith("{"):
+            return json.loads(texto)
+    raise AssertionError("el CLI no imprimió ningún JSON")
+
+
+def _update(update_id, texto, chat=CHAT_AUTORIZADO, fecha=4102444800):
+    """Update con la forma real de la Bot API (fecha futura: `desde_ts` del arranque no lo descarta)."""
+
+    return {
+        "update_id": update_id,
+        "message": {"date": fecha, "chat": {"id": int(chat)}, "text": texto},
+    }
+
+
+def test_una_pasada_descarta_el_backlog_y_arranca_despues(entorno, monkeypatch, capsys):
+    monkeypatch.setenv(buzon_telegram.ENV_BOT, "123456:AAH-INVENTADO")
+    monkeypatch.setenv(buzon_telegram.ENV_CHAT, CHAT_AUTORIZADO)
+    monkeypatch.setattr(buzon_ordenes.presupuesto, "pid_vivo", lambda _pid: False)
+    enviar = EnviarFalso()
+    offsets = []
+
+    def obtener(offset=None, timeout=20, limite=10, get=None):
+        offsets.append(offset)
+        if offset == -1:  # descarte del backlog: el último update es el 60
+            return ([_update(60, "orden vieja que no debe ejecutarse")], True)
+        return ([_update(61, "orden nueva")], True)
+
+    monkeypatch.setattr(buzon_telegram, "obtener_updates", obtener)
+    monkeypatch.setattr(
+        buzon_telegram,
+        "enviar",
+        lambda texto, enviar_fn=None, maximo=None: enviar(texto),
+    )
+
+    rc = buzon_ordenes.main(["iniciar", "--una-pasada", "--simulado"])
+
+    assert rc == buzon_ordenes.RC_OK
+    datos = _json_de_salida(capsys)
+    assert datos["telegram"] == {"activo": True, "ok": True, "encoladas": 1, "offset": 62}
+    assert offsets == [-1, 61]
+    assert datos["procesadas"] == 1
+    ultima = buzon_cola.resumen()["ultima"]
+    assert ultima["clave"] == "tg:61"  # la orden vieja (60) nunca se encoló
+    assert ultima["texto"] == "orden nueva"
+    # Acuse al recibir + respuesta al cerrar (simulado: sin gasto).
+    assert enviar.textos[0] == buzon_ordenes.ACUSE_RECIBIDO
+    assert len(enviar.textos) == 2
+
+
+def test_sin_telegram_no_sondea_nada(entorno, monkeypatch, capsys):
+    monkeypatch.setattr(buzon_ordenes.presupuesto, "pid_vivo", lambda _pid: False)
+    sondeos = []
+    monkeypatch.setattr(
+        buzon_telegram, "obtener_updates", lambda **_kwargs: sondeos.append(1) or ([], True)
+    )
+
+    rc = buzon_ordenes.main(["iniciar", "--sin-telegram", "--una-pasada", "--simulado"])
+
+    assert rc == buzon_ordenes.RC_OK
+    assert sondeos == []
+    assert _json_de_salida(capsys)["telegram"]["activo"] is False
+
+
+def test_telegram_activo_false_en_la_config_apaga_el_sondeo(entorno, monkeypatch, capsys):
+    monkeypatch.setattr(buzon_ordenes.presupuesto, "pid_vivo", lambda _pid: False)
+    config = buzon_ordenes.cargar_config()
+    config["telegram_activo"] = False
+    sondeos = []
+    monkeypatch.setattr(
+        buzon_telegram, "obtener_updates", lambda **_kwargs: sondeos.append(1) or ([], True)
+    )
+
+    rc = buzon_ordenes._iniciar(
+        buzon_ordenes._construir_parser().parse_args(["iniciar", "--una-pasada", "--simulado"]),
+        config=config,
+    )
+
+    assert rc == buzon_ordenes.RC_OK
+    assert sondeos == []
+    assert _json_de_salida(capsys)["telegram"]["activo"] is False
+
+
+def test_el_bucle_residente_sobrevive_a_un_fallo_de_red(entorno, monkeypatch, caplog):
+    monkeypatch.setenv(buzon_telegram.ENV_CHAT, CHAT_AUTORIZADO)
+    monkeypatch.setattr(buzon_ordenes.presupuesto, "pid_vivo", lambda _pid: False)
+    offsets = []
+
+    def obtener(offset=None, timeout=20, limite=10, get=None):
+        offsets.append(offset)
+        return ([], False)  # Telegram no responde
+
+    monkeypatch.setattr(buzon_telegram, "obtener_updates", obtener)
+
+    def dormir(_segundos):
+        raise KeyboardInterrupt  # una sola vuelta: se corta el bucle como con Ctrl+C
+
+    monkeypatch.setattr(buzon_ordenes.time, "sleep", dormir)
+
+    with caplog.at_level("WARNING"):
+        rc = buzon_ordenes.main(["iniciar"])
+
+    assert rc == buzon_ordenes.RC_OK
+    assert offsets == [-1, None]  # backlog + primera vuelta del bucle
+    assert "sin respuesta de Telegram" in caplog.text
+    assert buzon_ordenes.leer_pid() is None  # el lock se liberó al salir
 
 
 

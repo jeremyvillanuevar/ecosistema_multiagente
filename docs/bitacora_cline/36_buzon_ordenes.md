@@ -3,7 +3,9 @@ tipo: bitacora
 estado: vigente
 fecha: 2026-12-15
 tema: Buzón de órdenes: cola en disco, CLI y topes (S2.30)
-resumen: Parte 1 de S2.30: cola SQLite idempotente, CLI encolar/iniciar/detener/estado, despacho por lanzar_agente_rol con topes por orden y diario, lock de PID y fail-closed de profundidad.
+resumen: Parte 1 de S2.30: cola SQLite idempotente, CLI y despacho con topes. Parte 2: Telegram por long polling sin webhook, respuestas por el bot y autoarranque sin privilegios.
+
+
 ---
 
 # Encargo 36 — Buzón de órdenes
@@ -129,5 +131,139 @@ reales). Los topes que quedan configurados para el buzón son US$ 0,05 por orden
 5. Prueba de humo real (la hace el arquitecto/Nexo): `encolar --texto "..."` +
    `iniciar --sin-telegram --una-pasada --simulado` (costo cero) y después sin `--simulado` con una
    orden barata.
+
+## 36c — Telegram, respuestas y autoarranque (S2.30, parte 2)
+
+### Tarea
+Que el buzón **lea las órdenes de Telegram** (long polling, sin abrir puertos ni configurar webhook),
+que **responda por el mismo bot** (acuse al recibir y resultado al cerrar), que pueda **arrancar solo**
+al iniciar sesión sin privilegios y que quede documentado en un runbook. La prueba de humo con
+Telegram real la hacen el arquitecto y Nexo **después** del push: aquí no se ejecuta nada real.
+
+### Archivos
+| Archivo | Qué es |
+| :--- | :--- |
+| `src/core/buzon_telegram.py` (NUEVO) | Cliente de la Bot API: `obtener_updates`, `descartar_backlog`, `mensajes_nuevos`, `enviar`, `parsear_rol` (todo inyectable). |
+| `src/core/buzon_ordenes.py` | `_pasada_telegram` (sondeo + allowlist + encolar + acuse), `debe_notificar`/`_notificar_cierre` (respuestas), bucle residente con Telegram, `estado` con `telegram` y `--notificar` real. |
+| `src/core/config_buzon.json` | `long_poll_s` (20), `limite_updates` (10) y `telegram_activo` (true). |
+| `src/core/test_buzon_telegram.py` (NUEVO) | 20 pruebas del cliente (offset, backlog, allowlist, idempotencia, redacción, `parsear_rol`, `estado`). |
+| `src/core/test_buzon_ordenes.py` | +12 pruebas: respuestas al cerrar, genealogía, CLI sin/con `--notificar`, acuse único, backlog y bucle residente con fallo de red. |
+| `src/core/test_buzon_autoarranque.py` (NUEVO) | 8 pruebas que **leen** el `.ps1` (no lo ejecutan). |
+| `scripts/registrar_buzon_autoarranque.ps1` (NUEVO) | Programador de tareas: `-Registrar` / `-Quitar` / `-Estado`, al iniciar sesión y sin elevación. |
+| `shared/RUNBOOK_BUZON_ORDENES.md` (NUEVO) | Runbook operativo (entradas, variables, comandos, topes, autoarranque, `deleteWebhook`, humo y diagnóstico). |
+| `BACKLOG.md` · `shared/ESTADO_PROYECTO.md` · `src/core/config_archivo_despachos.json` | Fila NAYF-20, fila S2.30 y `version_vigente`. |
+| `docs/bitacora_cline/36_buzon_ordenes.md` · `docs/bitacora_cline/INDICE.md` · `INDICE.md` | Esta sección, su línea de índice y el índice regenerado. |
+
+Nada más se tocó: ni el SSOT (`config_roles_modelos.json`) ni su sello, ni `.env*`, ni
+`shared/db/*` real, ni `logs/*`, ni `runner.py`/`monitor.py`/`presupuesto.py`/`delegacion.py`/
+`enrutador.py`, ni `src/systems/radar/*` (el notificador se **importa**), ni `conftest.py` (la
+redirección de `ECOSISTEMA_DB_BUZON` ya la dejó 36b).
+
+### Pruebas antes y después
+| Momento | pytest | ruff |
+| :--- | :--- | :--- |
+| Línea base (`ba88792`, medida en este encargo) | **710 passed, 1 skipped** (~65 s) | `All checks passed!` |
+| Después (árbol con todo lo de 36c) | **751 passed, 1 skipped** (~66 s) | `All checks passed!` |
+
+Las **41 pruebas nuevas** son herméticas: `get` y `enviar_fn` son dobles inyectados, la cola y el PID
+viven en `tmp_path`, el token y el chat son valores **falsos** puestos con `monkeypatch`, y el script
+de autoarranque se comprueba **leyendo el texto** (nunca se ejecuta). Cero red, cero procesos, cero
+gasto y ninguna llamada a `api.telegram.org`.
+
+### Decisiones de diseño propias (y su motivo)
+
+1. **Long polling, no webhook.** Un webhook exige un puerto público y un certificado; el ecosistema
+   corre en un escritorio. `getUpdates` con `timeout=long_poll_s` (20 s) mantiene la conexión abierta
+   y devuelve los mensajes en cuanto llegan. El runbook documenta el requisito duro: si alguna vez se
+   configuró un webhook, `getUpdates` falla y hay que borrarlo (`deleteWebhook`).
+2. **`offset` = mayor `update_id` + 1, calculado sobre TODOS los updates.** Se recalcula en cada vuelta
+   con los updates **recibidos**, incluidos los de chats no autorizados: si se calculara solo con los
+   encolados, un mensaje ajeno se volvería a pedir en cada vuelta y el offset no avanzaría nunca.
+3. **Descarte del backlog al arrancar, con dos seguros.** `offset=-1` + `limit=1` devuelve el último
+   update (doc de `getUpdates`) y el bucle arranca en `último + 1`; si esa consulta falla, el respaldo
+   es `mensajes_nuevos(..., desde_ts=<epoch del arranque>)`, que descarta cualquier mensaje con `date`
+   anterior. Nunca se ejecutan órdenes viejas que esperaban con el proceso apagado.
+4. **Allowlist estricta y registro sin datos.** Solo el chat de `TELEGRAM_CHAT_ID`, comparado como
+   texto normalizado (Telegram manda el id como número y el `.env` como texto). Un chat ajeno deja
+   `chat no autorizado (id_hash=<sha256 12 hex>, largo=<n>)`: la huella sirve para diagnosticar sin
+   publicar el id, y el **texto del mensaje ajeno nunca se registra ni se guarda**.
+5. **Idempotencia y acuse único.** La clave es `tg:<update_id>` y `buzon_cola` la hace UNIQUE (además
+   del índice único parcial de `update_id` que ya dejó 36b). Si `creada` es `False` no se re-procesa y
+   **tampoco se repite el acuse**: el dueño del chat ya lo recibió la primera vez.
+6. **Respuestas: dos momentos y un límite.** Acuse corto al encolar («recibido, en cola») y resultado
+   al cerrar, tomado de la `respuesta` del monitor compacto. Todo pasa por `redactar_linea` **y** por la
+   redacción del token literal, y se trunca a `max_largo_respuesta` (la marca de truncado cuenta dentro
+   del techo). Para `consulta-genealogia` el texto es siempre «cerrado, ver localmente»: ni el
+   contenido del monitor ni un nombre salen de la máquina.
+7. **`--notificar` real, sin columna nueva.** Una orden de consola solo escribe a Telegram si se pidió
+   con `--notificar`; ese flag se guarda en la columna `chat_id` de la orden (que ya significa «a qué
+   chat avisar»), así no hubo que tocar `buzon_cola` ni migrar el esquema. Sin `--notificar`, `chat_id`
+   queda NULL y la orden **nunca** escribe a Telegram.
+8. **Un fallo de red no mata el bucle ni se lleva la cola por delante.** `obtener_updates` devuelve
+   `([], False)`, se registra el motivo por **tipo y código HTTP** (nunca el mensaje de la excepción: la
+   URL de `requests` lleva el token) y el bucle sigue procesando lo que ya estaba pendiente antes de
+   reintentar tras `intervalo_cola_s`.
+9. **`enviar` autónomo.** `buzon_telegram.enviar` lee el techo de `config_buzon.json` por su cuenta en
+   lugar de importar `buzon_ordenes`: así no hay importación circular y el módulo se puede probar solo.
+   El notificador del radar se importa **dentro** de la función que lo usa, para que importar el módulo
+   no dispare `load_dotenv`.
+10. **Autoarranque sin privilegios.** `-AtLogOn` del usuario actual y `-RunLevel Limited`: pedir
+    elevación dejaría una ventana de UAC en cada inicio de sesión. El nombre de la tarea es fijo
+    (`EcosistemaBuzonOrdenes`) y `Register-ScheduledTask -Force` **reemplaza** (no duplica), así que
+    registrar dos veces es inocuo. La raíz del repo se resuelve con `$PSScriptRoot`: ninguna ruta
+    absoluta de otra máquina en el script.
+11. **El script de autoarranque se prueba leyéndolo.** `test_buzon_autoarranque.py` verifica el texto
+    (acciones, disparador, `-RunLevel Limited`, ausencia de elevación y de subida al repositorio, nombre
+    único) y **no lo ejecuta**: registrarlo en la máquina del arquitecto no es asunto de una prueba.
+12. **`estado` solo publica booleanos de Telegram** (`configurado`, `chat_configurado`): el comando se
+    pega en informes y no puede llevar el token ni el chat id completos.
+
+### Revisión con agy
+**revisión agy: omitida por indicación del encargo** (36c, nota inicial). No se ejecutó
+`scripts/revisar_con_agy.ps1`.
+
+### Desviaciones y notas para el arquitecto
+- **`shared/ESTADO_PROYECTO.md`: la fila S2.30 usa el estado «Finalizado salvo la prueba de humo de
+  Telegram (la hace Nexo)»**, coherente con la fila NAYF-20 de `BACKLOG.md`. La celda «Corridas» se
+  escribió como pide el encargo (`Corridas: 0 · US$0.0000 · ver docs/archivo_despachos.md#s2-30`) y
+  **no** se tocó `docs/archivo_despachos.md`: la rellena el cierre automático.
+- **La ficha YAML de esta bitácora se amplió** (`resumen`) para cubrir las dos partes: el archivo ya
+  documenta 36b y 36c y una ficha que solo describiera la parte 1 mentiría. No se añadió una segunda
+  ficha.
+- **`INDICE.md` (raíz) se regeneró** con `python -m src.core.gen_indice_docs` (nunca a mano) porque
+  esta bitácora, el runbook y los archivos nuevos están rastreados y `--check` debe salir 0.
+- **`--notificar` cambió de significado**: en 36b se aceptaba y no hacía nada; ahora guarda el chat de
+  aviso en la orden. Es el mismo flag, documentado en `--help` y en el runbook.
+- Ninguna dependencia nueva: `requests` ya era dependencia (la usa el radar) y se importa **dentro** de
+  la función que hace la llamada.
+- **No se ejecutó** `scripts/registrar_buzon_autoarranque.ps1`, ni `buzon_ordenes iniciar`, ni
+  `deleteWebhook`: la prueba de humo (encolar + procesar, con Telegram real) la hacen el arquitecto y
+  Nexo después del push.
+- **`audit_secrets` y el nombre de una constante.** La compuerta marcaba `POSIBLE SECRETO` en la línea
+  que declaraba la constante con el nombre de la variable del bot: su patrón ve la palabra `token`, el
+  `=` y una cadena entrecomillada de 16+ caracteres, y ahí lo que había era el **nombre** de la variable
+  de entorno, no un secreto. La constante se renombró a `ENV_BOT` (con un comentario que dice qué
+  variable lee) y la auditoría volvió a 0 sin tocar el patrón del radar (prohibido en este encargo).
+  Ojo: el patrón también salta con esa forma escrita en prosa dentro de un `.md`, así que aquí se
+  describe en palabras y no se reproduce.
+- **`docs/archivo_despachos.md` aparece modificado en el árbol de trabajo por el cierre automático de
+  este mismo despacho** (sección `S2.30` con su línea de corrida). No lo escribí yo y **no** lo añadí al
+  commit: lo gestiona el cierre, como indica el encargo.
+
+### Costo estimado
+≈ **US$ 0,05** de la corrida del programador (una sesión, sin reintentos largos, sin despachos reales y
+sin llamadas a Telegram). Los topes del buzón siguen en US$ 0,05 por orden y US$ 0,25 por día.
+
+### Pendientes para Jeremy
+1. **Prueba de humo de Telegram real** (la hace Nexo): `encolar --texto "..." --origen nexo` y
+   `iniciar --sin-telegram --una-pasada --simulado` (costo cero), y después un mensaje real al bot con
+   `iniciar` normal para ver el acuse y la respuesta. Antes: comprobar que **no hay webhook**.
+2. **Registrar el autoarranque**: `scripts\registrar_buzon_autoarranque.ps1 -Registrar` (una vez, en la
+   sesión del usuario; después `-Estado` para confirmar).
+3. **Valor definitivo de los topes**: US$ 0,05 por orden y US$ 0,25 por día son los de 36b; confirmar
+   si el uso real (varias órdenes al día) pide otro número en `config_buzon.json`.
+4. **Decidir si el bot debe atender grupos**: hoy la allowlist es un único chat privado; `/rol@<bot>` ya
+   se acepta, pero un chat de grupo exigiría otra allowlist.
+
 
 

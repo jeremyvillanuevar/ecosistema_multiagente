@@ -36,6 +36,7 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 | H-12 (purga) | Purga segura de grupos `deleg_<tag>.*` sin `.cierre.json`: basura permanente en `logs/` | **cerrado** | `src/core/retencion_logs.py` (`--solo-sin-cierre`, antigüedad > 7 días **y** sin proceso vivo) · `docs/bitacora_cline/34_c3_finops_y_purga.md` |
 | S2.29b | CI en verde (guardia de la base real determinista en CI) y archivo automático de despachos por versión con backfill único | **cerrado** | `src/core/archivo_despachos.py` · `docs/archivo_despachos.md` · `docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md` |
 | S2.29c | Lecciones semánticas antes de la purga (un párrafo por versión, tope US$ 0,02, fail-closed, genealogía fuera) y backfill del 6-dic corregido a la etapa anterior (`MVP`) | **cerrado** | `src/core/lecciones_purga.py` · `src/core/retencion_logs.py` (`--solo-lecciones`) · `docs/archivo_despachos.md#mvp` · `docs/bitacora_cline/35c_lecciones_purga.md` |
+| NAYF-20 | Buzón residente de órdenes (Telegram + CLI → despachador): long polling sin webhook, allowlist del chat, respuestas por el bot, autoarranque en el Programador de tareas y runbook | **hecho salvo la prueba de humo de Telegram** (la hace Nexo) | `src/core/buzon_ordenes.py` · `src/core/buzon_telegram.py` · `shared/RUNBOOK_BUZON_ORDENES.md` · `docs/bitacora_cline/36_buzon_ordenes.md` |
 
 ## Brechas conocidas del circuito
 
@@ -73,7 +74,12 @@ comprobado en el repositorio (no se borran: un backlog vivo que pierde pendiente
 
 ## Cerrado recientemente
 
+- NAYF-20 · buzón residente de órdenes (Telegram + CLI → despachador): long polling sin puertos ni
+  webhook, allowlist del chat, descarte del backlog, respuestas por el bot y autoarranque en el
+  Programador de tareas sin privilegios (falta la prueba de humo de Telegram real, que hace Nexo) →
+  `shared/RUNBOOK_BUZON_ORDENES.md`
 - S2.29 · C3 (H-6) y purga de despachos sin cierre (H-12): el cierre espeja el costo real del despacho en `finops_log` (`sistema='agentes'`, candado `finops_claves`, fail-soft) sin doble conteo en `presupuesto.reporte`, y la retención purga grupos sin cierre antiguos y sin proceso vivo (`--solo-sin-cierre`, seco por defecto) → `docs/bitacora_cline/34_c3_finops_y_purga.md`
+
 - S2.28 · higiene estructural: convención única de pruebas en `src/`, `qa_verificador` sin rutas fijas, `llamar_llm_seguro` con alias, skill de auditoría de secretos en `.cline/skills/` y código muerto fuera (E4/H-16, H-14, H-15) → `docs/bitacora_cline/33_higiene_estructural.md`
 - S2.27 · texto final en el monitor compacto y 7 casos de banco aprobados (R24-R28, T09-T10) → `docs/bitacora_cline/32_compacto_respuesta_y_banco.md`
 - S2.26 · Bloque E2 (H-13): un solo registro de modelos → `docs/bitacora_cline/31_bloque_e2_registro_modelos.md`

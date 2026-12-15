@@ -3,7 +3,8 @@ tipo: referencia
 estado: vigente
 fecha: 2026-12-15
 tema: Estado del proyecto
-resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.28 (higiene estructural y codigo muerto fuera) y bloques A-E de la auditoria con su evidencia.
+resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.30 (buzon residente de ordenes con Telegram y CLI) y bloques A-E de la auditoria con su evidencia.
+
 ---
 
 # Estado del Proyecto - Ecosistema Multiagente (14/12/2026)
@@ -26,7 +27,8 @@ resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.28 
 | Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 | MVP (etapa anterior a S2.11) | Finalizado | 8 despachos del 6-dic (anteriores al primer cierre S2.x) archivados en su etapa real (`docs/archivo_despachos.md#mvp`) | Corridas: 8 · US$1.0898 · ver docs/archivo_despachos.md#mvp |
 
-### Semana 2 (S2.11 – S2.28)
+### Semana 2 (S2.11 – S2.30)
+
 
 | Tarea | Estado | Evidencia | Corridas |
 | :--- | :--- | :--- | :--- |
@@ -51,6 +53,7 @@ resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.28 
 | S2.27 Texto final en el monitor compacto y 7 casos de banco | Finalizado | `--monitor --compacto` devuelve `respuesta` (texto final del hijo, truncado a 1200 caracteres y redactado) cuando el hijo ya cerró; banco con R24-R28 + T09-T10 y candados de ruteo en 28 (`docs/bitacora_cline/32_compacto_respuesta_y_banco.md`) | Corridas: 0 · US$0.0000 · ver docs/archivo_despachos.md#s2-27 |
 | S2.28 Higiene estructural (E4/H-16, H-14, H-15) | Finalizado | Convención única de pruebas en `src/**/test_*.py`, `qa_verificador` sin rutas fijas, `llamar_llm_seguro` con alias deprecado `llamar_bionic_seguro`, skill de auditoría de secretos en `.cline/skills/auditoria-secretos/` y código muerto borrado (`ACCIONES_SISTEMA`, `config_app`, proxies vacíos, fixtures `dummy`) (`docs/bitacora_cline/33_higiene_estructural.md`) | Corridas: 0 · US$0.0000 · ver docs/archivo_despachos.md#s2-28 |
 | S2.29 Costos de agentes en `finops_log` (C3) y purga segura de despachos sin cierre | Finalizado | El cierre espeja el costo real en `finops_log` (`sistema='agentes'`, candado `finops_claves`, fail-soft, sin doble conteo en el reporte) y la retención purga grupos sin cierre con más de 7 días y sin proceso vivo (`--solo-sin-cierre`, seco por defecto) (`docs/bitacora_cline/34_c3_finops_y_purga.md`) — actualizado 2026-12-15; S2.29b: CI en verde (guardia de la base real determinista en CI) y archivo automático de despachos por versión con backfill único (`docs/archivo_despachos.md`, `docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md`); S2.29c: lecciones semánticas antes de la purga (un párrafo por versión con LLM, tope US$ 0,02, fail-closed y genealogía fuera; `--solo-lecciones`) y backfill del 6-dic corregido a la etapa anterior `MVP` (`src/core/lecciones_purga.py`, `docs/bitacora_cline/35c_lecciones_purga.md`) | Corridas: 1 · US$0.0548 · ver docs/archivo_despachos.md#s2-29 |
+| S2.30 Buzón residente de órdenes (Telegram + CLI) | Finalizado salvo la prueba de humo de Telegram (la hace Nexo) | Cola en disco idempotente (`buzon_cola`), CLI `encolar`/`iniciar`/`detener`/`estado`, despacho por `lanzar_agente_rol` con tope por orden (US$ 0,05) y diario (US$ 0,25), lock de PID y fail-closed de profundidad; en la parte 2, long polling `getUpdates` sin puertos ni webhook, allowlist del chat, descarte del backlog, respuestas por el bot (`buzon_telegram`) y autoarranque sin privilegios (`scripts/registrar_buzon_autoarranque.ps1`) (`docs/bitacora_cline/36_buzon_ordenes.md`, `shared/RUNBOOK_BUZON_ORDENES.md`) | Corridas: 1 · US$0.0451 · ver docs/archivo_despachos.md#s2-30 |
 
 ## Bloques A–E de la auditoría del 14-dic
 

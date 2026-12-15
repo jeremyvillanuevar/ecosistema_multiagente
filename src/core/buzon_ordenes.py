@@ -1,19 +1,20 @@
-"""CLI y bucle residente del buzon de ordenes (S2.30, parte 1: sin Telegram).
+"""CLI y bucle residente del buzon de ordenes (S2.30, parte 1 y 2).
 
 Responsabilidad unica: sacar ordenes de la cola en disco (`buzon_cola`), decidir su rol y
 despacharlas por la UNICA via legitima (`runner.lanzar_agente_rol`, que fija el modelo del rol),
 esperar de forma acotada (`monitor.monitorizar_compacto`) y cerrarlas en la cola con su costo.
+Desde la parte 2 (encargo 36c) ademas **lee las ordenes de Telegram** (long polling, sin puertos ni
+webhook, via `buzon_telegram`) y **responde por el mismo bot**.
 
 Que NO hace (a proposito):
-- No habla con Telegram: la parte 2 (encargo 36c) conecta el long polling y las respuestas por el
-  bot. Aqui `--sin-telegram` es el unico modo real y `--notificar` se ACEPTA y se documenta pero no
-  envia nada.
 - No ejecuta shell arbitrario: el unico destino de una orden es `lanzar_agente_rol` con un rol del
   SSOT (`normalizar_rol` valida y un id desconocido lanza `RolDesconocidoError`). El unico
   `subprocess` es el de `--desacoplado`, con una lista de argumentos construida por codigo.
 - No fija `ECOSISTEMA_DELEGATION_DEPTH`: el despacho corre a profundidad 1 (hijo terminal). Por eso
   el bucle se NIEGA a arrancar con profundidad > 0 (fail-closed): `MAX_DEPTH = 1` y un hijo no puede
-  re-delegar, asi que el buzon se lanza desde una consola local.
+  re-delegar, asi que el buzon se lanza desde una consola local (o desde el Programador de tareas).
+- No habla con chats ajenos: la allowlist vive en `buzon_telegram` (solo `TELEGRAM_CHAT_ID`) y una
+  orden de Telegram no ejecuta nada que no quepa en un rol del SSOT.
 
 Codigos de salida: 0 correcto, 2 error de uso/estado, 3 ya hay otro proceso, 4 bloqueado por tope.
 """
@@ -29,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from src.core import buzon_cola, presupuesto
+from src.core import buzon_cola, buzon_telegram, presupuesto
 from src.core.consola import habilitar_utf8
 from src.core.cortacircuito import (
     MAX_DEPTH,
@@ -44,6 +45,7 @@ from src.core.roles_repo import RolDesconocidoError, normalizar_rol
 from src.core.runner import lanzar_agente_rol
 
 logger = get_logger("Buzon")
+
 
 # Raiz del proyecto (buzon_ordenes.py esta en src/core/)
 _ROOT = Path(__file__).resolve().parents[2]
@@ -75,6 +77,15 @@ DETALLE_PROFUNDIDAD = "profundidad_no_permitida"
 # Respuesta de una orden de genealogia: NADA del contenido sale de la maquina.
 RESPUESTA_GENEALOGIA = "cerrado, ver localmente"
 
+# Origen de las ordenes que llegan por Telegram (la columna `origen` es una etiqueta informativa).
+ORIGEN_TELEGRAM = "telegram"
+
+# Acuse inmediato al recibir un mensaje por Telegram (corto: el movil lo muestra entero).
+ACUSE_RECIBIDO = "recibido, en cola"
+
+# Rol que nunca devuelve contenido (ni a la cola ni al chat).
+ROL_SIN_CONTENIDO = "consulta-genealogia"
+
 # Prefijo explicito de rol en el texto: `/rol <id> <resto>` o `/rol@<bot> <id> <resto>`.
 _PATRON_ROL = re.compile(r"^\s*/rol(?:@\S+)?\s+(\S+)\s*(.*)$", re.IGNORECASE | re.DOTALL)
 
@@ -91,6 +102,11 @@ _DEFECTOS = {
     "espera_maxima_orden_s": 600.0,
     "intervalo_monitor_s": 2.0,
     "max_largo_respuesta": 900,
+    # Telegram (parte 2): segundos de long polling por consulta, updates por consulta y el
+    # interruptor que apaga el polling desde configuracion sin tocar codigo.
+    "long_poll_s": 20.0,
+    "limite_updates": 10,
+    "telegram_activo": True,
 }
 
 
@@ -100,6 +116,19 @@ def _numero(valor, defecto) -> float:
         return float(valor)
     except (TypeError, ValueError):
         return float(defecto)
+
+
+def _booleano(valor, defecto) -> bool:
+    """Convierte a bool un valor de config (`true`/`1`/`si` y sus negaciones); si no, `defecto`."""
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, str):
+        texto = valor.strip().lower()
+        if texto in ("1", "true", "si", "sí", "yes", "on"):
+            return True
+        if texto in ("0", "false", "no", "off"):
+            return False
+    return bool(defecto)
 
 
 def cargar_config(ruta=None) -> dict:
@@ -116,14 +145,18 @@ def cargar_config(ruta=None) -> dict:
     datos = cargado if isinstance(cargado, dict) else {}
     config = {}
     for clave, defecto in _DEFECTOS.items():
-        if isinstance(defecto, str):
+        if isinstance(defecto, bool):
+            config[clave] = _booleano(datos.get(clave, defecto), defecto)
+        elif isinstance(defecto, str):
             valor = datos.get(clave, defecto)
             config[clave] = valor if isinstance(valor, str) and valor else defecto
         else:
             config[clave] = _numero(datos.get(clave, defecto), defecto)
     config["max_iteraciones_orden"] = int(config["max_iteraciones_orden"])
     config["max_largo_respuesta"] = int(config["max_largo_respuesta"])
+    config["limite_updates"] = int(config["limite_updates"])
     return config
+
 
 
 def flujo_del_dia(config=None, ahora=None) -> str:
@@ -288,9 +321,10 @@ def _respuesta_fallback(decision) -> str:
 
 def _respuesta_orden(rol, texto, config) -> str:
     """Respuesta que se guarda para una orden cerrada: genealogia NO devuelve contenido."""
-    if rol == "consulta-genealogia":
+    if rol == ROL_SIN_CONTENIDO:
         return RESPUESTA_GENEALOGIA
     return _texto_respuesta(texto, config["max_largo_respuesta"])
+
 
 
 def _esperar_orden(salida, clave, resultado, config, monitorear) -> dict:
@@ -465,6 +499,108 @@ def _procesar_orden(
     )
 
 
+# ------------------------------------------------------------------- Telegram: entrada y avisos
+
+
+def _telegram_activo(args, config) -> bool:
+    """True si toca sondear Telegram: ni `--sin-telegram` ni `telegram_activo=false` en la config."""
+    return bool(config["telegram_activo"]) and not bool(getattr(args, "sin_telegram", False))
+
+
+def _pasada_telegram(
+    offset=None,
+    config=None,
+    obtener=None,
+    enviar_fn=None,
+    desde=None,
+    ahora=None,
+) -> dict:
+    """Una vuelta de long polling: leer, filtrar por allowlist, encolar y acusar.
+
+    Devuelve `{ok, encoladas, offset}`. Reglas (fail-closed en todas):
+
+    - **Idempotencia**: la clave es `tg:<update_id>` y `buzon_cola` la hace UNICA, asi que el mismo
+      mensaje no se encola dos veces. Si `creada` es `False` NO se re-procesa y **tampoco se repite
+      el acuse** (el dueno del chat ya lo recibio la primera vez).
+    - **Acuse corto** al encolar de verdad («recibido, en cola»): confirma la recepcion sin gastar.
+    - **`offset` = mayor `update_id` + 1**, recalculado en cada vuelta sobre TODOS los updates
+      recibidos (tambien los de chats ajenos, que si no se volverian a pedir para siempre).
+    - **`ok=False`** (red/HTTP/token) no mata el bucle: se devuelve el `offset` sin tocar y el
+      llamador espera `intervalo_cola_s` antes de reintentar.
+    - `desde` es el epoch del arranque: descarta ademas cualquier mensaje anterior (respaldo del
+      descarte de backlog cuando `getUpdates` no pudo decir cual era el ultimo update).
+    """
+    config = cargar_config() if config is None else config
+    obtener = buzon_telegram.obtener_updates if obtener is None else obtener
+    updates, ok = obtener(
+        offset=offset,
+        timeout=config["long_poll_s"],
+        limite=config["limite_updates"],
+    )
+
+    siguiente = offset
+    if updates:
+        ids = [
+            int(update["update_id"])
+            for update in updates
+            if isinstance(update, dict) and update.get("update_id") is not None
+        ]
+        if ids:
+            siguiente = max(ids) + 1
+    if not ok:
+        return {"ok": False, "encoladas": 0, "offset": siguiente}
+
+    encoladas = 0
+    for mensaje in buzon_telegram.mensajes_nuevos(updates, buzon_telegram.chat_id(), desde_ts=desde):
+        resultado = buzon_cola.encolar(
+            origen=ORIGEN_TELEGRAM,
+            texto=mensaje["texto"],
+            clave=f"tg:{mensaje['update_id']}",
+            update_id=mensaje["update_id"],
+            chat_id=mensaje["chat_id"],
+            ahora=ahora,
+        )
+        if not resultado.get("creada"):
+            logger.info(f"Buzon: update {mensaje['update_id']} ya estaba en la cola; sin acuse")
+            continue
+        encoladas += 1
+        buzon_telegram.enviar(ACUSE_RECIBIDO, enviar_fn=enviar_fn)
+    return {"ok": True, "encoladas": encoladas, "offset": siguiente}
+
+
+def debe_notificar(orden) -> bool:
+    """True si el cierre de esta orden debe avisarse por el bot.
+
+    - Origen `telegram`: **siempre** (el dueno del chat espera la respuesta; la pidio por ahi).
+    - Origen `cli`: solo con `--notificar`. Ese flag se guarda en la columna `chat_id` de la orden
+      (la columna ya significa exactamente eso: a que chat hay que avisar); sin `--notificar` queda
+      NULL y una orden de consola **nunca** escribe a Telegram.
+    """
+    if not orden:
+        return False
+    if str(orden.get("origen") or "") == ORIGEN_TELEGRAM:
+        return True
+    return bool(orden.get("chat_id"))
+
+
+def _notificar_cierre(orden, config=None, enviar_fn=None) -> bool:
+    """Manda al chat la respuesta de una orden cerrada (`redactar` + truncado dentro de `enviar`).
+
+    La `respuesta` guardada ya viene redactada y truncada por `_respuesta_orden`, y para
+    `consulta-genealogia` es «cerrado, ver localmente»: aqui se vuelve a forzar ese texto por si la
+    orden trae el rol guardado, de modo que NINGUN contenido de genealogia sale de la maquina.
+    """
+    config = cargar_config() if config is None else config
+    if not debe_notificar(orden):
+        return False
+    rol = orden.get("rol")
+    if rol and normalizar_rol(rol) == ROL_SIN_CONTENIDO:
+        texto = RESPUESTA_GENEALOGIA
+    else:
+        texto = orden.get("respuesta") or "orden cerrada sin respuesta"
+    return buzon_telegram.enviar(texto, enviar_fn=enviar_fn, maximo=config["max_largo_respuesta"])
+
+
 # ------------------------------------------------------------------------- bucle y comandos
 
 
@@ -475,11 +611,14 @@ def _pasada(
     simulado=False,
     enrutar_fn=None,
     ahora=None,
+    al_cerrar=None,
 ) -> dict:
     """Procesa las ordenes PENDIENTES de la cola (todas) y devuelve `{procesadas, bloqueadas_por_tope}`.
 
     Una pasada vacia no hace nada y cuesta cero. `simulado=True` cierra cada orden como `cerrada`
     con `detalle="simulado"` y costo 0 SIN llamar al despachador: es la via de humo a costo cero.
+    `al_cerrar` (opcional) recibe cada fila cerrada: el bucle residente lo usa para responder por
+    Telegram. Un aviso que falle se registra y NO interrumpe la cola.
     """
     config = cargar_config() if config is None else config
     procesadas = 0
@@ -509,6 +648,14 @@ def _pasada(
         procesadas += 1
         if (cerrada or {}).get("detalle") in (DETALLE_TOPE_DIARIO, DETALLE_TOPE_FLUJO):
             bloqueadas_por_tope += 1
+        if al_cerrar is not None and cerrada:
+            try:
+                al_cerrar(cerrada)
+            except Exception as exc:  # noqa: BLE001  un aviso fallido no puede tumbar el bucle
+                logger.error(
+                    f"Buzon: fallo al avisar el cierre de la orden {cerrada.get('id')}: "
+                    f"{type(exc).__name__}"
+                )
     return {"procesadas": procesadas, "bloqueadas_por_tope": bloqueadas_por_tope}
 
 
@@ -578,9 +725,31 @@ def _iniciar(args, config=None) -> int:
         return RC_OCUPADO
 
     intervalo = float(args.intervalo) if args.intervalo is not None else config["intervalo_cola_s"]
+    telegram = _telegram_activo(args, config)
+    arranque = time.time()
+    offset = None
+
+    def _avisar(cerrada):
+        """Responde por el bot al cerrar una orden que lo espera (origen telegram o --notificar)."""
+        _notificar_cierre(cerrada, config=config)
+
     try:
+        if telegram:
+            # Al arrancar NO se ejecutan mensajes viejos: se pide el ultimo update y se sigue desde
+            # ahi. Si la consulta falla, `mensajes_nuevos(..., desde_ts=arranque)` hace de respaldo.
+            ultimo = buzon_telegram.descartar_backlog()
+            offset = None if ultimo is None else int(ultimo) + 1
+            logger.info(
+                f"Buzon: Telegram activo (long polling {config['long_poll_s']}s, "
+                f"limite {config['limite_updates']}, offset inicial {offset})"
+            )
         if args.una_pasada:
-            pasada = _pasada(config=config, simulado=args.simulado)
+            sondeo = (
+                _pasada_telegram(offset, config=config, desde=arranque)
+                if telegram
+                else {"ok": True, "encoladas": 0, "offset": offset}
+            )
+            pasada = _pasada(config=config, simulado=args.simulado, al_cerrar=_avisar)
             print(
                 json.dumps(
                     {
@@ -588,6 +757,12 @@ def _iniciar(args, config=None) -> int:
                         "pid": lock["pid"],
                         "modo": "una_pasada",
                         "simulado": bool(args.simulado),
+                        "telegram": {
+                            "activo": telegram,
+                            "ok": sondeo["ok"],
+                            "encoladas": sondeo["encoladas"],
+                            "offset": sondeo["offset"],
+                        },
                         **pasada,
                     },
                     ensure_ascii=False,
@@ -596,7 +771,14 @@ def _iniciar(args, config=None) -> int:
             return RC_TOPE if pasada["bloqueadas_por_tope"] else RC_OK
         logger.info(f"Buzon: bucle residente iniciado (pid={lock['pid']}, intervalo={intervalo}s)")
         while True:
-            _pasada(config=config, simulado=args.simulado)
+            if telegram:
+                # Un fallo de red NO se lleva por delante la cola: se anota, se procesa lo que ya
+                # estaba pendiente y se reintenta el sondeo tras el intervalo.
+                sondeo = _pasada_telegram(offset, config=config, desde=arranque)
+                offset = sondeo["offset"]
+                if not sondeo["ok"]:
+                    logger.warning("Buzon: sin respuesta de Telegram; se reintenta tras el intervalo")
+            _pasada(config=config, simulado=args.simulado, al_cerrar=_avisar)
             time.sleep(intervalo)
     except KeyboardInterrupt:
         logger.info("Buzon: detenido por el usuario (Ctrl+C)")
@@ -623,7 +805,11 @@ def _detener() -> int:
 
 
 def _estado(indentado=False) -> int:
-    """Estado del buzon: PID/vivo del proceso, cola y gasto del dia frente al tope diario."""
+    """Estado del buzon: PID/vivo del proceso, cola, gasto del dia y si Telegram esta configurado.
+
+    Del token y del chat solo salen BOOLEANOS: `estado` se imprime en consola y se pega en informes,
+    asi que jamas puede llevar el token ni el chat id completos.
+    """
     config = cargar_config()
     pid = leer_pid()
     vivo = bool(pid is not None and presupuesto.pid_vivo(pid))
@@ -636,28 +822,40 @@ def _estado(indentado=False) -> int:
         "gasto_dia_usd": cola["gasto_del_dia"],
         "tope_diario_usd": config["tope_diario_usd"],
         "ultima": cola["ultima"],
+        "telegram": {
+            "configurado": buzon_telegram.configurado(),
+            "chat_configurado": buzon_telegram.chat_configurado(),
+        },
     }
     print(json.dumps(datos, ensure_ascii=False, indent=2 if indentado else None))
     return RC_OK
 
 
+
 def _encolar(args) -> int:
     """Encola una orden desde la consola e imprime `{creada, id, clave, estado}`.
 
-    `--notificar` se ACEPTA y se documenta, pero en esta parte no envia nada: la parte 2 (encargo
-    36c) lo conecta al bot de Telegram. Reencolar el mismo texto no duplica (idempotencia por clave).
+    `--notificar` guarda en la orden el chat al que hay que avisar al cerrar (columna `chat_id`): es
+    lo que distingue una orden de consola que quiere respuesta por Telegram de una que no. Sin
+    `--notificar` la orden queda con `chat_id` NULL y **nunca** escribe a Telegram. Reencolar el
+    mismo texto no duplica (idempotencia por clave).
     """
     texto = (args.texto or "").strip()
     if not texto:
         print(json.dumps({"creada": False, "motivo": "texto_vacio"}, ensure_ascii=False))
         return RC_USO
+    chat_aviso = buzon_telegram.chat_id() if getattr(args, "notificar", False) else None
+    if getattr(args, "notificar", False) and not chat_aviso:
+        logger.warning(f"Buzon: --notificar sin {buzon_telegram.ENV_CHAT}; no habra aviso del cierre")
     resultado = buzon_cola.encolar(
         origen=args.origen,
         texto=texto,
         clave=args.clave,
+        chat_id=chat_aviso,
         rol=args.rol,
         forzar=args.forzar,
     )
+
     orden = resultado.get("orden") or {}
     print(
         json.dumps(
@@ -677,7 +875,8 @@ def _construir_parser() -> argparse.ArgumentParser:
     """Parser con subcomandos `encolar`, `iniciar`, `detener` y `estado`."""
     parser = argparse.ArgumentParser(
         prog="buzon_ordenes",
-        description="Buzon de ordenes: cola en disco, despacho por rol y topes (S2.30, parte 1).",
+        description="Buzon de ordenes: cola en disco, Telegram, despacho por rol y topes (S2.30).",
+
     )
     sub = parser.add_subparsers(dest="comando", required=True)
 
@@ -692,13 +891,16 @@ def _construir_parser() -> argparse.ArgumentParser:
     p_encolar.add_argument(
         "--notificar",
         action="store_true",
-        help="(parte 2) avisar del cierre por Telegram; aqui se acepta y NO envia nada",
+        help="Avisa del cierre por Telegram (guarda el chat en la orden)",
     )
 
     p_iniciar = sub.add_parser("iniciar", help="Procesa la cola (bucle residente salvo --una-pasada)")
     p_iniciar.add_argument(
-        "--sin-telegram", action="store_true", help="Solo cola local (en la parte 1 es el unico modo)"
+        "--sin-telegram",
+        action="store_true",
+        help="Solo cola local: no sondea Telegram (util para la prueba de humo)",
     )
+
     p_iniciar.add_argument(
         "--una-pasada", action="store_true", help="Procesa lo pendiente y termina (modo de humo)"
     )
