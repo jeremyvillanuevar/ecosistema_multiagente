@@ -1043,6 +1043,7 @@ def lanzar_agente_rol(
     tmp = Path(tempfile.mkdtemp(prefix="ecosistema_deleg_sync_"))
     out_path = tmp / "deleg_sync.out.json"
     err_path = tmp / "deleg_sync.err.txt"
+    vencido = False
     try:
         with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
             proc = subprocess.Popen(
@@ -1056,8 +1057,20 @@ def lanzar_agente_rol(
             rc = _esperar_hijo(
                 proc, out_path, tope_efectivo, timeout, intervalo=presupuesto.intervalo_vigilancia()
             )
-        if rc is _SIGUE_CORRIENDO:
-            rc = proc.returncode
+            if rc is _SIGUE_CORRIENDO:
+                # Regresion de 9c84b36: `subprocess.run(timeout=)` mataba al hijo al vencer la
+                # espera; con Popen el hijo seguia vivo y el `finally` borraba su directorio de
+                # salida (huerfano gastando sin tope ni registro). Se detiene el ARBOL antes de
+                # cerrar los handles y de borrar `tmp`.
+                vencido = True
+                presupuesto.detener_proceso(proc.pid)
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    logger.error(
+                        f"Despacho '{agent_id}' no murio 10 s tras detenerlo (pid={proc.pid})"
+                    )
+                rc = proc.returncode if proc.returncode is not None else -1
         stdout = _leer_si_existe(out_path)
         stderr = _leer_si_existe(err_path)
         costo = presupuesto.costo_acumulado(out_path)
@@ -1065,10 +1078,20 @@ def lanzar_agente_rol(
         extra = {"agent_id": agent_id, "totalCost": costo, "tope_usd": tope_efectivo}
         if flujo:
             extra["flujo"] = flujo
+        if vencido:
+            motivo = "tope" if detenido else "timeout"
+            logger.error(
+                f"Despacho '{agent_id}' detenido por {motivo} (sincrono): "
+                f"arbol terminado, rc={rc}, costo US$ {costo:.6f}"
+            )
         if detenido:
             logger.error(f"Despacho '{agent_id}' DETENIDO por tope (sincrono): US$ {costo:.6f}")
             if clave is not None:
                 anotar_despacho(clave, panel, estado="detenido_por_tope", extra=extra)
+        elif vencido:
+            # Hijo interrumpido: NO se anota `completado` en el ledger (un despacho cortado no
+            # debe envenenar la idempotencia; el reintento vuelve a ejecutarse).
+            pass
         elif rc != 0:
             logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | stderr={stderr[:500]}")
         elif clave is not None:
@@ -1091,6 +1114,9 @@ def lanzar_agente_rol(
     }
     if detenido:
         resultado["estado"] = "detenido_por_tope"
+    elif vencido:
+        resultado["timeout"] = True
+        resultado["estado"] = "detenido_por_timeout"
     return _con_nombre_operativo(resultado, agent_id)
 
 

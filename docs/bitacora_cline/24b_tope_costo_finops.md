@@ -148,3 +148,55 @@ de contexto: **< US$ 0.10**, dentro del tope del encargo; no hay contador fiable
   reporte contaría dos veces el mismo costo: habría que decidir una sola fuente de verdad.
 - El ledger real no tiene cierres con métricas: conviene correr `--monitor` (o el cierre del
   `--detach`) tras cada despacho para que la fuente `agentes` empiece a poblarse.
+
+## Corrección 24c (S2.21b): la vía síncrona no deja hijos huérfanos al vencer el timeout
+
+- **Fecha:** 14-dic-2026 · **Rama:** `semana2` · **HEAD de partida:** `9c84b36` (= `origin/semana2`).
+- **Tarea:** `C:\Proyectos\encargos_cline\semana2\24c_S2.21b_sincrono_sin_huerfanos.md`
+  (camino directo, agente hoja, con push; sin despachos reales ni `taskkill` reales en pruebas).
+
+### Problema (revisión de Nexo del commit `9c84b36`)
+
+La vía síncrona de `lanzar_agente_rol` pasó de `subprocess.run(..., timeout=...)` (que **mataba**
+al hijo al vencer la espera) a `Popen` + `_esperar_hijo(...)`. Si vencía `timeout` (o el hijo no
+moría 5 s después de superar el tope), `_esperar_hijo` devolvía `_SIGUE_CORRIENDO`, el código hacía
+`rc = proc.returncode` (`None`) y el `finally` borraba el directorio temporal **con el hijo aún
+vivo** escribiendo en él: hijo huérfano gastando, sin tope ni registro.
+
+### Corrección (`src/core/delegacion.py`, solo la vía síncrona)
+
+Si `_esperar_hijo` devuelve `_SIGUE_CORRIENDO`:
+
+1. `presupuesto.detener_proceso(proc.pid)` detiene el **árbol** del hijo (`taskkill /T /F`).
+2. `proc.wait(timeout=10)`; si aún así expira (`TimeoutExpired`) se registra `logger.error`.
+3. `rc = proc.returncode` si ya lo hay, o `-1` si no.
+4. `logger.error` con «timeout» — o «tope» si existe el marcador `*.tope.json`.
+5. El resultado trae `"timeout": true` y `estado = "detenido_por_timeout"`; el ledger **no** anota
+   `completado` (un despacho cortado no envenena la idempotencia; el reintento vuelve a correr).
+
+Con el marcador de tope presente el comportamiento previo se conserva (`detenido_por_tope` en el
+ledger) y no se marca `timeout`.
+
+### Pruebas
+
+| Momento | `pytest -q` | `ruff check .` |
+|---|---|---|
+| Línea base (`9c84b36`) | 514 passed, 1 skipped (43.89 s) | limpio |
+| Tras el cambio | **515 passed, 1 skipped** (51.42 s) | limpio |
+
+Prueba nueva en `src/core/test_delegacion.py`:
+`test_sincrono_vencido_detiene_el_arbol_y_no_anota_completado` — `Popen` falso cuyo `wait` siempre
+lanza `TimeoutExpired` hasta que `detener_proceso` (sustituido con `monkeypatch`) lo marca; con
+`timeout=1` comprueba que `detener_proceso` se llama **una vez** con el pid, que el resultado trae
+`"timeout": true` y `returncode` entero, que el log de error dice «timeout» y que el ledger no
+tiene `completado`.
+
+### Revisión con agy
+
+**revisión agy: omitida por indicación del encargo.** No se ejecutó `agy` ni
+`scripts\revisar_con_agy.ps1`; no se falsifica ninguna revisión.
+
+### Dependencias nuevas
+
+Ninguna.
+

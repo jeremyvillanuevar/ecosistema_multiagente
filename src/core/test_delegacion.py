@@ -1064,3 +1064,56 @@ def test_monitor_cierra_completado_si_el_hijo_termina_por_debajo_del_tope(monkey
     # Sin `run_result` con modelo la procedencia es UNKNOWN: se cierra como no verificado.
     assert res["estado"] == "completado_no_verificado"
     assert not presupuesto.ruta_marcador(salida).exists()
+
+
+# --- S2.21b (24c): la via sincrona no deja hijos huerfanos al vencer el timeout ---
+
+
+class _PopenHuerfano:
+    """Hijo falso que solo termina cuando `detener_proceso` lo marca como detenido.
+
+    Reproduce la regresion de 9c84b36: `_esperar_hijo` devuelve `_SIGUE_CORRIENDO` y el hijo
+    sigue vivo; si la via sincrona no lo detiene, queda huerfano escribiendo en `tmp`.
+    """
+
+    def __init__(self):
+        self.pid = 7777
+        self.returncode = None
+        self.detenido = False
+
+    def wait(self, timeout=None):
+        if not self.detenido:
+            raise subprocess.TimeoutExpired(cmd="cline-cli", timeout=timeout)
+        self.returncode = -9
+        return self.returncode
+
+
+def test_sincrono_vencido_detiene_el_arbol_y_no_anota_completado(monkeypatch, tmp_path, caplog):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    proc = _PopenHuerfano()
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: proc)
+    detenidos = []
+
+    def detener(pid):
+        detenidos.append(pid)
+        proc.detenido = True
+        return True
+
+    monkeypatch.setattr("src.core.presupuesto.detener_proceso", detener)
+
+    with caplog.at_level("ERROR"):
+        resultado = lanzar_agente_rol(
+            "consulta-genealogia", "consulta larga sincrona", dry_run=False, timeout=1
+        )
+
+    # Se detuvo el ARBOL una sola vez, con el pid del hijo (no queda huerfano).
+    assert detenidos == [7777]
+    assert resultado["timeout"] is True
+    assert resultado["estado"] == "detenido_por_timeout"
+    assert isinstance(resultado["returncode"], int)
+    assert resultado["returncode"] == -9
+    assert "timeout" in caplog.text
+    # El ledger NO registra `completado`: un despacho cortado no envenena la idempotencia.
+    estados = _estados(panel) if panel.exists() else []
+    assert "completado" not in estados
+
