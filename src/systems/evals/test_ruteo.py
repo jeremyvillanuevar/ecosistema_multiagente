@@ -68,10 +68,11 @@ def test_evaluar_ruteo_sin_casos():
     assert resultado["misroutes"] == []
 
 
-def test_ruteo_real_solo_mide_los_3_misroutes_conocidos():
-    # El banco MIDE, no arregla: hoy el enrutador tiene 3 misroutes documentados (H-3).
-    # B2 (Bloque B de la auditoria) endurecera esta prueba cuando corrija el enrutador.
+def test_ruteo_real_no_tiene_misroutes():
+    # B2 (Bloque B de la auditoria, H-3) corrigio el enrutador: ya no quedan misroutes.
+    # El unico acierto por fallback debe ser R05 «hola» (un saludo no tiene tarea de dominio).
     resultado = evaluar_ruteo(cargar_casos())
     assert resultado["total"] == 20
-    assert resultado["exactitud"] >= 0.80
-    assert {m["id"] for m in resultado["misroutes"]} == {"R02", "R03", "R11"}
+    assert resultado["exactitud"] == 1.0
+    assert resultado["misroutes"] == []
+    assert resultado["aciertos_por_fallback"] == 1

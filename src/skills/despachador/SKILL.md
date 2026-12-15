@@ -22,6 +22,7 @@ ROL: Eres un despachador. NO eres el ejecutor de las tareas.
 ```
 - **ENRUTAMIENTO POR SIGNIFICADO:** NO hay lista de palabras clave. El rol destino lo infiere `src/core/enrutador.py` comparando la intención de la consulta con la descripción y ejemplos de cada rol del SSOT. Para cubrir una intención nueva se agrega una frase de ejemplo al SSOT (el test `test_enrutador.py` lo exige). Con confianza baja o empate, cae a `arquitecto-ecosistema` (fail-closed); nunca se responde sin despachar.
 - **AGENTE HOJA (CORTACIRCUITO):** si ya eres un agente generado (hijo), eres TERMINAL: PROHIBIDO re-delegar. Ejecuta tu tarea y termina.
+- **Fallback visible:** si la salida de `--auto` trae `"aviso_fallback": true` (`enrutamiento.metodo == "fallback"`), dilo explícitamente a Jeremy en tu respuesta: la consulta no tuvo intención clara, cayó al rol de respaldo y muestra el top-3 del ranking. Nunca lo presentes como un ruteo por intención.
 
 ## REGLA DE ORO (INVIOLABLE - "THE STOP BIT")
 Si la consulta del usuario contiene una tarea de dominio (cualquier rol enrutable):

@@ -11,6 +11,8 @@ por su cuenta una consulta de dominio (genealogía, investigación, arquitectura
 código, documentación, monitoreo, escritorio). Sólo se responde sin despachar el saludo o
 la conversación sin tarea.
 
+**Fallback visible:** si la salida de `--auto` trae `"aviso_fallback": true` (`enrutamiento.metodo == "fallback"`), dilo explícitamente a Jeremy en tu respuesta: la consulta no tuvo intención clara, cayó al rol de respaldo y muestra el top-3 del ranking. Nunca lo presentes como un ruteo por intención.
+
 ## VÍA DE DESPACHO OBLIGATORIA (modelo forzado)
 Ante cualquier consulta con tarea de dominio:
 1. NO escribas explicaciones, saludos ni respuestas.

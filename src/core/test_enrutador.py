@@ -181,3 +181,46 @@ def test_delegacion_exige_agent_o_auto():
     with pytest.raises(SystemExit):
         delegacion._main(["--agent", "programador", "--auto", "--task", "x"])
 
+
+# --- B3 (hallazgo H-3): el fallback del `--auto` debe ser VISIBLE, no silencioso ----------
+
+
+def _lanzar_falso(monkeypatch):
+    def falso_lanzar(agent_id, task, **kw):
+        return {"agent_id": agent_id, "dry_run": True}
+
+    monkeypatch.setattr(delegacion, "lanzar_agente_rol", falso_lanzar)
+
+
+def test_auto_con_fallback_avisa_en_stderr_y_en_el_json(monkeypatch, capsys):
+    """Un saludo no tiene intencion: aviso explicito en stderr y `aviso_fallback` en el JSON."""
+    _lanzar_falso(monkeypatch)
+    rc = delegacion._main(["--auto", "--task", "hola", "--dry-run"])
+    capturado = capsys.readouterr()
+    salida = json.loads(capturado.out)
+    assert rc == 0
+    assert "AVISO: enrutamiento por fallback" in capturado.err
+    assert salida["aviso_fallback"] is True
+    assert salida["enrutamiento"]["metodo"] == METODO_FALLBACK
+    assert salida["enrutamiento"]["rol"] == _REGISTRO["_enrutamiento"]["rol_fallback"]
+
+
+def test_auto_con_intencion_clara_no_avisa(monkeypatch, capsys):
+    """Sin fallback no aparece ni el aviso ni la clave: no se degrada el despacho normal."""
+    _lanzar_falso(monkeypatch)
+    rc = delegacion._main(["--auto", "--task", "arregla el bug del enrutador", "--dry-run"])
+    capturado = capsys.readouterr()
+    salida = json.loads(capturado.out)
+    assert rc == 0
+    assert "AVISO: enrutamiento por fallback" not in capturado.err
+    assert "aviso_fallback" not in salida
+    assert salida["enrutamiento"]["metodo"] == METODO_SEMANTICO
+
+
+def test_la_gobernanza_exige_declarar_el_fallback_visible():
+    admin = (_RAIZ / "src" / "skills" / "despachador" / "SKILL.md").read_text(encoding="utf-8")
+    reglas = (_RAIZ / ".clinerules").read_text(encoding="utf-8")
+    for texto in (admin, reglas):
+        assert "aviso_fallback" in texto
+        assert "Fallback visible" in texto
+
