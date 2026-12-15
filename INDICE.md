@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 49 documentos con ficha, 30 excluidos de la ficha.
+Total: 50 documentos con ficha, 30 excluidos de la ficha.
 
 ## Vigente
 
@@ -23,10 +23,10 @@ Total: 49 documentos con ficha, 30 excluidos de la ficha.
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
-| [BACKLOG.md](BACKLOG.md) | Backlog del ecosistema (fases y pendientes) | Lista de pendientes por fases; sin estado real desde la Fase 1 (ver H-10 de la auditoria 2026-12-14). |
+| [BACKLOG.md](BACKLOG.md) | Backlog vivo del ecosistema (pendientes y bloques) | Backlog vivo unico: estado real de los bloques A-E de la auditoria, pendientes abiertos con su hallazgo y brechas conocidas del circuito. |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
-| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 14-dic-2026: MVP en main, roadmap S2.11-S2.17 y capas operativas verificadas. |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 14-dic-2026: MVP en main, roadmap S2.11-S2.23 y bloques A-E de la auditoria con su evidencia. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
 | [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
@@ -75,6 +75,7 @@ Total: 49 documentos con ficha, 30 excluidos de la ficha.
 | [docs/bitacora_cline/25_retencion_logs.md](docs/bitacora_cline/25_retencion_logs.md) | Encargo 25 (E3): retencion de logs (H-12) | Rotacion segura del log de la aplicacion y retencion opt-in de logs/ (deleg_* y backups .log.N) que nunca toca ledgers .jsonl, logs/evals/ ni despachos en curso; en seco por defecto. |
 | [docs/bitacora_cline/26_costos_falsos_iteraciones.md](docs/bitacora_cline/26_costos_falsos_iteraciones.md) | Encargo 26 (E4): costos falsos, iteraciones y tope de flujo | pytest ya no escribe en la base REAL (guardia en conftest.py + prueba guardiana), el limite de iteraciones es ejecutable (detenido_por_iteraciones) y --tope-flujo-usd sobreescribe el tope del flujo. |
 | [docs/bitacora_cline/27_sesion_raiz_y_topes_por_rol.md](docs/bitacora_cline/27_sesion_raiz_y_topes_por_rol.md) | Encargo 27 (S2.22): sesion raiz y topes por rol | Lanzador oficial de la sesion raiz (topologia A) con sesion=raiz en meta/cierre/ledger, monitor de espera larga hasta 1200 s, topes por rol y procedencia no_verificado_por_corte. |
+| [docs/bitacora_cline/28_bloque_d_gobernanza.md](docs/bitacora_cline/28_bloque_d_gobernanza.md) | Bloque D: gobernanza viva y procedencia rechazada | Cierra el Bloque D (H-7/H-9/H-10): estado y backlog vivos, procedencia rechazada como fallo duro con alerta local, log_execution sin valores crudos y puntero cruzado de reglas. |
 
 ### auditoria
 

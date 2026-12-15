@@ -267,6 +267,16 @@ def _main(argv=None):
         return 4
     if resultado.get("dry_run"):
         return 0
+    # Procedencia rechazada (H-7): fallo duro con el MISMO codigo que la delegacion (se importa
+    # la constante, no se duplica el numero).
+    cierre = resultado.get("cierre") or {}
+    if cierre.get("estado") == "procedencia_rechazada":
+        print(
+            "AVISO: procedencia rechazada "
+            f"(rol={cierre.get('agent_id')}, clave={cierre.get('clave')}): {cierre.get('procedencia')}",
+            file=sys.stderr,
+        )
+        return delegacion.RC_PROCEDENCIA_RECHAZADA
     rc = resultado.get("returncode", 0)
     return 0 if rc == 0 else int(rc)
 

@@ -25,4 +25,8 @@ Gestión de recursos y entregas.
   - **Zona de escritura en la zona de genealogía definida en `GENEALOGIA_ROOT` (`.env`):** Solo `Bitacora_y_Pendientes\Cline\`.
 
 ## 2. Protocolo de Cierre
-Actualizar `shared/ESTADO_PROYECTO.md` al terminar cada ciclo. Entregar reporte ejecutivo en tabla: Rol | Estado | Evidencia real | Siguiente paso.
+Al terminar cada ciclo, actualizar en el **mismo commit** dos destinos obligatorios:
+1. `shared/ESTADO_PROYECTO.md` — roadmap y evidencia de la tarea cerrada.
+2. `BACKLOG.md` — el único backlog vivo: pendientes abiertos y recién cerrados.
+
+Entregar reporte ejecutivo en tabla: Rol | Estado | Evidencia real | Siguiente paso.

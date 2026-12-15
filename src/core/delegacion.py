@@ -100,6 +100,15 @@ IDEMPOTENCIA_EN_VUELO_SEGUNDOS = 90
 # procedencia verificada (MATCH) o exito sin fuente de modelo (UNKNOWN -> no verificado).
 ESTADOS_COMPLETADOS = ("completado", "completado_no_verificado")
 
+# Estados que se anotan en el ledger pero NO bloquean la idempotencia: un rechazo de procedencia
+# NO es un exito (no se marca completado), pero tampoco debe impedir reintentar el despacho de
+# inmediato: la linea queda como rastro de auditoria y el reintento vuelve a lanzarse.
+ESTADOS_NO_BLOQUEANTES = ("procedencia_rechazada",)
+
+# Codigo de salida propio del rechazo de procedencia (H-7): es un FALLO DURO, no un aviso.
+# 3 = despacho omitido por idempotencia, 4 = bloqueado por presupuesto, 5 = procedencia rechazada.
+RC_PROCEDENCIA_RECHAZADA = 5
+
 # Directorio de salida de despachos en segundo plano (override por env para tests).
 _ENV_LOGS_DIR = "ECOSISTEMA_DELEGATION_LOGS_DIR"
 
@@ -107,6 +116,15 @@ _ENV_LOGS_DIR = "ECOSISTEMA_DELEGATION_LOGS_DIR"
 def ruta_logs_delegacion() -> Path:
     """Directorio donde el modo detach deja la salida del hijo (override por env)."""
     return Path(os.environ.get(_ENV_LOGS_DIR, str(_ROOT / "logs")))
+
+
+def ruta_alertas() -> Path:
+    """Archivo de alertas LOCALES de despachos (`alertas_despachos.jsonl`).
+
+    Vive en el mismo directorio que las salidas de los despachos, asi que el override
+    `ECOSISTEMA_DELEGATION_LOGS_DIR` que ya usan las pruebas lo mantiene hermetico.
+    """
+    return ruta_logs_delegacion() / "alertas_despachos.jsonl"
 
 
 def ruta_ledger() -> Path:
@@ -126,10 +144,17 @@ def despacho_reciente(clave: str, panel: Path, ahora: float | None = None) -> bo
     Un despacho en vuelo (estado="lanzado", p.ej. un hijo en segundo plano) bloquea
     solo durante la ventana corta de re-entrada. Asi un despacho INTERRUMPIDO no
     envenena el ledger: permite reintentar (corrige "timeout + despacho omitido").
+
+    Manda el ULTIMO registro de la clave (el estado VIGENTE): sin eso, la linea "lanzado"
+    del lanzamiento original seguiria bloqueando 90 s aunque despues se hubiera anotado un
+    rechazo, y el reintento inmediato que exige H-7 quedaria frenado.
+    Los estados de `ESTADOS_NO_BLOQUEANTES` (procedencia rechazada) se anotan pero NO
+    bloquean: no son un exito, solo un rastro para la auditoria.
     """
     if not panel.exists():
         return False
     ahora = time.time() if ahora is None else ahora
+    ultimo = None
     try:
         with open(panel, encoding="utf-8") as f:
             for linea in f:
@@ -137,17 +162,19 @@ def despacho_reciente(clave: str, panel: Path, ahora: float | None = None) -> bo
                     registro = json.loads(linea)
                 except json.JSONDecodeError:
                     continue
-                if registro.get("clave") != clave:
-                    continue
-                edad = ahora - float(registro.get("ts", 0))
-                if registro.get("estado") == "lanzado":
-                    if edad < IDEMPOTENCIA_EN_VUELO_SEGUNDOS:
-                        return True
-                elif edad < IDEMPOTENCIA_TTL_SEGUNDOS:
-                    return True
+                if registro.get("clave") == clave:
+                    ultimo = registro
     except OSError:
         return False
-    return False
+    if ultimo is None or ultimo.get("estado") in ESTADOS_NO_BLOQUEANTES:
+        return False
+    try:
+        edad = ahora - float(ultimo.get("ts", 0))
+    except (TypeError, ValueError):
+        return False
+    if ultimo.get("estado") == "lanzado":
+        return edad < IDEMPOTENCIA_EN_VUELO_SEGUNDOS
+    return edad < IDEMPOTENCIA_TTL_SEGUNDOS
 
 
 def anotar_despacho(
@@ -166,6 +193,42 @@ def anotar_despacho(
         registro.update({k: v for k, v in extra.items() if k not in registro})
     with open(panel, "a", encoding="utf-8") as f:
         f.write(json.dumps(registro, ensure_ascii=False) + "\n")
+
+
+def registrar_alerta_procedencia(cierre) -> Path | None:
+    """Deja UNA linea de alerta LOCAL por cada procedencia rechazada (H-7).
+
+    Antes, un MISMATCH solo producia un `logger.error`: el hijo ya habia gastado tokens y
+    escrito archivos y nadie se enteraba. La alerta es **local** (un JSONL append en
+    `ruta_alertas()`): nada de red, Telegram ni correo.
+
+    Nunca tumba el cierre: si la escritura falla (permisos, ruta imposible, disco lleno),
+    se avisa con `logger.warning` y se devuelve `None`.
+    """
+    ruta = None
+    try:
+        ruta = ruta_alertas()
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        cierre = cierre or {}
+        registro = {
+            "ts": time.time(),
+            "tipo": "procedencia_rechazada",
+            "estado": cierre.get("estado"),
+            "agent_id": cierre.get("agent_id"),
+            "clave": cierre.get("clave"),
+            "procedencia": cierre.get("procedencia"),
+            "modelo_declarado": cierre.get("modelo_declarado"),
+            "modelo_cline": cierre.get("modelo_cline"),
+            "provider_cline": cierre.get("provider_cline"),
+            "costo_usd": cierre.get("costo_usd", cierre.get("totalCost")),
+            "verificado": False,
+        }
+        with open(ruta, "a", encoding="utf-8") as f:
+            f.write(json.dumps(registro, ensure_ascii=False) + "\n")
+        return ruta
+    except OSError as exc:
+        logger.warning(f"No se pudo registrar la alerta de procedencia en {ruta}: {exc}")
+        return None
 
 
 def _ruta_cline_cli():
@@ -933,6 +996,22 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
         estado = "procedencia_rechazada"
         verificado = False
         logger.error(f"Procedencia rechazada para '{meta['agent_id']}': {proc.veredicto} real={proc.modelo_real!r}")
+        # H-7: el rechazo es un FALLO DURO, no un aviso. Se anota en el ledger (modelo declarado,
+        # modelo real, costo y verificado=false) para que quede rastro y se deja una alerta local
+        # legible. `ESTADOS_NO_BLOQUEANTES` hace que esa linea NO bloquee la idempotencia.
+        anotar_despacho(
+            meta["clave"], Path(meta["panel"]), estado=estado,
+            extra={**procedencia, "verificado": False},
+        )
+        registrar_alerta_procedencia(
+            {
+                "estado": estado,
+                "agent_id": meta["agent_id"],
+                "clave": meta["clave"],
+                **procedencia,
+                "verificado": False,
+            }
+        )
     elif proc.veredicto == "UNKNOWN" and exito:
         # Exito del hijo SIN fuente de modelo: se anota (idempotencia) pero NUNCA como MATCH.
         estado = "completado_no_verificado"
@@ -1477,6 +1556,16 @@ def _main(argv=None):
             clave=args.clave,
         )
         print(json.dumps(resultado, ensure_ascii=False, indent=2))
+        # H-7: un cierre con procedencia rechazada es un FALLO DURO tambien en el monitor (antes
+        # salia con 0 y el orquestador lo daba por bueno).
+        if resultado.get("estado") == "procedencia_rechazada":
+            print(
+                "AVISO: procedencia rechazada en el despacho vigilado "
+                f"(clave={resultado.get('clave')}): "
+                f"{(resultado.get('cierre') or {}).get('procedencia')}",
+                file=sys.stderr,
+            )
+            return RC_PROCEDENCIA_RECHAZADA
         return 0
 
     # Validacion de los modos de despacho (--agent / --auto).
@@ -1568,6 +1657,16 @@ def _main(argv=None):
             file=sys.stderr,
         )
         return 3
+    # Procedencia rechazada (H-7): fallo duro con codigo propio, ANTES del rc del hijo (un
+    # MISMATCH con rc 0 devolvia 0 y se presentaba como exito).
+    cierre = resultado.get("cierre") or {}
+    if cierre.get("estado") == "procedencia_rechazada":
+        print(
+            "AVISO: procedencia rechazada "
+            f"(rol={cierre.get('agent_id')}, clave={cierre.get('clave')}): {cierre.get('procedencia')}",
+            file=sys.stderr,
+        )
+        return RC_PROCEDENCIA_RECHAZADA
     rc = resultado.get("returncode", 0)
     return 0 if rc == 0 else int(rc)
 

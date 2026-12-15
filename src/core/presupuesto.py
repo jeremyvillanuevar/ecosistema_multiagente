@@ -41,6 +41,9 @@ _ROOT = Path(__file__).resolve().parents[2]
 _CONFIG = Path(__file__).resolve().parent / "config_presupuesto.json"
 # Ledger append-only de la capa de agentes (el mismo que escribe delegacion.py).
 _LEDGER_DEFAULT = _ROOT / "logs" / "delegacion_idempotencia.jsonl"
+# Alertas locales de procedencia rechazada (las escribe delegacion.registrar_alerta_procedencia).
+# El lector vive AQUI y no en `delegacion` para no crear un ciclo de imports.
+_ALERTAS_DEFAULT = _ROOT / "logs" / "alertas_despachos.jsonl"
 # Base FinOps del ecosistema (radar + genealogia). SOLO LECTURA en este modulo.
 _DB_DEFAULT = _ROOT / "shared" / "db" / "ecosistema.db"
 # Lima es UTC-5 todo el ano (sin horario de verano): offset fijo, sin dependencia de tzdata.
@@ -635,7 +638,7 @@ def _sumar(filas, clave) -> dict:
     return {grupo: round(total, 6) for grupo, total in sorted(totales.items())}
 
 
-def reporte(ruta_ledger=None, ruta_db=None, desde=None, hasta=None) -> dict:
+def reporte(ruta_ledger=None, ruta_db=None, desde=None, hasta=None, ruta_alertas=None) -> dict:
     """UNA sola vista de las dos contabilidades de costo (agentes + `finops_log`).
 
     Filas normalizadas `{fecha_lima, fuente ("agentes"|"finops_log"), sistema, rol, modelo,
@@ -647,6 +650,8 @@ def reporte(ruta_ledger=None, ruta_db=None, desde=None, hasta=None) -> dict:
       Si la base no existe o no se puede leer, el reporte lo dice y sigue.
     - `desde`/`hasta` (YYYY-MM-DD) filtran por `fecha_lima`, ambos inclusive.
     - Las lineas del ledger sin `totalCost` no suman y se cuentan en `sin_costo_registrado`.
+    - `ruta_alertas` (nuevo, al final para no romper llamadas): archivo de alertas locales de
+      procedencia rechazada; su resumen viaja en la clave `alertas`.
     """
     filas_agentes, sin_costo = _filas_agentes(_LEDGER_DEFAULT if ruta_ledger is None else Path(ruta_ledger))
     filas_finops, estado_db = _filas_finops(ruta_db)
@@ -669,6 +674,46 @@ def reporte(ruta_ledger=None, ruta_db=None, desde=None, hasta=None) -> dict:
         },
         "sin_costo_registrado": sin_costo,
         "db": estado_db,
+        "alertas": _alertas(ruta_alertas),
+    }
+
+
+def _alertas(ruta) -> dict:
+    """Resumen de solo lectura de `alertas_despachos.jsonl` (procedencia rechazada).
+
+    Tolerante por diseno: archivo ausente => `disponible: False`; lineas corruptas se ignoran.
+    Devuelve `{ruta, disponible, n, por_estado, ultima_ts}`.
+    """
+    destino = Path(_ALERTAS_DEFAULT if ruta is None else ruta)
+    vacio = {"ruta": str(destino), "disponible": False, "n": 0, "por_estado": {}, "ultima_ts": None}
+    if not destino.exists():
+        return vacio
+    por_estado: dict[str, int] = {}
+    total = 0
+    ultima = None
+    try:
+        with open(destino, encoding="utf-8") as f:
+            for linea in f:
+                try:
+                    registro = json.loads(linea)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(registro, dict):
+                    continue
+                total += 1
+                estado = registro.get("estado") or "desconocido"
+                por_estado[estado] = por_estado.get(estado, 0) + 1
+                ts = registro.get("ts")
+                if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+                    ultima = ts if ultima is None else max(ultima, ts)
+    except OSError:
+        return vacio
+    return {
+        "ruta": str(destino),
+        "disponible": True,
+        "n": total,
+        "por_estado": dict(sorted(por_estado.items())),
+        "ultima_ts": ultima,
     }
 
 
@@ -713,6 +758,13 @@ def formatear_reporte(datos) -> str:
             f"finops_log: NO disponible ({db.get('motivo')}); "
             "el reporte continua solo con el ledger de agentes"
         )
+    alertas = datos.get("alertas") or {}
+    if alertas.get("disponible"):
+        lineas.append(
+            f"Alertas locales (procedencia rechazada): {alertas.get('n')} | {alertas.get('ruta')}"
+        )
+    else:
+        lineas.append(f"Alertas locales: no hay archivo en {alertas.get('ruta')}")
     return "\n".join(lineas)
 
 
