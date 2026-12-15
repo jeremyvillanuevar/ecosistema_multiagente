@@ -31,7 +31,8 @@ derivados (ver §A). Aquí: `REGISTRO_ROLES.md` se GENERA con `python -m src.cor
   `config_guardrails_llm.json`.
 
 ## B. Gobernanza de modelos / enrutamiento
-- **Model pinning / routing:** fijar provider+model por rol. Aquí: `delegacion.py`.
+- **Model pinning / routing:** fijar provider+model por rol. Aquí: `roles_repo.py` (la fachada
+  `delegacion.py` solo expone la CLI).
 - **Modelo heredado (inherencia):** el hijo hereda el modelo del padre. Incidente
   `session_1796575531144_tdfnn`. Antídoto: vía forzada `--provider/--model`.
 - **Fail-closed vs fail-open:** ante duda, ¿bloquea o degrada? Aquí: `gate_modelos`, allowlist LLM.
@@ -40,9 +41,9 @@ derivados (ver §A). Aquí: `REGISTRO_ROLES.md` se GENERA con `python -m src.cor
 
 ## C. Orquestación y control de flujo
 - **Spawn storm / fan-out:** la delegación se multiplica sin control (21 spawns por 1 pregunta).
-- **Circuit breaker / depth cap:** tope de anidamiento. Aquí: `MAX_DEPTH` en `delegacion.py`.
+- **Circuit breaker / depth cap:** tope de anidamiento. Aquí: `MAX_DEPTH` en `cortacircuito.py`.
 - **Idempotencia / idempotency key:** la misma orden no se repite dentro de una ventana.
-  Aquí: ledger `logs/delegacion_idempotencia.jsonl` + `clave_idempotencia`.
+  Aquí: `clave_idempotencia` en `ledger.py`, con el ledger `logs/delegacion_idempotencia.jsonl`.
 - **Reentrancy:** un nodo se re-dispara a sí mismo. Aquí: `.clinerules` heredado por el hijo
   (guardrail TERMINAL lo neutraliza).
 - **Backpressure:** un nodo lento/colapsado no debe reventar la cadena.
@@ -91,10 +92,10 @@ derivados (ver §A). Aquí: `REGISTRO_ROLES.md` se GENERA con `python -m src.cor
 | :--- | :--- |
 | SSOT + artefacto derivado | `config_roles_modelos.json` → `gen_registro_roles.py` → `REGISTRO_ROLES.md` |
 | Parity / anti-drift | `test_paridad_roles_modelos.py` |
-| Model pinning | `delegacion.py`, `gate_modelos.py` |
+| Model pinning | `roles_repo.py`, `gate_modelos.py` |
 | Provenance | `logs/model_provenance.jsonl` |
-| Circuit breaker | `delegacion.py` (`MAX_DEPTH`) |
-| Idempotencia | `delegacion.py` (`clave_idempotencia`, ledger) |
+| Circuit breaker | `cortacircuito.py` (`MAX_DEPTH`) |
+| Idempotencia | `ledger.py` (`clave_idempotencia`, ledger) |
 | Aislamiento de suscriptores | `event_bus.py` |
 | Maker-checker + HITL | `grafo_genealogia.py` |
 | Allowlist / fail-closed | `guardrails_llm.py`, `config_guardrails_llm.json` |

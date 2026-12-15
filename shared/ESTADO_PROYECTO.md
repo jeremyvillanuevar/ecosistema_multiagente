@@ -3,7 +3,7 @@ tipo: referencia
 estado: vigente
 fecha: 2026-12-15
 tema: Estado del proyecto
-resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.24 y bloques A-E de la auditoria con su evidencia.
+resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.25 y bloques A-E de la auditoria con su evidencia.
 ---
 
 # Estado del Proyecto - Ecosistema Multiagente (14/12/2026)
@@ -25,7 +25,7 @@ resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.24 
 | Hardening de entorno/IO | Finalizado | SSOT venv = `.venv/` (migrado desde `local/`); UTF-8 en E/S: `src/core/consola.py` (`habilitar_utf8`) + `logging_config` (FileHandler UTF-8) + `entorno_hijo` (`PYTHONUTF8`). Elimina `UnicodeEncodeError` cp1252 al imprimir JSON de despacho |
 | Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 
-### Semana 2 (S2.11 – S2.24)
+### Semana 2 (S2.11 – S2.25)
 
 | Tarea | Estado | Evidencia |
 | :--- | :--- | :--- |
@@ -45,6 +45,7 @@ resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.24 
 | E4 Costos falsos fuera de la base real, límite de iteraciones y tope de flujo por CLI | Finalizado | Guardia de pytest contra costos inventados, `max_iteraciones_por_despacho` ejecutable y tope de flujo sobreescribible desde la CLI (`docs/bitacora_cline/26_costos_falsos_iteraciones.md`) |
 | S2.23 Bloque D (gobernanza y documentación) | Finalizado | Estado y backlog vivos, `procedencia_rechazada` como fallo duro con alerta local, `log_execution` sin valores crudos y puntero cruzado de reglas (`docs/bitacora_cline/28_bloque_d_gobernanza.md`) |
 | S2.24 Esperas baratas, push desacoplado, FinOps por sesión, log sin ruido y 3 casos de banco | Finalizado | `--monitor --compacto` (una línea JSON), `scripts/push_semana2.ps1 -Desacoplado`/`-Estado` con estado por fase, bloque «Por sesión» en `presupuesto reporte`, rotación de log sin AVISOS por `WinError 32` y banco con R21-R23 + T06-T08 (23/23 de ruteo) (`docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md`) |
+| S2.25 Bloque E1: `delegacion.py` partido en módulos con fachada CLI | Finalizado | `roles_repo` + `ledger` + `eventos` (E1a) y `cortacircuito` + `cierre` + `monitor` + `runner` con `delegacion.py` como fachada CLI (E1b), sin cambios de comportamiento (`docs/bitacora_cline/30_bloque_e1_delegacion.md`) |
 
 ## Bloques A–E de la auditoría del 14-dic
 
@@ -54,9 +55,9 @@ resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.24 
 | B · rol correcto (H-3) | Cerrado en S2.19 | `docs/bitacora_cline/23_bloque_b_ruteo.md` |
 | C · costo con tope (H-5/H-6) | Cerrado en S2.21 | `docs/bitacora_cline/24b_tope_costo_finops.md` |
 | D · gobernanza y documentación | Cerrado con este encargo (S2.23) | `docs/bitacora_cline/21_documentacion_vigente.md` + `docs/bitacora_cline/28_bloque_d_gobernanza.md` |
-| E · estructura | Parcial: E3 y E4 hechos; E1 y E2 abiertos | `docs/bitacora_cline/25_retencion_logs.md`, `docs/bitacora_cline/26_costos_falsos_iteraciones.md` |
+| E · estructura | E1, E3 y E4 cerrados; E2 abierto | `docs/bitacora_cline/25_retencion_logs.md`, `docs/bitacora_cline/26_costos_falsos_iteraciones.md`, `docs/bitacora_cline/30_bloque_e1_delegacion.md` |
 
-El detalle de los pendientes (E1, E2, el resto de E4, H-14 y H-15) vive en `BACKLOG.md`: este documento no lo duplica.
+El detalle de los pendientes (E2, el resto de E4, H-14 y H-15) vive en `BACKLOG.md`: este documento no lo duplica.
 
 ## Hitos
 - **MVP en `main` (14-dic-2026):** PR #1 (merge `3c498be`, Bloque A de seguridad) y PR #2 (merge `5ed8cd6`, índice de documentos).

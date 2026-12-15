@@ -149,7 +149,7 @@ def test_alias_legado_se_normaliza_al_rol_del_ssot():
 
 def test_dry_run_devuelve_el_comando_sin_lanzar_nada(monkeypatch):
     monkeypatch.setattr(
-        "src.core.delegacion.subprocess.Popen",
+        "src.core.runner.subprocess.Popen",
         lambda *_a, **_k: pytest.fail("--dry-run no debe lanzar ningun proceso"),
     )
     resultado = lanzar_sesion_raiz("arquitecto-ecosistema", "tarea", dry_run=True)
@@ -198,7 +198,7 @@ def test_task_y_task_file_juntos_son_error(tmp_path):
 def test_lanzar_escribe_meta_con_sesion_raiz_y_los_topes_del_rol(monkeypatch, tmp_path):
     panel = tmp_path / "ledger.jsonl"
     llamadas = []
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _popen_falso(llamadas))
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", _popen_falso(llamadas))
 
     resultado = lanzar_sesion_raiz("arquitecto-ecosistema", "encargo de prueba", espera=1)
 
@@ -243,7 +243,7 @@ def test_lanzar_escribe_meta_con_sesion_raiz_y_los_topes_del_rol(monkeypatch, tm
 
 def test_la_raiz_aparece_en_el_reporte_finops_y_el_monitor_la_cierra(monkeypatch, tmp_path):
     panel = tmp_path / "ledger.jsonl"
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _popen_falso([]))
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", _popen_falso([]))
 
     resultado = lanzar_sesion_raiz("arquitecto-ecosistema", "encargo de prueba", espera=1)
 
@@ -258,7 +258,7 @@ def test_la_raiz_aparece_en_el_reporte_finops_y_el_monitor_la_cierra(monkeypatch
 
 
 def test_la_raiz_informa_el_limite_y_el_tope_por_parametro(monkeypatch):
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _popen_falso([]))
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", _popen_falso([]))
     resultado = lanzar_sesion_raiz(
         "programador", "encargo", espera=1, tope_usd=0.03, max_iteraciones=7
     )
