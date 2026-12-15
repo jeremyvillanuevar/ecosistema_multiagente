@@ -1,0 +1,11 @@
+{
+    "_comentario": "Parametros del buzon de ordenes (S2.30). Sin secretos. tope_orden_usd es el tope de CADA orden y se pasa como tope_usd a lanzar_agente_rol; tope_diario_usd es el tope del dia del buzon: se comprueba antes de despachar (buzon_cola.gasto_del_dia) y ademas se pasa como tope_flujo_usd del flujo diario, de modo que el mecanismo de topes que ya existe (presupuesto) hace de segundo seguro. flujo_diario es una plantilla con la fecha de Lima: cada dia es un flujo distinto ('buzon-2026-12-15'), asi el tope diario se apoya en el tope por flujo y no hay que inventar contabilidad nueva. max_iteraciones_orden se pasa como max_iteraciones. intervalo_cola_s es la espera entre pasadas con la cola vacia; espera_maxima_orden_s es la espera maxima del monitor para UNA orden (si vence, la orden queda error 'sin_cierre_en_espera' y el cierre real sigue en el ledger); intervalo_monitor_s es el sondeo del monitor; max_largo_respuesta es el maximo de caracteres de la respuesta guardada (ya redactada, con marca de truncado). Si el archivo falta o un valor no es numerico, buzon_ordenes.cargar_config usa el default del codigo (fail-soft): el buzon nunca se queda sin numeros.",
+    "tope_orden_usd": 0.05,
+    "tope_diario_usd": 0.25,
+    "flujo_diario": "buzon-{fecha}",
+    "max_iteraciones_orden": 60,
+    "intervalo_cola_s": 5,
+    "espera_maxima_orden_s": 600,
+    "intervalo_monitor_s": 2,
+    "max_largo_respuesta": 900
+}
