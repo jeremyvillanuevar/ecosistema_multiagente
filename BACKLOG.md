@@ -39,7 +39,7 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 
 | Brecha | Dato medido |
 | :--- | :--- |
-| Corte de ~30 s del shell de Cline | Ningún comando de shell puede durar más: pytest completo y los despachos van con `Start-Process` / `--detach` + `--monitor` (medido en el encargo 27: `time.sleep(75)` se cortó a los 30 s) |
+| Corte de ~30 s del shell de Cline | Ningún comando de shell puede durar más: pytest completo, los despachos y **`scripts\push_semana2.ps1`** (que corre pytest dentro) van con `Start-Process` / `--detach` + `--monitor` (medido en el encargo 27: `time.sleep(75)` se cortó a los 30 s; en el 28c el push se cortó a los 30 s y hubo que relanzarlo desacoplado con `Start-Process`) |
 | Topes de iteración escritos en el prompt no obedecidos | El modelo no respeta frases del tipo «~25 iteraciones»; el freno real es `max_iteraciones_por_despacho` (encargo 26) |
 | Retención sin purga de grupos sin cierre | La rotación de logs del encargo 25 no borra los grupos `deleg_*` que nunca escribieron `cierre`: quedan huérfanos |
 

@@ -234,6 +234,12 @@ prompt no se obedecen; el freno real es `max_iteraciones_por_despacho`. El encar
 iteraciones» y la raíz gastó 101. Con 100 de tope, una sesión raíz que revisa, verifica y escribe
 bitácora va justa: el corte no fue un fallo de calidad sino de presupuesto de iteraciones.
 
+**Segunda medición del mismo tipo, en el push:** `scripts\push_semana2.ps1` corre `pytest -q` dentro,
+así que dura ~60 s y el shell de ~30 s lo corta a mitad (pasó en este 28c: el script murió antes de
+`git push`). Se relanzó **desacoplado** con `Start-Process` y se vigiló leyendo su salida: los gates
+del script pasaron (`Subiendo solo origin semana2 …`) y `origin/semana2` quedó en `67146aa`.
+La brecha del shell ya estaba en `BACKLOG.md`; ahora incluye explícitamente el push.
+
 ### Costos reales e iteraciones
 
 | Corrida | Rol / modelo | Costo real | Iteraciones | Fuente |
