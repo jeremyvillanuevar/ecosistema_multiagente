@@ -1,11 +1,12 @@
-"""Candado del Bloque B (hallazgo H-3): las 23 consultas REALES del banco de evaluacion.
+"""Candado del Bloque B (hallazgo H-3): las 28 consultas REALES del banco de evaluacion.
 
 La auditoria integral del 14-dic (docs/auditorias/2026-12-14_auditoria_integral.md §4.1)
 midio el enrutador con consultas reales y encontro que varios aciertos eran por FALLBACK,
 no por intencion (H-3). Esta prueba blinda el resultado: exige rol correcto Y metodo
 `semantico` Y margen real sobre el segundo candidato, para que nadie "arregle" el puntaje
 editando el dataset ni aprobando aciertos por la puerta de atras del fallback.
-R21-R23 son los tres casos aprobados por Nexo en el encargo 29 (mismo candado).
+R21-R23 son los tres casos aprobados por Nexo en el encargo 29 y R24-R28 los cinco aprobados
+en el encargo 32 (mismo candado).
 """
 
 import json
@@ -26,7 +27,7 @@ _RAIZ = Path(__file__).resolve().parents[1]
 _CASOS = _RAIZ / "src" / "systems" / "evals" / "casos.json"
 
 # Tabla §4.1 de la auditoria integral: las 20 consultas reales con el rol CORRECTO, mas R21-R23
-# (encargo 29). Textos copiados literalmente de src/systems/evals/casos.json.
+# (encargo 29) y R24-R28 (encargo 32). Textos copiados literalmente de src/systems/evals/casos.json.
 _CONSULTAS_REALES = [
     ("R01", "revisa la arquitectura y propon mejoras", "arquitecto-ecosistema"),
     ("R02", "arregla el bug del enrutador", "programador"),
@@ -57,6 +58,31 @@ _CONSULTAS_REALES = [
     (
         "R23",
         "Si una función decorada con log_execution recibe un token, ¿qué queda escrito en el log?",
+        "programador",
+    ),
+    (
+        "R24",
+        "¿Dónde vive el tope de anidamiento del árbol de despacho y quién lo aplica?",
+        "arquitecto-ecosistema",
+    ),
+    (
+        "R25",
+        "Revisa si el refactor de esta rama cambió el comportamiento del despacho antes de que lo subamos",
+        "arquitecto-ecosistema",
+    ),
+    (
+        "R26",
+        "¿Dónde se declara el modelo de cada rol y cómo se comprueba que no deriva?",
+        "arquitecto-ecosistema",
+    ),
+    (
+        "R27",
+        "Unifica los registros de modelos duplicados y sella el cambio en el registro de gobernanza",
+        "arquitecto-ecosistema",
+    ),
+    (
+        "R28",
+        "El guardrail LLM sigue leyendo un archivo de modelos que ya no existe, arréglalo",
         "programador",
     ),
 ]

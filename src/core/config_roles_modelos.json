@@ -47,7 +47,9 @@
                 "auditoría de seguridad de la integración de datos y de las llaves de acceso",
                 "detecta fallos de seguridad en la arquitectura de agentes autónomos",
                 "es seguro que un agente ejecute comandos sin aprobación humana",
-                "verifica que las claves de API y los tokens del ecosistema estén protegidos"
+                "verifica que las claves de API y los tokens del ecosistema estén protegidos",
+                "en qué componente se aplica el tope de profundidad de los despachos anidados y qué módulo lo controla",
+                "antes de integrar, audita si la reescritura interna alteró el comportamiento observable del despacho o el modelo declarado"
             ]
         },
         "programador": {
@@ -67,7 +69,9 @@
                 "arregla el bug del script: lanza una excepción al ejecutarlo",
                 "hay un fallo en el código de un módulo, depúralo y corrígelo",
                 "corrige la función que devuelve un valor incorrecto",
-                "el test falla con un error de Python: encuentra la causa y arréglalo"
+                "el test falla con un error de Python: encuentra la causa y arréglalo",
+                "arregla el código que importa un archivo de modelos retirado y falla al arrancar",
+                "el import de un módulo carga un ajuste que ya fue borrado y revienta al arrancar: corrígelo"
             ]
         },
         "documentador": {

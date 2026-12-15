@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "_comentario": "Dataset del banco de evaluacion (S2.18; ampliado en S2.24). R01-R20 salen de la tabla §4.1 de docs/auditorias/2026-12-14_auditoria_integral.md con el rol CORRECTO como esperado (el banco mide; no arregla); R21-R23 son los tres casos de ruteo aprobados por Nexo (S2.24). T01-T08 son tareas de solo lectura y baratas; su orden es el de --tareas N.",
+  "_comentario": "Dataset del banco de evaluacion (S2.18; ampliado en S2.24 y S2.27). R01-R20 salen de la tabla §4.1 de docs/auditorias/2026-12-14_auditoria_integral.md con el rol CORRECTO como esperado (el banco mide; no arregla); R21-R23 son los tres casos de ruteo aprobados por Nexo (S2.24); R24-R28 son los cinco aprobados por Nexo (S2.27). T01-T10 son tareas de solo lectura y baratas; su orden es el de --tareas N.",
   "casos": [
     {
       "id": "R01",
@@ -143,6 +143,36 @@
       "rol_esperado": "programador"
     },
     {
+      "id": "R24",
+      "tipo": "ruteo",
+      "consulta": "¿Dónde vive el tope de anidamiento del árbol de despacho y quién lo aplica?",
+      "rol_esperado": "arquitecto-ecosistema"
+    },
+    {
+      "id": "R25",
+      "tipo": "ruteo",
+      "consulta": "Revisa si el refactor de esta rama cambió el comportamiento del despacho antes de que lo subamos",
+      "rol_esperado": "arquitecto-ecosistema"
+    },
+    {
+      "id": "R26",
+      "tipo": "ruteo",
+      "consulta": "¿Dónde se declara el modelo de cada rol y cómo se comprueba que no deriva?",
+      "rol_esperado": "arquitecto-ecosistema"
+    },
+    {
+      "id": "R27",
+      "tipo": "ruteo",
+      "consulta": "Unifica los registros de modelos duplicados y sella el cambio en el registro de gobernanza",
+      "rol_esperado": "arquitecto-ecosistema"
+    },
+    {
+      "id": "R28",
+      "tipo": "ruteo",
+      "consulta": "El guardrail LLM sigue leyendo un archivo de modelos que ya no existe, arréglalo",
+      "rol_esperado": "programador"
+    },
+    {
       "id": "T01",
       "tipo": "tarea",
       "consulta": "¿Qué valida la función audit_secrets de src/systems/radar/audit_secrets.py y con qué código de salida termina cuando encuentra un posible secreto? Cita el código. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
@@ -246,6 +276,32 @@
         "Dice que el mensaje de la excepción pasa por qa_verificador.redactar_linea antes de registrarse (y que el stacktrace sí se registra)."
       ],
       "respuesta_referencia": "log_execution (src/core/auditoria.py) escribe «EJECUCION INICIADA: <func> | Args: token=str | Kwargs: ...»: _resumen_llamada() toma los nombres de inspect.signature y pone type(valor).__name__, nunca el valor; si la función recibe *args/**kwargs los resume como n=<cantidad> (y si inspect falla, Args: n=N). En el error, el mensaje pasa por qa_verificador.redactar_linea antes de registrarse y se registra también el STACKTRACE; el token nunca aparece en el log."
+    },
+    {
+      "id": "T09",
+      "tipo": "tarea",
+      "consulta": "Propón el plan para partir src/core/presupuesto.py (~700 líneas) en módulos de responsabilidad única tras una fachada que re-exporte lo que importan los consumidores, sin cambiar comportamiento: nombra los cortes, qué queda en la fachada y cómo se conservan las pruebas y el CLI. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "programador",
+      "criterios": [
+        "Propone cortes con responsabilidad única (p. ej. vigilancia, marcadores de tope/iteraciones, lectura de costo/iteraciones, reporte) y deja cada módulo por debajo de 500 líneas.",
+        "La fachada src/core/presupuesto.py re-exporta exactamente los nombres que importan los consumidores (delegacion, monitor, runner) sin cambiar sus imports.",
+        "Conserva las mismas pruebas sin debilitar aserciones y mantiene idénticos el CLI (vigilar, reporte, --dry-run) y sus códigos de salida.",
+        "Evita imports circulares: los módulos nuevos no importan la fachada ni se importan en ciclo entre sí."
+      ],
+      "respuesta_referencia": "Plan de cortes de src/core/presupuesto.py (~725 líneas) por responsabilidad: (1) presupuesto_marcadores.py con ruta_marcador/ruta_marcador_iteraciones/detener_por_tope/detener_por_iteraciones y detener_proceso; (2) presupuesto_medicion.py con costo_acumulado/iteraciones_acumuladas/intervalo_vigilancia (lectura del JSONL del hijo); (3) presupuesto_vigilancia.py con el bucle `vigilar` y el CLI; (4) presupuesto_reporte.py con el reporte del ledger y el filtro de flujo. La fachada presupuesto.py solo re-exporta esos nombres (from ... import * explícito con __all__), así que delegacion/monitor/runner y sus parches monkeypatch (p. ej. src.core.presupuesto.detener_proceso) siguen funcionando; cada módulo queda por debajo de 500 líneas, sin imports circulares, con las mismas pruebas y el mismo CLI (vigilar/reporte/--dry-run) y códigos de salida."
+    },
+    {
+      "id": "T10",
+      "tipo": "tarea",
+      "consulta": "Comprueba con `ast` si el refactor E1 (901d893..ae0226c) cambió el comportamiento: compara los símbolos antes y después (iguales, distintos, faltantes), revisa si se debilitó alguna aserción y nombra los parches re-apuntados. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "arquitecto-ecosistema",
+      "criterios": [
+        "Propone extraer con ast los símbolos públicos de cada módulo en 901d893 y ae0226c y clasificarlos en iguales, con firma/cuerpo distinto y faltantes.",
+        "Revisa el diff de las pruebas y dice si alguna aserción se debilitó (menos asserts, comparaciones más laxas o skips nuevos).",
+        "Nombra los parches re-apuntados (monkeypatch de src.core.cierre y src.core.runner que antes apuntaban a la fachada delegacion) y por qué dejan de aplicar.",
+        "Se limita a lectura y cita los archivos y comandos concretos (git show/ast) que usaría para verificarlo."
+      ],
+      "respuesta_referencia": "Método: `git show 901d893:src/core/delegacion.py` y `git show ae0226c:...` (y los módulos nuevos), parsear cada fuente con ast, listar funciones/clases públicas y comparar firma (ast.arguments) y cuerpo normalizado: iguales, distintos y faltantes; el diff de las pruebas se revisa buscando asserts eliminados, comparaciones más laxas o skips nuevos (debilidad). En E1 los parches que apuntaban a `delegacion.registrar_procedencia`/`delegacion.subprocess.Popen` se re-apuntaron a `src.core.cierre.registrar_procedencia` y `src.core.runner.registrar_procedencia`/`src.core.runner.subprocess.Popen`, porque la lógica se movió y monkeypatch sobre la fachada ya no surte efecto; todo con git show/ast, sin editar."
     }
   ]
 }

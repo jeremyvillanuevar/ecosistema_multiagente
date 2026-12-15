@@ -69,6 +69,7 @@ comprobado en el repositorio (no se borran: un backlog vivo que pierde pendiente
 
 ## Cerrado recientemente
 
+- S2.27 · texto final en el monitor compacto y 7 casos de banco aprobados (R24-R28, T09-T10) → `docs/bitacora_cline/32_compacto_respuesta_y_banco.md`
 - S2.26 · Bloque E2 (H-13): un solo registro de modelos → `docs/bitacora_cline/31_bloque_e2_registro_modelos.md`
 - S2.25 · Bloque E1: `delegacion.py` partido en módulos con fachada CLI (`roles_repo`, `ledger`, `eventos`, `cortacircuito`, `cierre`, `monitor`, `runner`) → `docs/bitacora_cline/30_bloque_e1_delegacion.md`
 - S2.23 · Bloque D (gobernanza y documentación) → `docs/bitacora_cline/28_bloque_d_gobernanza.md`

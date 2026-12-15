@@ -52,7 +52,10 @@ oficial**, no con scripts temporales:
   trata como cualquier despacho.
 - **Monitor (esperas baratas, S2.24):** vigila con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --compacto --max-espera 25`:
   bloquea hasta 25 s, **sale en cuanto el hijo cierra** e imprime **una sola línea** JSON (`estado`,
-  `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia`). Medición del
+  `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia` y, **si el
+  hijo ya cerró, `respuesta`**). **Al cerrar, el compacto ya trae la respuesta: no leas el log**
+  (`respuesta` = texto final del hijo, último `run_result.text` con respaldo del evento `done`,
+  truncado a 1200 caracteres con marca y redactado con `redactar_linea`; sin hijo cerrado no aparece). Medición del
   encargo 29: el corte de 30 s es **por llamada**, no por comando (dos comandos de 18 s en una misma
   llamada se cortaron a los 30 s), así que **un monitor por llamada** con `--max-espera` ≤ 25 y, si hay
   que repetir, **varía el valor** (22–27) porque cline-cli corta tras 5 llamadas idénticas seguidas.

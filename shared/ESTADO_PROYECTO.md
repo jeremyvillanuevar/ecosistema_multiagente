@@ -3,7 +3,7 @@ tipo: referencia
 estado: vigente
 fecha: 2026-12-15
 tema: Estado del proyecto
-resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.26 (SSOT único de modelos en E2) y bloques A-E de la auditoria con su evidencia.
+resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.27 (texto final en el monitor compacto y banco ampliado) y bloques A-E de la auditoria con su evidencia.
 ---
 
 # Estado del Proyecto - Ecosistema Multiagente (14/12/2026)
@@ -25,7 +25,7 @@ resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.26 
 | Hardening de entorno/IO | Finalizado | SSOT venv = `.venv/` (migrado desde `local/`); UTF-8 en E/S: `src/core/consola.py` (`habilitar_utf8`) + `logging_config` (FileHandler UTF-8) + `entorno_hijo` (`PYTHONUTF8`). Elimina `UnicodeEncodeError` cp1252 al imprimir JSON de despacho |
 | Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 
-### Semana 2 (S2.11 – S2.26)
+### Semana 2 (S2.11 – S2.27)
 
 | Tarea | Estado | Evidencia |
 | :--- | :--- | :--- |
@@ -47,6 +47,7 @@ resumen: Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.26 
 | S2.24 Esperas baratas, push desacoplado, FinOps por sesión, log sin ruido y 3 casos de banco | Finalizado | `--monitor --compacto` (una línea JSON), `scripts/push_semana2.ps1 -Desacoplado`/`-Estado` con estado por fase, bloque «Por sesión» en `presupuesto reporte`, rotación de log sin AVISOS por `WinError 32` y banco con R21-R23 + T06-T08 (23/23 de ruteo) (`docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md`) |
 | S2.25 Bloque E1: `delegacion.py` partido en módulos con fachada CLI | Finalizado | `roles_repo` + `ledger` + `eventos` (E1a) y `cortacircuito` + `cierre` + `monitor` + `runner` con `delegacion.py` como fachada CLI (E1b), sin cambios de comportamiento (`docs/bitacora_cline/30_bloque_e1_delegacion.md`) |
 | S2.26 Bloque E2: un solo registro de modelos | Finalizado | SSOT único (fuera `_prioridades`, bloque `_tiers` canónico), el guardrail deriva los tiers del SSOT, `config_modelos.json` eliminado y paridad de allowlist/precios como candado (`docs/bitacora_cline/31_bloque_e2_registro_modelos.md`) |
+| S2.27 Texto final en el monitor compacto y 7 casos de banco | Finalizado | `--monitor --compacto` devuelve `respuesta` (texto final del hijo, truncado a 1200 caracteres y redactado) cuando el hijo ya cerró; banco con R24-R28 + T09-T10 y candados de ruteo en 28 (`docs/bitacora_cline/32_compacto_respuesta_y_banco.md`) |
 
 ## Bloques A–E de la auditoría del 14-dic
 
