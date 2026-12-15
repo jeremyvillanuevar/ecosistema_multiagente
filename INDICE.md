@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 42 documentos con ficha, 30 excluidos de la ficha.
+Total: 43 documentos con ficha, 30 excluidos de la ficha.
 
 ## Vigente
 
@@ -68,6 +68,7 @@ Total: 42 documentos con ficha, 30 excluidos de la ficha.
 | [docs/bitacora_cline/21_documentacion_vigente.md](docs/bitacora_cline/21_documentacion_vigente.md) | Encargo 21 (S2.17): documentacion vigente | Protocolos operativos reales (sin team_task ni CONTEXTO.md), estado S2.11-S2.17, documentos superados marcados y sin rutas de unidad a mano. |
 | [docs/bitacora_cline/22_banco_evaluacion_juez.md](docs/bitacora_cline/22_banco_evaluacion_juez.md) | Encargo 22 (S2.18): banco de evaluacion con juez | Banco a demanda: capa 1 de ruteo determinista (17/20 medido) y capa 2 con juez Haiku sobre clon desechable y tope de costo. |
 | [docs/bitacora_cline/22b_banco_evaluacion_captura.md](docs/bitacora_cline/22b_banco_evaluacion_captura.md) | Encargo 22b (S2.18b): captura de la salida del despacho | El banco despacha con --detach/--monitor y captura texto, costo y cierre; sin respuesta o timeout no se juzgan ni puntúan. |
+| [docs/bitacora_cline/22c_banco_evaluacion_falso_timeout.md](docs/bitacora_cline/22c_banco_evaluacion_falso_timeout.md) | Encargo 22c (S2.18c): sin falso timeout en el banco | La vigilancia del banco se ancla en el archivo (done/run_result) y no en `completado`; el cierre procedencia_rechazada ya no produce un falso timeout de 600 s. |
 
 ### auditoria
 

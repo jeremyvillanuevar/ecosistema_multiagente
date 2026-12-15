@@ -33,7 +33,9 @@ tarea. Mide la calidad del ecosistema con un puntaje por caso. Vive en
   `src.core.delegacion --agent <rol> --task ... --force --detach --espera 20` (el único
   modo que escribe `logs/deleg_<tag>.out.json`) y, si el hijo no termina dentro de esa
   ventana, lo vigila con `monitorizar_salida` (misma espera **dentro** de Python) hasta el
-  evento `done` o el timeout del caso. De esa salida se leen el **texto final**, el
+  evento `done` o el timeout del caso. La vigilancia se ancla en el archivo (`done` o su
+  `run_result` de respaldo): el cierre `procedencia_rechazada` **no** impide capturar la
+  respuesta (S2.18c). De esa salida se leen el **texto final**, el
   **costo** (`totalCost`) y el **cierre**. El despacho en primer plano dejaba texto vacío
   y el juez puntuaba 0 sin datos: eso ya no ocurre.
 - **Respuesta vacía o timeout no se juzgan:** si no existe la salida o el texto final está

@@ -136,9 +136,27 @@ def _rc_de_cierre(cierre: dict | None, evento: dict | None, rc_lanzamiento: int 
     return rc_lanzamiento
 
 
+def _hay_cierre(ruta) -> bool:
+    """True si la salida ya tiene el cierre del hijo: evento `done` o su `run_result` de respaldo.
+
+    El cierre `procedencia_rechazada` (lo habitual hoy, procedencia UNKNOWN) NO impide capturar
+    la respuesta: el `done` ya esta escrito en el `out.json`, pero `monitorizar_salida` devuelve
+    `completado=False` porque solo mira el estado del cierre. Por eso la vigilancia se ancla en
+    el ARCHIVO y no en `completado`.
+    """
+    return buscar_evento_done(ruta) is not None or buscar_run_result(ruta) is not None
+
+
 def _vigilar(ruta, clave, limite, monitor, intervalo, reloj) -> bool:
-    """Vigila la salida hasta `done` o el `limite` del caso. True si se cumplio el timeout."""
+    """Vigila la salida hasta el cierre del hijo (`done`/`run_result`) o el `limite` del caso.
+
+    True solo si se cumplio el limite SIN cierre. Un `done` ya presente no es timeout aunque
+    `monitor` devuelva `completado=False` (cierre `procedencia_rechazada`): el `completado` del
+    monitor sigue valiendo como senal adicional, pero no es la unica.
+    """
     while True:
+        if _hay_cierre(ruta):
+            return False
         restante = limite - reloj()
         if restante <= 0:
             return True
@@ -147,8 +165,6 @@ def _vigilar(ruta, clave, limite, monitor, intervalo, reloj) -> bool:
         )
         if estado.get("completado"):
             return False
-        if reloj() >= limite:
-            return True
 
 
 def despachar_en_clon(
@@ -171,9 +187,10 @@ def despachar_en_clon(
     `--detach` es el UNICO modo que escribe `logs/deleg_<tag>.out.json`; el despacho en
     primer plano dejaba el texto vacio (incidente de la primera corrida real). Si el hijo
     no termina dentro de la ventana de `--detach`, se vigila con `monitorizar_salida`
-    (misma espera DENTRO de Python) hasta el `done` o el timeout del caso. Si el timeout se
-    cumple con el hijo aun corriendo, se marcan los procesos del clon para terminar y el
-    caso queda `estado: timeout` (sin juez y sin puntaje).
+    (misma espera DENTRO de Python) hasta el evento `done` —aunque el cierre sea
+    `procedencia_rechazada`— o el timeout del caso. Si el timeout se cumple con el hijo aun
+    corriendo, se marcan los procesos del clon para terminar y el caso queda `estado: timeout`
+    (sin juez y sin puntaje).
     """
     clon = Path(clon)
     monitor = monitor or monitorizar_salida
@@ -202,8 +219,11 @@ def despachar_en_clon(
     ruta = Path(lanzamiento["salida"]) if lanzamiento.get("salida") else _ultima_salida(clon)
     clave = lanzamiento.get("clave")
     timeout_alcanzado = False
-    if ruta is not None and buscar_evento_done(ruta) is None:
+    if ruta is not None and not _hay_cierre(ruta):
         timeout_alcanzado = _vigilar(ruta, clave, limite, monitor, intervalo, reloj)
+        if timeout_alcanzado and _hay_cierre(ruta):
+            # Carrera: el `done` llego justo al limite; el caso NO es timeout.
+            timeout_alcanzado = False
         if timeout_alcanzado:
             terminar(clon)
     elif ruta is None:

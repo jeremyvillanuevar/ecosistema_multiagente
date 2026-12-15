@@ -352,6 +352,214 @@ def test_despachar_en_clon_timeout_termina_el_hijo_del_clon(tmp_path):
     assert terminados == [clon]
 
 
+class _Reloj:
+    """Reloj simulado: cada lectura avanza `paso` y se cuentan las lecturas (nunca duerme)."""
+
+    def __init__(self, paso=2.0):
+        self.paso = paso
+        self.t = 0.0
+        self.llamadas = 0
+
+    def __call__(self):
+        self.llamadas += 1
+        ahora = self.t
+        self.t += self.paso
+        return ahora
+
+
+def test_done_con_procedencia_rechazada_no_espera_al_limite_y_llega_al_juez(tmp_path):
+    """(a) El monitor nunca dice `completado`, pero el `done` ya esta: no hay falso timeout."""
+    reloj = _Reloj()
+    sondeos = []
+    terminados = []
+    juzgados = []
+
+    def ejecutar(cmd, **kwargs):
+        out = _escribir_salida(kwargs["cwd"], done=False, run_result=False, tag="a1")
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "a1"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    def monitor(ruta, *, max_espera, intervalo, clave):
+        sondeos.append(ruta)
+        _escribir_salida(
+            Path(ruta).parent.parent,
+            done=True,
+            texto="respuesta capturada",
+            costo=0.00045,
+            tag="a1",
+        )
+        return {"completado": False, "estado": "procedencia_rechazada"}
+
+    def despachar(clon, rol, consulta, timeout_s):
+        return runner.despachar_en_clon(
+            clon,
+            rol,
+            consulta,
+            timeout_s,
+            python="py",
+            ejecutar=ejecutar,
+            monitor=monitor,
+            terminar=terminados.append,
+            intervalo=2.0,
+            reloj=reloj,
+        )
+
+    def juzgar(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
+        juzgados.append((caso["id"], respuesta))
+        return {
+            "estado": "ok",
+            "puntaje": 10.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "responde",
+            "costo_usd": 0.0,
+            "crudo": None,
+        }
+
+    raiz = tmp_path / "principal"
+    raiz.mkdir()
+
+    def preparar(destino):
+        destino = Path(destino)
+        destino.mkdir(parents=True, exist_ok=True)
+        return destino
+
+    resultado = runner.ejecutar_tareas(
+        _casos(1),
+        CONFIG,
+        api_key="clave-falsa",
+        despachar=despachar,
+        juzgar=juzgar,
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        git_status_fn=lambda _ruta: "",
+        raiz=raiz,
+        dir_clones=tmp_path / "clones",
+        stamp="prueba",
+        imprimir=lambda *_: None,
+    )
+    caso = resultado["casos"][0]
+    assert caso["estado"] == "ok"
+    assert caso["puntaje"] == pytest.approx(10.0)
+    assert juzgados == [("T01", "respuesta capturada")]
+    assert caso["cierre"]["estado"] == "procedencia_rechazada"
+    assert caso["costo_agente_usd"] == pytest.approx(0.00045)
+    assert sondeos and terminados == []
+    # El reloj no avanzo mas de un intervalo: inicio + limite + un unico sondeo.
+    assert reloj.llamadas <= 3
+
+
+def test_sin_done_hasta_el_limite_es_timeout(tmp_path):
+    """(b) Sin `done` hasta el limite: timeout real, se termina el hijo y no hay texto."""
+    clon = tmp_path / "clon"
+    clon.mkdir()
+    reloj = _Reloj(paso=2.5)
+    sondeos = []
+    terminados = []
+
+    def ejecutar(cmd, **kwargs):
+        out = _escribir_salida(clon, done=False, run_result=False, tag="b1")
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "b1"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    def monitor(ruta, *, max_espera, intervalo, clave):
+        sondeos.append(ruta)
+        return {"completado": False, "estado": "en_curso"}
+
+    despacho = runner.despachar_en_clon(
+        clon,
+        "programador",
+        "pregunta",
+        5,
+        python="py",
+        ejecutar=ejecutar,
+        monitor=monitor,
+        terminar=terminados.append,
+        intervalo=2.0,
+        reloj=reloj,
+    )
+    assert despacho["estado"] == "timeout"
+    assert despacho["rc"] is None
+    assert despacho["texto"] == ""
+    assert sondeos
+    assert terminados == [clon]
+
+
+def test_done_que_aparece_justo_en_el_limite_no_es_timeout(tmp_path):
+    """(c) El `done` aparece en el ultimo sondeo, con el reloj ya en el limite: no es timeout."""
+    clon = tmp_path / "clon"
+    clon.mkdir()
+    reloj = _Reloj(paso=2.0)
+    terminados = []
+
+    def ejecutar(cmd, **kwargs):
+        out = _escribir_salida(clon, done=False, run_result=False, tag="c1")
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "c1"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    def monitor(ruta, *, max_espera, intervalo, clave):
+        _escribir_salida(clon, done=True, texto="llego al limite", costo=0.002, tag="c1")
+        return {"completado": False, "estado": "en_curso"}
+
+    despacho = runner.despachar_en_clon(
+        clon,
+        "programador",
+        "pregunta",
+        4,
+        python="py",
+        ejecutar=ejecutar,
+        monitor=monitor,
+        terminar=terminados.append,
+        intervalo=2.0,
+        reloj=reloj,
+    )
+    # limite = 2.0 (2.a lectura) + 4 = 6.0; el sondeo que encuentra el `done` arranca en 4.0 y su
+    # intervalo (2.0) lo deja justo en el limite: el caso no es timeout.
+    limite = 2.0 + 4
+    assert reloj.t + reloj.paso >= limite
+    assert despacho["estado"] == "ok"
+    assert despacho["texto"] == "llego al limite"
+    assert despacho["costo_usd"] == pytest.approx(0.002)
+    assert despacho["cierre"]["estado"] == "procedencia_rechazada"
+    assert terminados == []
+
+
+def test_done_que_aparece_tras_el_limite_no_es_timeout(tmp_path):
+    """Carrera: el limite se cumple y el `done` aterriza justo despues: se captura, no es timeout."""
+    clon = tmp_path / "clon"
+    clon.mkdir()
+    estado = {"t": 0.0, "llamadas": 0}
+    terminados = []
+
+    def reloj():
+        estado["llamadas"] += 1
+        if estado["llamadas"] == 3:
+            _escribir_salida(clon, done=True, texto="done de ultima hora", costo=0.003, tag="d1")
+            estado["t"] = 100.0
+        return estado["t"]
+
+    def ejecutar(cmd, **kwargs):
+        out = _escribir_salida(clon, done=False, run_result=False, tag="d1")
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "d1"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    despacho = runner.despachar_en_clon(
+        clon,
+        "programador",
+        "pregunta",
+        5,
+        python="py",
+        ejecutar=ejecutar,
+        monitor=lambda *a, **k: {"completado": False, "estado": "en_curso"},
+        terminar=terminados.append,
+        intervalo=2.0,
+        reloj=reloj,
+    )
+    assert despacho["estado"] == "ok"
+    assert despacho["texto"] == "done de ultima hora"
+    assert despacho["costo_usd"] == pytest.approx(0.003)
+    assert terminados == []
+
+
 
 def test_respuesta_vacia_es_sin_respuesta_sin_juez_ni_puntaje(tmp_path):
     deps = _deps(tmp_path, textos=["   "], costos=[0.002])
