@@ -38,8 +38,9 @@ RUTA_RESULTADOS = RAIZ_PRINCIPAL / "logs" / "evals"
 # Ventana de espera del lanzamiento --detach y ritmo de sondeo del monitor.
 ESPERA_DESPACHO_S = 20
 INTERVALO_MONITOREO_S = 2.0
-# Estados de cierre que NO son fallo del caso (procedencia rechazada es un pendiente conocido).
-_CIERRES_NO_FALLIDOS = ("completado", "procedencia_rechazada")
+# Estados de cierre que NO son fallo del caso: procedencia verificada, exito sin fuente de modelo
+# (`completado_no_verificado`, S2.20) y `procedencia_rechazada` (pendiente conocido anterior).
+_CIERRES_NO_FALLIDOS = ("completado", "completado_no_verificado", "procedencia_rechazada")
 
 _CLAVES_CONFIG = (
     "modelo_juez",

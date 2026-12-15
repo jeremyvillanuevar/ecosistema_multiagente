@@ -182,3 +182,55 @@ def test_modelo_coincide_tolera_solo_el_prefijo_del_provider():
     assert modelo_coincide("deepseek/deepseek-flash", "deepseek-flash", "deepseek")
     assert not modelo_coincide("otra-org/deepseek-flash", "deepseek-flash", "deepseek")
     assert not modelo_coincide("deepseek-flash-pro", "deepseek-flash")
+
+
+# --- S2.20: el modelo viene en el `run_result` (forma real de cline-cli 3.0.76, 14-dic) ---
+
+
+def test_s220_extraer_modelo_run_result_lo_lee_de_primer_nivel():
+    from src.core.gate_modelos import extraer_modelo_run_result
+
+    # Forma real observada en deleg_1f15a2841a52.out.json (consulta-genealogia).
+    run_result = {
+        "type": "run_result",
+        "finishReason": "completed",
+        "usage": {"totalCost": 0.000742995},
+        "model": {
+            "id": "deepseek/deepseek-v4.1-flash",
+            "provider": "openrouter",
+            "info": {"id": "deepseek/deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash"},
+        },
+    }
+    assert extraer_modelo_run_result(run_result) == ("deepseek/deepseek-v4.1-flash", "openrouter")
+    # Forma real observada en deleg_1e676808a020.out.json (arquitecto-ecosistema, @preset).
+    assert extraer_modelo_run_result(
+        {"type": "run_result", "finishReason": "completed", "model": {"id": "@preset/ejecutor-cohere-fp8", "provider": "openrouter"}}
+    ) == ("@preset/ejecutor-cohere-fp8", "openrouter")
+
+
+def test_s220_extraer_modelo_run_result_sin_provider_lo_deja_en_none():
+    from src.core.gate_modelos import extraer_modelo_run_result
+
+    assert extraer_modelo_run_result({"type": "run_result", "model": {"id": "x/y"}}) == ("x/y", None)
+
+
+def test_s220_extraer_modelo_run_result_ignora_lo_que_no_es_run_result_o_no_trae_id():
+    from src.core.gate_modelos import extraer_modelo_run_result
+
+    assert extraer_modelo_run_result({"type": "agent_event", "event": {"model": {"id": "x", "provider": "y"}}}) is None
+    assert extraer_modelo_run_result({"type": "run_result", "finishReason": "completed"}) is None
+    assert extraer_modelo_run_result({"type": "run_result", "model": {"provider": "y"}}) is None
+    assert extraer_modelo_run_result({"type": "run_result", "model": {"id": "   ", "provider": "y"}}) is None
+    assert extraer_modelo_run_result({"type": "run_result", "model": "texto"}) is None
+    assert extraer_modelo_run_result(None) is None
+
+
+def test_s220_procedencia_desde_run_result_guarda_el_origen():
+    from src.core.gate_modelos import verificar_procedencia_evento
+
+    proc = verificar_procedencia_evento(
+        "consulta-genealogia", ("deepseek/deepseek-v4.1-flash", "openrouter"), origen="run_result"
+    )
+    assert (proc.ok, proc.veredicto, proc.origen) == (True, "MATCH", "run_result")
+    # El veredicto por defecto sigue siendo el de las salidas antiguas.
+    assert verificar_procedencia_evento("consulta-genealogia", None).origen == "agent_event"

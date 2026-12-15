@@ -12,6 +12,7 @@ from src.core.auditoria import log_execution
 from src.core.consola import habilitar_utf8
 from src.core.gate_modelos import (
     extraer_modelo_agent_event,
+    extraer_modelo_run_result,
     registrar_procedencia,
     verificar_procedencia,
     verificar_procedencia_evento,
@@ -90,6 +91,10 @@ IDEMPOTENCIA_TTL_SEGUNDOS = 300
 # bloquea duplicados solo mientras corre. Asi un despacho INTERRUMPIDO no envenena el
 # ledger 300s (fallo observado: "timeout del shell + despacho omitido").
 IDEMPOTENCIA_EN_VUELO_SEGUNDOS = 90
+
+# Estados de cierre que cuentan como despacho COMPLETADO (y por tanto anotado en el ledger):
+# procedencia verificada (MATCH) o exito sin fuente de modelo (UNKNOWN -> no verificado).
+ESTADOS_COMPLETADOS = ("completado", "completado_no_verificado")
 
 # Directorio de salida de despachos en segundo plano (override por env para tests).
 _ENV_LOGS_DIR = "ECOSISTEMA_DELEGATION_LOGS_DIR"
@@ -391,7 +396,8 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
     if rc != 0:
         logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | error={err_path.name}")
     # Idempotencia: SOLO se marca COMPLETADO si el despacho tuvo exito y la procedencia real
-    # (el objeto `model` de un agent_event) no contradice el modelo declarado. Ver cerrar_despacho.
+    # (el objeto `model` del `run_result` o, en salidas antiguas, de un agent_event) no
+    # contradice el modelo declarado. Ver cerrar_despacho.
     cierre = cerrar_despacho(out_path, returncode=rc) if clave is not None else None
     return {
         "cierre": cierre,
@@ -401,7 +407,7 @@ def _despachar_en_segundo_plano(agent_id, provider, model, prioridad, cmd, clave
         "prioridad": prioridad,
         "detached": True,
         # True solo si el proceso termino con rc=0 Y el cierre no rechazo la procedencia.
-        "completado": rc == 0 and (cierre is None or cierre["estado"] == "completado"),
+        "completado": rc == 0 and (cierre is None or cierre["estado"] in ESTADOS_COMPLETADOS),
         "returncode": rc,
         "pid": proc.pid,
         "salida": str(out_path),
@@ -480,15 +486,27 @@ def buscar_run_result(ruta_salida):
     return ultimo
 
 
-def buscar_modelo_agent_event(ruta_salida):
-    """(model.id, model.provider) del PRIMER `agent_event` que contenga un objeto `model` con `id`.
+def buscar_modelo_despacho(ruta_salida):
+    """Modelo que Cline registro en la salida del despacho: `((model.id, model.provider), origen)`.
 
-    `run_result` NO trae modelo (forma real de cline-cli 3.0.76). Tolerante a lineas corruptas.
+    Orden de busqueda (el mas fiable primero):
+      1. el ULTIMO `run_result` que traiga `model` (origen `"run_result"`; forma actual 14-dic);
+      2. si no hay, el PRIMER `agent_event` con `model` (origen `"agent_event"`; salidas antiguas).
+
+    None si ninguna fuente trae el modelo (=> procedencia UNKNOWN, nunca se asume MATCH).
+    Tolerante a lineas corruptas del JSONL.
     """
+    run_result = None
+    for obj in _iterar_eventos_jsonl(ruta_salida):
+        if isinstance(obj, dict) and obj.get("type") == "run_result" and obj.get("model") is not None:
+            run_result = obj  # se queda con el ULTIMO run_result que traiga modelo
+    hallado = extraer_modelo_run_result(run_result) if run_result is not None else None
+    if hallado is not None:
+        return hallado, "run_result"
     for obj in _iterar_eventos_jsonl(ruta_salida):
         hallado = extraer_modelo_agent_event(obj)
         if hallado is not None:
-            return hallado
+            return hallado, "agent_event"
     return None
 
 
@@ -543,12 +561,17 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
     registra las metricas de uso/costo en el ledger.
 
     - Lee `deleg_<tag>.meta.json` (escrito al lanzar). Sin meta (despacho antiguo) => None.
-    - `run_result` llega DESPUES de `done`, y el modelo esta en un `agent_event` (no en run_result):
-      espera hasta `gracia` segundos a que esten ambos, salvo que se sepa que el proceso ya termino.
+    - `run_result` llega DESPUES de `done` y es el que trae `model` (y `usage`): espera hasta
+      `gracia` segundos a que aparezca, salvo que se sepa que el proceso ya termino.
+      La fuente del modelo la decide `buscar_modelo_despacho` (run_result; agent_event de respaldo).
     - Exito: returncode == 0 si se conoce; si no, run_result.finishReason == "completed"
       (o, sin run_result, done.reason == "completed").
-    - Procedencia (model.id y model.provider del agent_event vs SSOT):
-      MISMATCH o UNKNOWN (no aparece) => NO se anota completado (estado "procedencia_rechazada").
+    - Procedencia (model.id y model.provider informados por Cline vs SSOT):
+      * MATCH + exito   => "completado" (ledger con verificado=true y origen_procedencia);
+      * MISMATCH        => "procedencia_rechazada" (NO se anota completado);
+      * UNKNOWN + exito => "completado_no_verificado": SI se anota en el ledger (la idempotencia
+        funciona) con procedencia UNKNOWN y verificado=false, y se avisa con `logger.warning`.
+        Nunca se presenta como MATCH.
     - Ledger: la linea "completado" lleva ademas las metricas de `extraer_metricas` y la procedencia.
     - Idempotente: la primera llamada escribe `deleg_<tag>.cierre.json` y las siguientes lo devuelven.
     """
@@ -567,15 +590,15 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
 
     inicio = reloj()
     run_result = buscar_run_result(ruta_salida)
-    modelo_evento = buscar_modelo_agent_event(ruta_salida)
+    modelo_despacho = buscar_modelo_despacho(ruta_salida)
     # `done` llega ANTES que `run_result`: se espera (hasta `gracia`) a que aparezca `run_result`
-    # (trae `usage`) salvo que se sepa que el proceso ya termino.
+    # (trae `usage` y `model`) salvo que se sepa que el proceso ya termino.
     while reloj() - inicio < gracia:
         if returncode is not None or run_result is not None:
             break  # el proceso ya termino: no llegara nada mas
         dormir(0.2)
         run_result = buscar_run_result(ruta_salida)
-        modelo_evento = buscar_modelo_agent_event(ruta_salida)
+        modelo_despacho = buscar_modelo_despacho(ruta_salida)
 
     if returncode is not None:
         exito = returncode == 0
@@ -585,27 +608,45 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
         done = buscar_evento_done(ruta_salida)
         exito = done is not None and done.get("reason") == "completed"
 
-    proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento)
+    modelo_evento, origen = modelo_despacho if modelo_despacho is not None else (None, "desconocido")
+    proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
     registrar_procedencia(proc)
     metricas = extraer_metricas(run_result)
-    if proc.veredicto in ("MISMATCH", "UNKNOWN"):
+    procedencia = {
+        "agent_id": meta["agent_id"],
+        "modelo_declarado": proc.modelo_declarado,
+        "modelo_cline": proc.modelo_real or None,
+        "provider_cline": proc.provider_real,
+        "procedencia": proc.veredicto,
+        "origen_procedencia": proc.origen,
+        **metricas,
+    }
+    if proc.veredicto in ("MISMATCH", "ROL_DESCONOCIDO"):
         estado = "procedencia_rechazada"
+        verificado = False
         logger.error(f"Procedencia rechazada para '{meta['agent_id']}': {proc.veredicto} real={proc.modelo_real!r}")
+    elif proc.veredicto == "UNKNOWN" and exito:
+        # Exito del hijo SIN fuente de modelo: se anota (idempotencia) pero NUNCA como MATCH.
+        estado = "completado_no_verificado"
+        verificado = False
+        logger.warning(
+            f"Despacho '{meta['agent_id']}' completado SIN verificar el modelo "
+            f"(procedencia=UNKNOWN, origen={proc.origen}): declarado={proc.modelo_declarado!r}"
+        )
+        anotar_despacho(
+            meta["clave"], Path(meta["panel"]), estado=estado,
+            extra={**procedencia, "verificado": False},
+        )
     elif exito:
         estado = "completado"
+        verificado = True
         anotar_despacho(
-            meta["clave"], Path(meta["panel"]),
-            extra={
-                "agent_id": meta["agent_id"],
-                "modelo_declarado": proc.modelo_declarado,
-                "modelo_cline": proc.modelo_real or None,
-                "provider_cline": proc.provider_real,
-                "procedencia": proc.veredicto,
-                **metricas,
-            },
+            meta["clave"], Path(meta["panel"]), estado=estado,
+            extra={**procedencia, "verificado": True},
         )
     else:
         estado = "fallido"
+        verificado = False
 
     cierre = {
         "estado": estado,
@@ -615,6 +656,8 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
         "modelo_cline": proc.modelo_real or None,
         "provider_cline": proc.provider_real,
         "procedencia": proc.veredicto,
+        "origen_procedencia": proc.origen,
+        "verificado": verificado,
         **metricas,
     }
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -629,7 +672,9 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
     del usuario. Aqui la espera ocurre DENTRO de Python, en una sola invocacion.
 
     Devuelve un dict:
-      - completado=True  -> evento `done` presente: incluye `evento` (con `evento.texto`).
+      - completado=True  -> evento `done` presente: incluye `evento` (con `evento.texto`). Con
+        `cierre`, True solo si el estado del cierre esta en ESTADOS_COMPLETADOS (procedencia
+        verificada o completado sin verificar).
       - completado=False -> `estado` = "en_curso" (aun corre) o "sin_salida" (no existe el
         archivo todavia): incluye `salida` y `clave` para volver a monitorear.
 
@@ -660,7 +705,7 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
             if cierre is not None:
                 resultado["cierre"] = cierre
                 resultado["estado"] = cierre["estado"]
-                resultado["completado"] = cierre["estado"] == "completado"
+                resultado["completado"] = cierre["estado"] in ESTADOS_COMPLETADOS
             return resultado
         transcurrido = reloj() - inicio
         if transcurrido >= max_espera:

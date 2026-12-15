@@ -264,11 +264,16 @@ def test_lanzar_agente_rol_detach_completado(monkeypatch, tmp_path):
     assert resultado["detached"] is True
     assert resultado["returncode"] == 0
     assert resultado["pid"] == 4242
-    # H4: el proceso falso no escribio ningun agent_event con `model` => procedencia UNKNOWN
-    # => NO se anota completado (fail-closed) y el reintento NO se omite.
+    # H4/S2.20: el proceso falso no escribio el modelo en ninguna fuente => procedencia UNKNOWN.
+    # Ya NO se marca MATCH ni se presenta como verificado, pero SI se anota en el ledger como
+    # "completado_no_verificado" (la idempotencia funciona y el estado dice la verdad).
     assert resultado["cierre"]["procedencia"] == "UNKNOWN"
-    assert resultado["completado"] is False
-    assert not panel.exists()
+    assert resultado["cierre"]["estado"] == "completado_no_verificado"
+    assert resultado["cierre"]["verificado"] is False
+    assert resultado["completado"] is True
+    ultimo = json.loads(panel.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert ultimo["estado"] == "completado_no_verificado"
+    assert ultimo["procedencia"] == "UNKNOWN" and ultimo["verificado"] is False
 
 
 def test_lanzar_agente_rol_detach_sigue_en_segundo_plano(monkeypatch, tmp_path):
@@ -526,18 +531,28 @@ _MODELO_GENEALOGIA = "deepseek/deepseek-v4.1-flash"  # el declarado en el SSOT p
 _FIXTURE_REAL = Path(__file__).resolve().parent / "fixtures" / "deleg_real_muestra.jsonl"
 
 
-def _linea_run_result(finish="completed", usage=None, iterations=28, duration=178288):
-    """`run_result` con la forma REAL de cline-cli 3.0.76: NO trae campo `model`."""
+def _linea_run_result(finish="completed", usage=None, iterations=28, duration=178288, modelo=None):
+    """`run_result` con la forma REAL de cline-cli 3.0.76.
+
+    Desde 14-dic el `run_result` trae el modelo como objeto de PRIMER nivel (`modelo=(id, provider)`);
+    con `modelo=None` se reproduce la forma antigua, que NO traia `model`.
+    """
     if usage is None:
         usage = {
             "inputTokens": 2744258, "outputTokens": 16436, "cacheReadTokens": 2612864,
             "cacheWriteTokens": 0, "totalCost": 0.05218,
         }
-    return json.dumps({
+    evento = {
         "ts": "2026-12-06T00:00:04.000Z", "type": "run_result", "finishReason": finish,
         "iterations": iterations, "usage": usage, "aggregateUsage": usage,
         "durationMs": duration, "text": "listo",
-    })
+    }
+    if modelo is not None:
+        id_modelo, provider = modelo
+        evento["model"] = {"id": id_modelo, "provider": provider}
+        if provider is None:
+            evento["model"].pop("provider")
+    return json.dumps(evento)
 
 
 def _linea_agent_event_modelo(id_modelo=_MODELO_GENEALOGIA, provider="openrouter"):
@@ -580,7 +595,7 @@ def test_n4_detach_escribe_meta_para_poder_cerrar_despues(monkeypatch, tmp_path)
 def test_n4_monitor_cierra_el_ciclo_y_registra_metricas_en_el_ledger(monkeypatch, tmp_path):
     panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
     assert _estados(panel)[-1] == "lanzado"
-    # log con la forma real (incluye una linea corrupta): modelo en un agent_event, run_result sin model
+    # log con la forma ANTIGUA (incluye una linea corrupta): modelo en un agent_event, run_result sin model
     salida.write_text(_FIXTURE_REAL.read_text(encoding="utf-8"), encoding="utf-8")
 
     res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
@@ -588,6 +603,8 @@ def test_n4_monitor_cierra_el_ciclo_y_registra_metricas_en_el_ledger(monkeypatch
     assert res["completado"] is True
     assert cierre["estado"] == "completado"
     assert cierre["procedencia"] == "MATCH"
+    assert cierre["origen_procedencia"] == "agent_event"  # compatibilidad con salidas antiguas
+    assert cierre["verificado"] is True
     assert cierre["modelo_cline"] == _MODELO_GENEALOGIA
     assert cierre["provider_cline"] == "openrouter"
     assert (cierre["inputTokens"], cierre["cacheReadTokens"], cierre["outputTokens"]) == (2744258, 2612864, 16436)
@@ -599,6 +616,7 @@ def test_n4_monitor_cierra_el_ciclo_y_registra_metricas_en_el_ledger(monkeypatch
     assert linea["estado"] == "completado"
     assert linea["totalCost"] == 0.05218 and linea["tasaCache"] == 0.9521
     assert linea["procedencia"] == "MATCH" and linea["agent_id"] == "consulta-genealogia"
+    assert linea["verificado"] is True and linea["origen_procedencia"] == "agent_event"
 
     n = len(_estados(panel))
     monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)  # idempotente
@@ -656,13 +674,69 @@ def test_n4_hijo_fallido_no_se_marca_completado(monkeypatch, tmp_path):
     assert _estados(panel)[-1] == "lanzado"
 
 
-def test_n4_sin_modelo_en_ningun_agent_event_es_unknown_y_no_completa(monkeypatch, tmp_path):
+def test_n4_sin_modelo_en_ninguna_fuente_es_completado_no_verificado(monkeypatch, tmp_path):
     panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
     salida.write_text(_linea_done() + "\n" + _linea_run_result() + "\n", encoding="utf-8")  # run_result sin model
     res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
     assert res["cierre"]["procedencia"] == "UNKNOWN"
+    assert res["cierre"]["estado"] == "completado_no_verificado"
+    assert res["cierre"]["verificado"] is False
+    # SI se anota en el ledger (idempotencia) pero NUNCA como MATCH ni como verificado.
+    assert res["completado"] is True
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "completado_no_verificado"
+    assert linea["procedencia"] == "UNKNOWN" and linea["verificado"] is False
+    assert all(json.loads(x)["procedencia"] != "MATCH" for x in panel.read_text(encoding="utf-8").strip().splitlines() if "procedencia" in x)
+
+
+# --- S2.20: el modelo de la forma ACTUAL viene en el `run_result` (primer nivel) ---
+
+
+def test_s220_run_result_con_el_modelo_del_rol_es_match_y_anota_completado(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_done() + "\n" + _linea_run_result(modelo=(_MODELO_GENEALOGIA, "openrouter")) + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    cierre = res["cierre"]
+    assert (cierre["procedencia"], cierre["origen_procedencia"]) == ("MATCH", "run_result")
+    assert (cierre["estado"], cierre["verificado"]) == ("completado", True)
+    assert cierre["modelo_cline"] == _MODELO_GENEALOGIA
+    assert cierre["provider_cline"] == "openrouter"
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "completado"
+    assert linea["procedencia"] == "MATCH" and linea["origen_procedencia"] == "run_result"
+    assert linea["verificado"] is True
+    assert res["completado"] is True
+
+
+def test_s220_run_result_con_modelo_distinto_es_mismatch_y_no_anota_completado(monkeypatch, tmp_path):
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_done() + "\n" + _linea_run_result(modelo=("anthropic/claude-haiku-5.5", "openrouter")) + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["procedencia"] == "MISMATCH"
     assert res["cierre"]["estado"] == "procedencia_rechazada"
     assert res["completado"] is False
+    assert _estados(panel)[-1] == "lanzado"  # no se registro como completado
+
+
+def test_s220_run_result_manda_sobre_un_agent_event_antiguo(monkeypatch, tmp_path):
+    # Si conviven las dos fuentes, gana el `run_result` (el mas reciente y fiable): un MISMATCH
+    # en el run_result NO se tapa con un agent_event que coincida.
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_agent_event_modelo() + "\n" + _linea_done() + "\n"
+        + _linea_run_result(modelo=("anthropic/claude-haiku-5.5", "openrouter")) + "\n",
+        encoding="utf-8",
+    )
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["procedencia"] == "MISMATCH"
+    assert res["cierre"]["origen_procedencia"] == "run_result"
+    assert res["cierre"]["estado"] == "procedencia_rechazada"
     assert _estados(panel)[-1] == "lanzado"
 
 
