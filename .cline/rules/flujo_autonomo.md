@@ -8,6 +8,10 @@ resumen: Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revi
 
 # Flujo autónomo de Cline: tarea → pruebas → revisión con agy → filtro → commit → push (Etapa 1)
 
+> **Puntero cruzado:** el **enrutamiento y la seguridad** viven en `.clinerules` (raíz del repo).
+> Este archivo describe el **circuito del ejecutor** (bucle, pruebas, agy, commit, push). No
+> dupliques reglas: si hay conflicto entre los dos, **manda `.clinerules`**.
+
 Dueño: Jeremy. Escrito por Nexo (arquitectura y FinOps). Estas reglas aplican cuando Jeremy te da un **archivo de encargo**.
 **Camino normal (S2.8): delegación de un salto.** Topología **A** (aprobada por Jeremy el
 14-dic-2026): el árbol de despacho tiene un solo salto. Profundidad 0 = arquitecto raíz, que
@@ -93,17 +97,20 @@ oficial**, no con scripts temporales:
 8. **Bitácora:** crea `docs/bitacora_cline/<NN>_<slug>.md` (NN = número del encargo) con: tarea; archivos; pruebas antes y después; estado de la revisión de agy
    (código, duración, cuota); tabla de hallazgos (hallazgo · gravedad según agy · veredicto real/descartado/fuera de alcance · motivo · acción); correcciones hechas;
    dependencias nuevas (ninguna, normalmente); costo estimado; pendientes para Jeremy.
-9. **Commit** (autor fijo; el mensaje va en un archivo fuera del repo, no en la línea de comandos):
+9. **Cierre documental (en el MISMO commit que la bitácora):** actualiza `shared/ESTADO_PROYECTO.md`
+   (roadmap y evidencia de la tarea cerrada) y `BACKLOG.md` (pendientes abiertos y recién cerrados).
+   Sin esto el roadmap se queda atrás y el backlog miente: es el Bloque D de la auditoría del 14-dic.
+10. **Commit** (autor fijo; el mensaje va en un archivo fuera del repo, no en la línea de comandos):
    ```powershell
-   git add <cada archivo del encargo> docs/bitacora_cline/<NN>_<slug>.md
+   git add <cada archivo del encargo> docs/bitacora_cline/<NN>_<slug>.md shared/ESTADO_PROYECTO.md BACKLOG.md
    git diff --cached --name-only        # debe listar SOLO esos archivos
    git -c user.name="Cline (agente IA de Jeremy Villanueva)" -c user.email="noreply@local" commit -F "$env:TEMP\cline_commit_msg.txt"
    ```
    Mensaje: primera línea `<ID del encargo>: <qué cambia>`; cuerpo: «Revisión agy: N hallazgos (o no disponible, código N). Corregidos: … Descartados: … (motivo). Fuera de alcance: …».
-10. **Push:** confirma la rama y sube con la guarda dura: `git branch --show-current` → `& scripts\push_semana2.ps1`
+11. **Push:** confirma la rama y sube con la guarda dura: `git branch --show-current` → `& scripts\push_semana2.ps1`
     (verifica que la rama sea `semana2` y corre la auditoría de secretos; por dentro ejecuta `git push origin semana2`).
     Solo la sesión raíz o el camino directo. Si falla, **no lo reintentes en bucle**: reporta el error (los commits quedan locales).
-11. **Informe final** en el chat: archivos tocados, pytest y ruff antes/después, qué dijo agy, qué corregiste y qué descartaste (y por qué), hash del commit, si el push funcionó, y el costo.
+12. **Informe final** en el chat: archivos tocados, pytest y ruff antes/después, qué dijo agy, qué corregiste y qué descartaste (y por qué), hash del commit, si el push funcionó, y el costo.
 
 ## Skills de especialista (bajo demanda; no se cargan solos)
 Los skills viven en `.cline/skills/<nombre>/SKILL.md` y **no** en `rules/` a propósito: las reglas se cargan siempre y gastan contexto

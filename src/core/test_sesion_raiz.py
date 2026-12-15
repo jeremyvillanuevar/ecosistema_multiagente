@@ -283,3 +283,35 @@ def test_flujo_agotado_bloquea_la_raiz_sin_lanzar_nada(monkeypatch, tmp_path):
     assert resultado["completado"] is False
     assert resultado["sesion"] == "raiz"
     assert "f" in resultado["motivo"]
+
+
+# --- H-7 (Bloque D3.3): la raiz tambien sale con 5 si la procedencia se rechaza --------------
+
+
+def test_cli_de_la_raiz_sale_con_5_si_la_procedencia_se_rechaza(monkeypatch, capsys):
+    monkeypatch.setattr(
+        sesion_raiz,
+        "lanzar_sesion_raiz",
+        lambda *a, **k: {
+            "agent_id": "arquitecto-ecosistema",
+            "cierre": {"estado": "procedencia_rechazada", "procedencia": "MISMATCH"},
+            "returncode": 0,
+        },
+    )
+    rc = sesion_raiz._main(["--rol", "arquitecto-ecosistema", "--task", "x"])
+    capturado = capsys.readouterr()
+    assert rc == delegacion.RC_PROCEDENCIA_RECHAZADA == 5
+    assert "AVISO: procedencia rechazada" in capturado.err
+
+
+def test_cli_de_la_raiz_sigue_saliendo_con_0_cuando_el_cierre_es_bueno(monkeypatch):
+    monkeypatch.setattr(
+        sesion_raiz,
+        "lanzar_sesion_raiz",
+        lambda *a, **k: {
+            "agent_id": "arquitecto-ecosistema",
+            "cierre": {"estado": "completado", "procedencia": "MATCH"},
+            "returncode": 0,
+        },
+    )
+    assert sesion_raiz._main(["--rol", "arquitecto-ecosistema", "--task", "x"]) == 0

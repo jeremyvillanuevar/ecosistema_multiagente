@@ -12,6 +12,7 @@ from src.core.delegacion import (
     cargar_system_prompt,
     clave_idempotencia,
     construir_comando,
+    despacho_reciente,
     entorno_hijo,
     lanzar_agente_rol,
     monitorizar_salida,
@@ -642,7 +643,10 @@ def test_n4_modelo_o_provider_distinto_del_declarado_no_se_marca_completado(monk
     assert res["cierre"]["estado"] == "procedencia_rechazada"
     assert res["cierre"]["procedencia"] == "MISMATCH"
     assert res["completado"] is False
-    assert _estados(panel)[-1] == "lanzado"  # no se registro como completado
+    # H-7: el rechazo SI deja rastro en el ledger, pero no cuenta como completado...
+    assert _estados(panel)[-1] == "procedencia_rechazada"
+    # ...y no bloquea la idempotencia: el reintento debe poder lanzarse de inmediato.
+    assert despacho_reciente(clave, panel) is False
 
 
 def test_n4_provider_distinto_del_declarado_es_mismatch(monkeypatch, tmp_path):
@@ -653,7 +657,8 @@ def test_n4_provider_distinto_del_declarado_es_mismatch(monkeypatch, tmp_path):
     )
     res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
     assert res["cierre"]["procedencia"] == "MISMATCH"
-    assert _estados(panel)[-1] == "lanzado"
+    assert _estados(panel)[-1] == "procedencia_rechazada"
+    assert despacho_reciente(clave, panel) is False
 
 
 def test_n4_hijo_fallido_no_se_marca_completado(monkeypatch, tmp_path):
@@ -714,7 +719,8 @@ def test_s220_run_result_con_modelo_distinto_es_mismatch_y_no_anota_completado(m
     assert res["cierre"]["procedencia"] == "MISMATCH"
     assert res["cierre"]["estado"] == "procedencia_rechazada"
     assert res["completado"] is False
-    assert _estados(panel)[-1] == "lanzado"  # no se registro como completado
+    assert _estados(panel)[-1] == "procedencia_rechazada"
+    assert despacho_reciente(clave, panel) is False
 
 
 def test_s220_run_result_manda_sobre_un_agent_event_antiguo(monkeypatch, tmp_path):
@@ -730,7 +736,8 @@ def test_s220_run_result_manda_sobre_un_agent_event_antiguo(monkeypatch, tmp_pat
     assert res["cierre"]["procedencia"] == "MISMATCH"
     assert res["cierre"]["origen_procedencia"] == "run_result"
     assert res["cierre"]["estado"] == "procedencia_rechazada"
-    assert _estados(panel)[-1] == "lanzado"
+    assert _estados(panel)[-1] == "procedencia_rechazada"
+    assert despacho_reciente(clave, panel) is False
 
 
 def test_n4_metricas_quedan_en_none_si_no_hay_run_result(monkeypatch, tmp_path):
@@ -1395,5 +1402,95 @@ def test_monitor_de_espera_larga_usa_el_reloj_inyectado(tmp_path):
     assert resultado["estado"] == "en_curso"
     assert resultado["segundos_esperados"] == pytest.approx(900.0)
     assert estado["t"] == pytest.approx(900.0)  # el reloj lo movio el sondeo, no una espera real
+
+
+# --- H-7 (Bloque D3): procedencia rechazada = fallo duro + alerta local ---------------------
+
+
+def _mismatch(monkeypatch, tmp_path):
+    """Despacho `--detach` cuyo cierre acaba en MISMATCH (modelo real != declarado)."""
+    panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _linea_done() + "\n" + _linea_run_result(modelo=("anthropic/claude-haiku-5.5", "openrouter")) + "\n",
+        encoding="utf-8",
+    )
+    return panel, salida, clave
+
+
+def test_h7_el_rechazo_queda_en_el_ledger_con_modelo_real_costo_y_sin_verificar(monkeypatch, tmp_path):
+    panel, salida, clave = _mismatch(monkeypatch, tmp_path)
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+    assert res["cierre"]["estado"] == "procedencia_rechazada"
+
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "procedencia_rechazada"
+    assert linea["verificado"] is False
+    assert linea["modelo_declarado"] == _MODELO_GENEALOGIA
+    assert linea["modelo_cline"] == "anthropic/claude-haiku-5.5"  # el modelo REAL, no el declarado
+    assert linea["procedencia"] == "MISMATCH"
+    assert linea["totalCost"] == 0.05218
+
+
+def test_h7_el_rechazo_deja_una_alerta_local_legible(monkeypatch, tmp_path):
+    _panel, salida, clave = _mismatch(monkeypatch, tmp_path)
+    monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+
+    ruta = delegacion.ruta_alertas()
+    assert ruta == tmp_path / "alertas_despachos.jsonl"  # hermetico: usa el override de logs
+    assert ruta.exists()
+    lineas = ruta.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lineas) == 1
+    alerta = json.loads(lineas[0])
+    assert alerta["tipo"] == "procedencia_rechazada"
+    assert alerta["agent_id"] == "consulta-genealogia"
+    assert alerta["clave"] == clave
+    assert alerta["modelo_declarado"] == _MODELO_GENEALOGIA
+    assert alerta["modelo_cline"] == "anthropic/claude-haiku-5.5"
+    assert alerta["costo_usd"] == 0.05218
+    assert alerta["verificado"] is False
+    # La alerta es LOCAL: nada de red, Telegram ni correo.
+    assert isinstance(alerta["ts"], (int, float))
+
+
+def test_h7_el_monitor_sale_con_codigo_propio_cuando_la_procedencia_se_rechaza(monkeypatch, tmp_path, capsys):
+    _panel, salida, clave = _mismatch(monkeypatch, tmp_path)
+    rc = delegacion._main(["--monitor", str(salida), "--max-espera", "1", "--clave", clave])
+    capturado = capsys.readouterr()
+    assert rc == delegacion.RC_PROCEDENCIA_RECHAZADA == 5
+    assert "AVISO: procedencia rechazada" in capturado.err
+    assert json.loads(capturado.out)["estado"] == "procedencia_rechazada"
+
+
+def test_h7_la_via_sincrona_sale_con_5_y_el_caso_bueno_sigue_saliendo_con_0(monkeypatch, capsys):
+    monkeypatch.setattr(
+        delegacion,
+        "lanzar_agente_rol",
+        lambda *a, **k: {
+            "agent_id": "programador",
+            "cierre": {"estado": "procedencia_rechazada"},
+            "returncode": 0,
+        },
+    )
+    rc = delegacion._main(["--agent", "programador", "--task", "x"])
+    capturado = capsys.readouterr()
+    assert rc == delegacion.RC_PROCEDENCIA_RECHAZADA
+    assert "AVISO: procedencia rechazada" in capturado.err
+
+    monkeypatch.setattr(
+        delegacion,
+        "lanzar_agente_rol",
+        lambda *a, **k: {"agent_id": "programador", "cierre": {"estado": "completado"}, "returncode": 0},
+    )
+    assert delegacion._main(["--agent", "programador", "--task", "x"]) == 0
+
+
+def test_h7_registrar_alerta_no_tumba_el_cierre_si_no_puede_escribir(monkeypatch, tmp_path):
+    # `no` es un ARCHIVO: no se puede crear `no/existe/` dentro, asi que la escritura falla.
+    (tmp_path / "no").write_text("estoy en medio", encoding="utf-8")
+    monkeypatch.setattr(
+        delegacion, "ruta_alertas", lambda: tmp_path / "no" / "existe" / "alertas.jsonl"
+    )
+    assert delegacion.registrar_alerta_procedencia({"estado": "procedencia_rechazada"}) is None
+
 
 

@@ -641,3 +641,56 @@ def test_verificar_presupuesto_con_tope_de_flujo_sobreescrito(tmp_path):
     assert verificar_presupuesto("f", 0.10, ledger) == pytest.approx(0.04)
     with pytest.raises(PresupuestoSobrepasadoError):
         verificar_presupuesto("f", 0.001, ledger)
+
+
+# --- H-7 (Bloque D3.4): las alertas locales se ven en el reporte ------------------------------
+
+
+def _alertas_demo(tmp_path, n=2):
+    """JSONL de alertas con la forma que escribe `delegacion.registrar_alerta_procedencia`."""
+    ruta = tmp_path / "alertas_despachos.jsonl"
+    lineas = [
+        json.dumps(
+            {
+                "ts": _TS_LIMA_14 + i, "tipo": "procedencia_rechazada", "estado": "procedencia_rechazada",
+                "agent_id": "programador", "clave": f"c{i}", "procedencia": "MISMATCH",
+                "modelo_declarado": "cohere/x", "modelo_cline": "anthropic/y",
+                "provider_cline": "openrouter", "costo_usd": 0.01, "verificado": False,
+            }
+        )
+        for i in range(n)
+    ]
+    ruta.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+    return ruta
+
+
+def test_reporte_resume_las_alertas_locales_sin_tocar_las_claves_antiguas(tmp_path):
+    alertas = _alertas_demo(tmp_path)
+    datos = reporte(_ledger_demo(tmp_path), tmp_path / "no_existe.db", ruta_alertas=alertas)
+
+    assert datos["alertas"]["disponible"] is True
+    assert datos["alertas"]["n"] == 2
+    assert datos["alertas"]["por_estado"] == {"procedencia_rechazada": 2}
+    assert datos["alertas"]["ultima_ts"] == _TS_LIMA_14 + 1
+    # Las claves de siempre siguen intactas.
+    assert datos["totales"]["por_fuente"] == {"agentes": 0.03}
+    assert datos["n_filas"] == 2
+
+
+def test_reporte_sin_archivo_de_alertas_no_falla_y_lo_dice(tmp_path):
+    datos = reporte(_ledger_demo(tmp_path), tmp_path / "no_existe.db", ruta_alertas=tmp_path / "no.jsonl")
+
+    assert datos["alertas"]["disponible"] is False
+    assert datos["alertas"]["n"] == 0
+    assert datos["alertas"]["por_estado"] == {}
+    for clave in ("filas", "totales", "db", "sin_costo_registrado"):
+        assert clave in datos
+    assert "no hay archivo" in presupuesto.formatear_reporte(datos)
+
+
+def test_formatear_reporte_menciona_las_alertas_locales(tmp_path):
+    alertas = _alertas_demo(tmp_path)
+    datos = reporte(_ledger_demo(tmp_path), tmp_path / "no_existe.db", ruta_alertas=alertas)
+    tabla = presupuesto.formatear_reporte(datos)
+    assert "Alertas locales (procedencia rechazada): 2" in tabla
+    assert str(alertas) in tabla

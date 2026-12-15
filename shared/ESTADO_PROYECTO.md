@@ -3,7 +3,7 @@ tipo: referencia
 estado: vigente
 fecha: 2026-12-14
 tema: Estado del proyecto
-resumen: Estado del ecosistema al 14-dic-2026: MVP en main, roadmap S2.11-S2.17 y capas operativas verificadas.
+resumen: Estado del ecosistema al 14-dic-2026: MVP en main, roadmap S2.11-S2.23 y bloques A-E de la auditoria con su evidencia.
 ---
 
 # Estado del Proyecto - Ecosistema Multiagente (14/12/2026)
@@ -25,7 +25,7 @@ resumen: Estado del ecosistema al 14-dic-2026: MVP en main, roadmap S2.11-S2.17 
 | Hardening de entorno/IO | Finalizado | SSOT venv = `.venv/` (migrado desde `local/`); UTF-8 en E/S: `src/core/consola.py` (`habilitar_utf8`) + `logging_config` (FileHandler UTF-8) + `entorno_hijo` (`PYTHONUTF8`). Elimina `UnicodeEncodeError` cp1252 al imprimir JSON de despacho |
 | Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 
-### Semana 2 (S2.11 – S2.17)
+### Semana 2 (S2.11 – S2.23)
 
 | Tarea | Estado | Evidencia |
 | :--- | :--- | :--- |
@@ -36,6 +36,26 @@ resumen: Estado del ecosistema al 14-dic-2026: MVP en main, roadmap S2.11-S2.17 
 | S2.15 Compuertas de seguridad (Bloque A) | Finalizado | `audit_secrets` con exit 1, CI también en `semana2`, push con pytest/ruff, allowlist en clientes y `--force` que solo salta el aviso de despacho reciente (`docs/bitacora_cline/19_gates_seguridad.md`) |
 | S2.16 Índice de documentos | Finalizado | Fichas YAML, `gen_indice_docs` y el informe movido a `docs/auditorias/` (`docs/bitacora_cline/20_indice_documentos.md`) |
 | S2.17 Documentación vigente | Finalizado | Protocolos operativos reales, estado S2.11-S2.17, documentos superados marcados y sin rutas de unidad ni herramientas inexistentes (`docs/bitacora_cline/21_documentacion_vigente.md`) |
+| S2.18 Banco de evaluación con juez | Finalizado | Ruteo determinista, juez Haiku sobre clon desechable y tope de costo; captura de salida y estados `sin_respuesta`/`timeout` sin puntaje falso (`docs/bitacora_cline/22_banco_evaluacion_juez.md`, `docs/bitacora_cline/22b_banco_evaluacion_captura.md`, `docs/bitacora_cline/22c_banco_evaluacion_falso_timeout.md`) |
+| S2.19 Bloque B del ruteo (H-3) | Finalizado | Ejemplos de intención en el SSOT, prueba blindada de las 20 consultas reales y fallback visible en `--auto` (20/20) (`docs/bitacora_cline/23_bloque_b_ruteo.md`) |
+| S2.20 Procedencia real desde `run_result.model` | Finalizado | Fin del `UNKNOWN` en la forma actual de la salida, estado `completado_no_verificado` y corrección de la bitácora 23 (`docs/bitacora_cline/24_procedencia_run_result.md`) |
+| S2.21 Tope de costo ejecutable y reporte FinOps unificado | Finalizado | Vigilante del tope por despacho y por flujo (`detenido_por_tope`) y una sola vista de agentes + `finops_log` (`docs/bitacora_cline/24b_tope_costo_finops.md`) |
+| S2.22 Lanzador de sesión raíz, monitor de espera larga y topes por rol | Finalizado | Topología A por el camino del `--detach`, monitor de espera larga, topes `por_rol` y procedencia `no_verificado_por_corte` (`docs/bitacora_cline/27_sesion_raiz_y_topes_por_rol.md`) |
+| E3 Retención de logs (H-12) | Finalizado | Rotación segura del log de la aplicación, retención opt-in de `deleg_*` y backups `.log.N` en seco por defecto (`docs/bitacora_cline/25_retencion_logs.md`) |
+| E4 Costos falsos fuera de la base real, límite de iteraciones y tope de flujo por CLI | Finalizado | Guardia de pytest contra costos inventados, `max_iteraciones_por_despacho` ejecutable y tope de flujo sobreescribible desde la CLI (`docs/bitacora_cline/26_costos_falsos_iteraciones.md`) |
+| S2.23 Bloque D (gobernanza y documentación) | Finalizado | Estado y backlog vivos, `procedencia_rechazada` como fallo duro con alerta local, `log_execution` sin valores crudos y puntero cruzado de reglas (`docs/bitacora_cline/28_bloque_d_gobernanza.md`) |
+
+## Bloques A–E de la auditoría del 14-dic
+
+| Bloque | Estado real | Evidencia |
+| :--- | :--- | :--- |
+| A · perímetro de seguridad y calidad | Cerrado en S2.15 | `docs/bitacora_cline/19_gates_seguridad.md` |
+| B · rol correcto (H-3) | Cerrado en S2.19 | `docs/bitacora_cline/23_bloque_b_ruteo.md` |
+| C · costo con tope (H-5/H-6) | Cerrado en S2.21 | `docs/bitacora_cline/24b_tope_costo_finops.md` |
+| D · gobernanza y documentación | Cerrado con este encargo (S2.23) | `docs/bitacora_cline/21_documentacion_vigente.md` + `docs/bitacora_cline/28_bloque_d_gobernanza.md` |
+| E · estructura | Parcial: E3 y E4 hechos; E1 y E2 abiertos | `docs/bitacora_cline/25_retencion_logs.md`, `docs/bitacora_cline/26_costos_falsos_iteraciones.md` |
+
+El detalle de los pendientes (E1, E2, el resto de E4, H-14 y H-15) vive en `BACKLOG.md`: este documento no lo duplica.
 
 ## Hitos
 - **MVP en `main` (14-dic-2026):** PR #1 (merge `3c498be`, Bloque A de seguridad) y PR #2 (merge `5ed8cd6`, índice de documentos).
