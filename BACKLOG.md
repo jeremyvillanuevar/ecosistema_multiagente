@@ -23,13 +23,12 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 | B · rol correcto (H-3) | **cerrado** | `docs/bitacora_cline/23_bloque_b_ruteo.md` |
 | C · costo con tope (H-5/H-6) | **cerrado** | `docs/bitacora_cline/24b_tope_costo_finops.md` |
 | D · gobernanza y documentación | **cerrado** | `docs/bitacora_cline/21_documentacion_vigente.md` + `docs/bitacora_cline/28_bloque_d_gobernanza.md` |
-| E · estructura | **parcial**: E1, E3 y E4 cerrados; E2 abierto | `docs/bitacora_cline/25_retencion_logs.md`, `docs/bitacora_cline/26_costos_falsos_iteraciones.md`, `docs/bitacora_cline/30_bloque_e1_delegacion.md` |
+| E · estructura | **cerrado**: E1, E2, E3 y E4 cerrados | `docs/bitacora_cline/30_bloque_e1_delegacion.md`, `docs/bitacora_cline/31_bloque_e2_registro_modelos.md`, `docs/bitacora_cline/25_retencion_logs.md`, `docs/bitacora_cline/26_costos_falsos_iteraciones.md` |
 
 ## Pendientes abiertos
 
 | ID | Qué | Estado | Evidencia / hallazgo |
 | :--- | :--- | :--- | :--- |
-| E2 | Registro único de modelos: borrar `_prioridades` o generarlo desde el SSOT; decidir si `prioridad` significa algo. Toca el SSOT sellado, así que va **solo** por la vía del `arquitecto-ecosistema` y con `candado_ssot --sellar` | abierto | H-13 de `docs/auditorias/2026-12-14_auditoria_integral.md` |
 | E4 (resto) | Convención única de tests y `qa_verificador` sin rutas | abierto | H-16 de `docs/auditorias/2026-12-14_auditoria_integral.md` |
 | H-14 | Nombres que mienten: `llamar_bionic_seguro` invoca OpenRouter/DeepSeek; `src/systems/radar/SKILL.md` no es el skill del radar; `radar_pycache/` y el `.db` de prueba dentro del paquete | abierto | H-14 de `docs/auditorias/2026-12-14_auditoria_integral.md` |
 | H-15 | Documentos superados / drift restante (los que quedan fuera del alcance del encargo 21) | abierto | H-15 de `docs/auditorias/2026-12-14_auditoria_integral.md` |
@@ -70,6 +69,7 @@ comprobado en el repositorio (no se borran: un backlog vivo que pierde pendiente
 
 ## Cerrado recientemente
 
+- S2.26 · Bloque E2 (H-13): un solo registro de modelos → `docs/bitacora_cline/31_bloque_e2_registro_modelos.md`
 - S2.25 · Bloque E1: `delegacion.py` partido en módulos con fachada CLI (`roles_repo`, `ledger`, `eventos`, `cortacircuito`, `cierre`, `monitor`, `runner`) → `docs/bitacora_cline/30_bloque_e1_delegacion.md`
 - S2.23 · Bloque D (gobernanza y documentación) → `docs/bitacora_cline/28_bloque_d_gobernanza.md`
 - S2.22 · lanzador de sesión raíz, monitor de espera larga y topes por rol → `docs/bitacora_cline/27_sesion_raiz_y_topes_por_rol.md`

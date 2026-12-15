@@ -1,9 +1,9 @@
 {
     "_comentario": "Sello de procedencia del SSOT (src/core/config_roles_modelos.json). ARTEFACTO DERIVADO: lo escribe solo la via de despacho autorizada (python -m src.core.delegacion --agent arquitecto-ecosistema --task ...). Candado: src/core/test_candado_ssot.py + python -m src.core.candado_ssot --check.",
-    "hash": "3cbbfbc22b1bb4d4ce2428fd21c6278dc3effb839c6f48f3049671f753853ffb",
+    "hash": "671d872eaaa3a0ac00e83e261a2fa2dbd8c1a09c28ad3fc2d8a306d5d981db18",
     "procedencia": {
         "rol": "arquitecto-ecosistema",
-        "task": "S2.19 Bloque B (H-3): solo ejemplos de enrutamiento de 4 roles en config_roles_modelos.json (commit a9d93f9); autorizado por Jeremy 14-dic-2026",
-        "ts": "2026-12-15T02:06:51.928683+00:00"
+        "task": "S2.26 Bloque E2 (H-13): SSOT unico registro de modelos; fuera _prioridades, bloque canonico _tiers con los mismos valores y semantica de prioridad documentada (encargo 31b)",
+        "ts": "2026-12-15T06:23:32.895438+00:00"
     }
 }

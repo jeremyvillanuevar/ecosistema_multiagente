@@ -8,15 +8,16 @@ import requests
 from dotenv import load_dotenv
 
 from src.core.gate_modelos import modelo_coincide
+from src.core.roles_repo import catalogo_tiers
 
 load_dotenv()
 
 logger = logging.getLogger("GuardrailsLLM")
 
 # Catalogo de tiers (compatibilidad hacia atras: call(..., tier=...)).
-config_path = Path(__file__).parent / "config_modelos.json"
-with open(config_path, "r", encoding="utf-8") as f:
-    CONFIG_MODELOS = json.load(f)
+# ARTEFACTO DERIVADO del SSOT (src/core/config_roles_modelos.json, bloque `_tiers`):
+# este modulo ya NO lee config_modelos.json (eliminado en S2.26) ni declara modelos propios.
+CONFIG_MODELOS = catalogo_tiers()
 
 # Allowlist fail-closed del guardrail (SSOT de modelos invocables).
 _guardrails_path = Path(__file__).parent / "config_guardrails_llm.json"
