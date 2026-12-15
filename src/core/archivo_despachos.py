@@ -68,6 +68,14 @@ MAX_RESPUESTA = 200
 OMITIDO = "[omitido: contenido genealogico]"
 NO_REGISTRADO = "no registrado"
 
+# Etapa anterior al primer cierre S2.x: los despachos del 6-dic no tienen version S2.x vigente
+# (la primera, S2.10, se cerro el 12-dic), asi que van a esta seccion en vez de a S2.11.
+VERSION_ANTERIOR = "MVP"
+TITULO_ANTERIOR = "MVP (etapa anterior a S2.11)"
+# Lecciones semanticas antes de la purga (S2.29c): subtitulo fijo y su marca de idempotencia.
+SUBTITULO_LECCIONES = "### Lecciones (IA, revisar)"
+_PATRON_LECCIONES = re.compile(r"^<!--\s*lecciones\s+claves=([^\s]*)\s*-->$")
+
 _PATRON_ANCLA = re.compile(r'^<a id="([a-z0-9-]+)"></a>$')
 _PATRON_TITULO = re.compile(r"^## (.+)$")
 _PATRON_VERSION = re.compile(r"^(S2\.\d+[A-Za-z]?)\b")
@@ -125,6 +133,11 @@ La version vigente se fija en `src/core/config_archivo_despachos.json` (`version
 cierre de cada encargo la actualiza (`.cline/rules/flujo_autonomo.md`, paso de cierre). Cada
 cierre de despacho agrega su linea y actualiza `Corridas` en el changelog: **este archivo cambia
 en cada cierre y entra en el commit de cierre del encargo**.
+
+Antes de purgar un despacho, `retencion_logs --aplicar` escribe aqui un parrafo por version bajo
+«### Lecciones (IA, revisar)»: es una inferencia de un modelo a partir de un extracto limpio de
+las corridas (errores, cortes, reintentos y respuesta final), no una verificacion. La genealogia
+no se envia al modelo. Los despachos anteriores al primer cierre S2.x viven en la seccion `MVP`.
 """
 
 
@@ -368,13 +381,46 @@ def _parsear_archivo(texto: str):
     return preambulo, secciones, orden
 
 
+def _titulo_para_version(version, versiones) -> str:
+    """Titulo de la seccion de `version`: el del changelog, el de la etapa anterior o la version."""
+    ancla = ancla_de(version)
+    for entrada in versiones:
+        if entrada["ancla"] == ancla:
+            return entrada["titulo"]
+    if str(version).strip() == VERSION_ANTERIOR:
+        return TITULO_ANTERIOR
+    return str(version)
+
+
+def _es_seccion_de_etapa_anterior(ancla, secciones) -> bool:
+    """True si la seccion no es una entrada de version S2.x (p. ej. la etapa anterior `MVP`)."""
+    return _version_de_titulo(secciones[ancla]["titulo"]) is None
+
+
 def _ordenar_secciones(secciones, orden, versiones, version_extra=None):
     """Orden del changelog primero (creando las secciones que falten), luego el resto.
 
-    `version_extra` es la version vigente: si todavia no esta en el changelog (encargo en
-    curso), se crea al final para no perder su despacho.
+    Las secciones que NO son entradas de version (`_es_seccion_de_etapa_anterior`, p. ej. `MVP`)
+    van antes de la primera version S2.x: son la etapa previa del proyecto. `version_extra` es la
+    version vigente: si todavia no esta en el changelog (encargo en curso), se crea para no perder
+    su despacho; si es de la etapa anterior, se antepone.
     """
+    if version_extra:
+        ancla = ancla_de(version_extra)
+        if ancla not in secciones:
+            secciones[ancla] = {
+                "titulo": _titulo_para_version(version_extra, versiones),
+                "lineas": [],
+            }
+        if ancla not in orden:
+            if _es_seccion_de_etapa_anterior(ancla, secciones):
+                orden = [ancla] + list(orden)
+            else:
+                orden = list(orden) + [ancla]
     nuevo_orden: list[str] = []
+    for ancla in orden:
+        if _es_seccion_de_etapa_anterior(ancla, secciones) and ancla not in nuevo_orden:
+            nuevo_orden.append(ancla)
     for entrada in versiones:
         ancla = entrada["ancla"]
         if ancla not in secciones:
@@ -382,15 +428,6 @@ def _ordenar_secciones(secciones, orden, versiones, version_extra=None):
         if ancla not in nuevo_orden:
             nuevo_orden.append(ancla)
     for ancla in orden:
-        if ancla not in nuevo_orden:
-            nuevo_orden.append(ancla)
-    if version_extra:
-        ancla = ancla_de(version_extra)
-        if ancla not in secciones:
-            titulo = next(
-                (item["titulo"] for item in versiones if item["ancla"] == ancla), str(version_extra)
-            )
-            secciones[ancla] = {"titulo": titulo, "lineas": []}
         if ancla not in nuevo_orden:
             nuevo_orden.append(ancla)
     return nuevo_orden
@@ -407,7 +444,13 @@ def _render(preambulo, secciones, orden) -> str:
         partes.append(f'<a id="{ancla}"></a>')
         partes.append(f"## {datos['titulo']}")
         partes.append("")
-        partes.extend(datos["lineas"])
+        for linea in datos["lineas"]:
+            if linea.startswith("### "):
+                partes.append("")  # un subtitulo (p. ej. «Lecciones») necesita aire en markdown
+                partes.append(linea)
+                partes.append("")
+            else:
+                partes.append(linea)
         partes.append("")
     texto = "\n".join(partes)
     texto = re.sub(r"\n{3,}", "\n\n", texto).strip("\n")
@@ -507,6 +550,16 @@ def actualizar_changelog(
 # --- Registro de un despacho (lo llama el cierre y el backfill) -----------------------------
 
 
+def _agregar_linea_despacho(seccion, linea) -> None:
+    """Agrega la linea del despacho ANTES del bloque de lecciones (si ya existe)."""
+    lineas = seccion["lineas"]
+    for indice, existente in enumerate(lineas):
+        if existente.strip() == SUBTITULO_LECCIONES:
+            lineas.insert(indice, linea)
+            return
+    lineas.append(linea)
+
+
 def registrar_despacho(
     clave,
     rol=None,
@@ -556,7 +609,7 @@ def registrar_despacho(
         respuesta=respuesta,
         clave=clave,
     )
-    secciones[ancla]["lineas"].append(linea)
+    _agregar_linea_despacho(secciones[ancla], linea)
     archivo.parent.mkdir(parents=True, exist_ok=True)
     archivo.write_text(_render(preambulo, secciones, orden), encoding="utf-8")
     corridas, total = _resumen_seccion(secciones[ancla]["lineas"])
@@ -569,6 +622,78 @@ def registrar_despacho(
         "version": version,
         "ancla": ancla,
         "linea": linea,
+        "corridas": corridas,
+        "costo_usd": total,
+        "changelog": actualizado,
+    }
+
+
+# --- Lecciones semanticas por version (S2.29c) ---------------------------------------------
+
+
+def _seccion_de(texto, version, changelog):
+    """(preambulo, secciones, orden, ancla) del archivo con la seccion de `version` garantizada."""
+    if not str(texto or "").strip():
+        texto = _preambulo_por_defecto()
+    preambulo, secciones, orden = _parsear_archivo(texto)
+    orden = _ordenar_secciones(secciones, orden, versiones_del_changelog(changelog), version)
+    return preambulo, secciones, orden, ancla_de(version)
+
+
+def claves_lecciones(version, archivo=None, changelog=None, config=None):
+    """Claves de despacho de las lecciones ya escritas en la seccion de `version` (o lista vacia)."""
+    cfg = cargar_config() if config is None else config
+    ruta = Path(archivo) if archivo is not None else ruta_archivo(config=cfg)
+    try:
+        texto = ruta.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    _preambulo, secciones, _orden, ancla = _seccion_de(
+        texto, version, Path(changelog) if changelog is not None else ruta_changelog(config=cfg)
+    )
+    for linea in secciones.get(ancla, {}).get("lineas", []):
+        casado = _PATRON_LECCIONES.match(linea.strip())
+        if casado:
+            claves = [clave for clave in casado.group(1).split(",") if clave]
+            return sorted(claves)
+    return []
+
+
+def escribir_lecciones(version, claves, texto, archivo=None, changelog=None, config=None):
+    """Escribe el bloque «Lecciones (IA, revisar)» de `version` (idempotente por conjunto de claves).
+
+    Reemplaza el bloque anterior de esa seccion (si lo habia) y deja la marca
+    `<!-- lecciones claves=... -->` que usa `claves_lecciones` para no volver a llamar al modelo.
+    Devuelve `{version, ancla, claves, corridas, costo_usd, changelog}`.
+    """
+    cfg = cargar_config() if config is None else config
+    archivo = Path(archivo) if archivo is not None else ruta_archivo(config=cfg)
+    changelog = Path(changelog) if changelog is not None else ruta_changelog(config=cfg)
+    claves = sorted({str(clave).strip() for clave in claves if str(clave).strip()})
+    try:
+        actual = archivo.read_text(encoding="utf-8")
+    except OSError:
+        actual = ""
+    preambulo, secciones, orden, ancla = _seccion_de(actual, version, changelog)
+    lineas = secciones[ancla]["lineas"]
+    for indice, linea in enumerate(lineas):
+        if linea.strip() == SUBTITULO_LECCIONES:
+            del lineas[indice:]
+            break
+    lineas.append(SUBTITULO_LECCIONES)
+    lineas.append(f"<!-- lecciones claves={','.join(claves)} -->")
+    lineas.append(" ".join(str(texto or "").split()))
+    archivo.parent.mkdir(parents=True, exist_ok=True)
+    archivo.write_text(_render(preambulo, secciones, orden), encoding="utf-8")
+    corridas, total = _resumen_seccion(lineas)
+    actualizado = actualizar_changelog(
+        version, corridas, total, ruta=changelog, archivo_rel=_ruta_relativa(archivo)
+    )
+    logger.info(f"Lecciones de {version} escritas ({len(claves)} claves, {corridas} corridas)")
+    return {
+        "version": version,
+        "ancla": ancla,
+        "claves": claves,
         "corridas": corridas,
         "costo_usd": total,
         "changelog": actualizado,
@@ -798,8 +923,8 @@ def _version_para_fecha(fecha, fechas, versiones):
         posteriores = sorted((cuando, version) for version, cuando in conocidas if cuando > fecha)
         if posteriores:
             return (
-                posteriores[0][1],
-                "despacho anterior al primer cierre S2.x: se asigna a la primera version del changelog",
+                VERSION_ANTERIOR,
+                "ninguna version S2.x existia ese dia: seccion de la etapa anterior (MVP)",
             )
     if orden:
         return orden[0], "sin commits S2.x comparables: primera version del changelog"

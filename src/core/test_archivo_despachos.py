@@ -332,7 +332,9 @@ def test_backfill_en_seco_no_escribe_y_aplicar_escribe(tmp_path, monkeypatch):
 
     assert [grupo["tag"] for grupo in seco["grupos"]] == ["viejo1"]
     grupo = seco["grupos"][0]
-    assert grupo["version"] == "S2.11"
+    # 6-dic: ninguna version S2.x existia ese dia => etapa anterior (MVP), no S2.11.
+    assert grupo["version"] == archivo_despachos.VERSION_ANTERIOR == "MVP"
+    assert "etapa anterior" in grupo["motivo_version"]
     assert grupo["rol"] == "arquitecto-ecosistema"  # alias legado normalizado al SSOT
     assert grupo["modelo"] == "deepseek/deepseek-v4.1-flash"
     assert grupo["costo_usd"] == 0.02
@@ -343,9 +345,67 @@ def test_backfill_en_seco_no_escribe_y_aplicar_escribe(tmp_path, monkeypatch):
     )
 
     texto = archivo.read_text(encoding="utf-8")
-    assert "## S2.11 Alfa" in texto
+    assert '<a id="mvp"></a>' in texto
+    assert "## MVP (etapa anterior a S2.11)" in texto
+    assert texto.index("## MVP (etapa anterior a S2.11)") < texto.index("## S2.11 Alfa")
     assert "clave=viejo1 costo=0.020000000" in texto
     assert aplicado["escritos"][0]["corridas"] == 1
+
+
+def test_version_vigente_ese_dia_segun_los_commits(tmp_path):
+    """Un despacho del 14-dic va a la version que ya existia (S2.11), no a la etapa anterior."""
+    fechas = {
+        "S2.11": datetime(2026, 12, 13, tzinfo=UTC),
+        "S2.12": datetime(2026, 12, 14, tzinfo=UTC),
+    }
+    changelog = _changelog(tmp_path)
+
+    version, motivo = archivo_despachos._version_para_fecha(
+        datetime(2026, 12, 14, 12, tzinfo=UTC),
+        fechas,
+        versiones_del_changelog(changelog),
+    )
+
+    assert version == "S2.12"
+    assert "vigente ese dia" in motivo
+
+
+def test_las_lecciones_van_al_final_y_los_despachos_antes(tmp_path):
+    """El bloque «### Lecciones (IA, revisar)» se conserva y un despacho nuevo va antes."""
+    changelog = _changelog(tmp_path)
+    archivo = tmp_path / "archivo_despachos.md"
+    registrar_despacho(
+        clave="uno",
+        rol="programador",
+        respuesta="primero",
+        version="S2.11",
+        ahora=AHORA,
+        archivo=archivo,
+        changelog=changelog,
+    )
+
+    archivo_despachos.escribir_lecciones(
+        "S2.11", ["uno"], "En estas corridas se evidencio un error que tuvo que ver con X.",
+        archivo=archivo, changelog=changelog,
+    )
+    assert archivo_despachos.claves_lecciones("S2.11", archivo=archivo, changelog=changelog) == [
+        "uno"
+    ]
+
+    registrar_despacho(
+        clave="dos",
+        rol="programador",
+        respuesta="segundo",
+        version="S2.11",
+        ahora=AHORA,
+        archivo=archivo,
+        changelog=changelog,
+    )
+
+    texto = archivo.read_text(encoding="utf-8")
+    assert texto.count("\n### Lecciones (IA, revisar)\n") == 1
+    assert texto.index("clave=dos") < texto.index("\n### Lecciones (IA, revisar)\n")
+    assert texto.count("<!-- lecciones claves=uno -->") == 1
 
 
 def test_backfill_lee_el_envoltorio_legado_y_omite_genealogia(tmp_path, monkeypatch):

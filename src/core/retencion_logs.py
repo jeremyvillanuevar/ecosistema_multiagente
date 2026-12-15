@@ -12,6 +12,10 @@ Diseno (dos capas, cada una con su propia garantia):
     2. Retencion de artefactos de despacho (`deleg_*`) y de los backups `*.log.N`: este
        modulo. `planificar()` es PURO (no toca el disco) y `aplicar()` es la unica funcion
        que borra, y solo con el opt-in explicito de la CLI (`--aplicar`).
+    3. Paso semantico antes de borrar (S2.29c, `src.core.lecciones_purga`): con `--aplicar` se
+       piden lecciones por version del changelog ANTES de purgar; si el modelo falla o el costo
+       supera el tope, `--aplicar` ABORTA sin borrar nada (fail-closed). `--solo-lecciones`
+       genera solo las lecciones, sin purgar; en seco (sin `--aplicar`) solo se estima el costo.
 
 Reglas duras (fail-closed: ante la duda, CONSERVAR):
     - Nunca se toca `logs/evals/` (banco de evaluacion) ni ningun `.jsonl`
@@ -566,8 +570,8 @@ def formatear_plan(plan, aplicado=None) -> str:
     return "\n".join(lineas)
 
 
-def _plan_json(plan, aplicado=None) -> str:
-    """Version JSON del plan (para bitacora / reporte FinOps)."""
+def _plan_json(plan, aplicado=None, lecciones=None) -> str:
+    """Version JSON del plan (para bitacora / reporte FinOps), con el paso semantico."""
     datos = {
         "directorio": plan["directorio"],
         "ahora": plan["ahora"],
@@ -585,6 +589,7 @@ def _plan_json(plan, aplicado=None) -> str:
             for accion in plan["acciones"]
         ],
         "aplicado": aplicado,
+        "lecciones": lecciones,
     }
     return json.dumps(datos, ensure_ascii=False, indent=2)
 
@@ -625,17 +630,47 @@ def _main(argv=None) -> int:
         action="store_true",
         help="planea/aplica SOLO la regla de grupos sin cierre antiguos y sin proceso vivo",
     )
+    parser.add_argument(
+        "--solo-lecciones",
+        action="store_true",
+        help=(
+            "genera SOLO las lecciones semanticas (una llamada al modelo por version) y no borra "
+            "nada; sin esta bandera, --aplicar escribe las lecciones ANTES de purgar"
+        ),
+    )
     args = parser.parse_args(argv)
 
+    from src.core import lecciones_purga
+
     ahora = _fecha_a_epoch(args.ahora) if args.ahora else None
+    config = cargar_config(args.config) if args.config else None
     plan = planificar(
         args.dir,
         ahora=ahora,
-        config=cargar_config(args.config) if args.config else None,
+        config=config,
         solo_sin_cierre=args.solo_sin_cierre,
     )
+    # Paso semantico (S2.29c): en seco solo estima; con --aplicar/--solo-lecciones escribe las
+    # lecciones ANTES de borrar y, si falla o se pasa del tope, ABORTA (fail-closed).
+    lecciones = lecciones_purga.generar_lecciones(
+        plan,
+        aplicar=bool(args.aplicar or args.solo_lecciones),
+        config=config,
+        ahora=ahora,
+    )
+    if lecciones.get("error") and (args.aplicar or args.solo_lecciones):
+        if args.json:
+            print(_plan_json(plan, None, lecciones))
+        else:
+            print(formatear_plan(plan))
+            print(lecciones_purga.formatear_lecciones(lecciones))
+        return 1
     aplicado = aplicar(plan, args.dir) if args.aplicar else None
-    print(_plan_json(plan, aplicado) if args.json else formatear_plan(plan, aplicado))
+    if args.json:
+        print(_plan_json(plan, aplicado, lecciones))
+    else:
+        print(formatear_plan(plan, aplicado))
+        print(lecciones_purga.formatear_lecciones(lecciones))
     return 1 if plan.get("error") else 0
 
 
