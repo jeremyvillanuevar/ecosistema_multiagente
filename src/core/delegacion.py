@@ -104,9 +104,6 @@ from src.core.roles_repo import (
 from src.core.runner import (
     _despachar_en_segundo_plano,
     _leer_si_existe,
-    broadcast_mensaje,
-    delegar_tarea_run_task,
-    enviar_mensaje_agente,
     lanzar_agente_rol,
 )
 
@@ -155,7 +152,6 @@ __all__ = [
     "_tag_desde_ruta",
     "_tope_y_pid_de_meta",
     "anotar_despacho",
-    "broadcast_mensaje",
     "buscar_evento_done",
     "buscar_modelo_despacho",
     "buscar_run_result",
@@ -166,10 +162,8 @@ __all__ = [
     "cerrar_despacho",
     "clave_idempotencia",
     "construir_comando",
-    "delegar_tarea_run_task",
     "despacho_reciente",
     "entorno_hijo",
-    "enviar_mensaje_agente",
     "extraer_metricas",
     "extraer_modelo_agent_event",
     "extraer_modelo_run_result",

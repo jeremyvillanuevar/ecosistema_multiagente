@@ -30,5 +30,5 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 - **Prohibido**: Acceder a FamilySearch ni automatizar scrapers.
 - **Prohibido**: Decidir vínculos genealógicos (solo procesa estructura).
 - Operar solo sobre archivos locales/Drive autorizados.
-- **Bionic:** Toda llamada pasa por `src/core/guardrails_llm.py` (`llamar_bionic_seguro`).
+- **Bionic:** Toda llamada pasa por `src/core/guardrails_llm.py` (`llamar_llm_seguro`; alias deprecado `llamar_bionic_seguro`).
 - **Zona de genealogía (`GENEALOGIA_ROOT` en `.env`):** Toda operación pasa por `sys2_genealogia/guardrails_genealogia.py`.

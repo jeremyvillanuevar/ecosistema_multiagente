@@ -3,8 +3,7 @@
 Responsabilidad unica: construir el comando del rol con su modelo forzado, comprobar el
 cortacircuito, el presupuesto y la idempotencia ANTES de lanzar, y ejecutar el hijo por los dos
 caminos: el sincrono (bloquea y borra su directorio temporal) y el `--detach` (salida a
-`logs/deleg_<tag>.out.json`, espera acotada y metadatos para cerrar el ciclo despues). Incluye los
-proxies legados de la API de equipos, que no lanzan proceso.
+`logs/deleg_<tag>.out.json`, espera acotada y metadatos para cerrar el ciclo despues).
 
 Esta separado porque es la unica pieza que crea procesos del despacho: asi el cierre, la espera y el
 cortacircuito se pueden probar sin lanzar nada. Lo usan la fachada `delegacion` y, a traves de ella,
@@ -46,7 +45,6 @@ from src.core.roles_repo import (
     _con_nombre_operativo,
     construir_comando,
     normalizar_rol,
-    resolver_modelo_rol,
 )
 
 logger = get_logger("Delegacion")
@@ -441,28 +439,3 @@ def lanzar_agente_rol(
         resultado["timeout"] = True
         resultado["estado"] = "detenido_por_timeout"
     return _con_nombre_operativo(resultado, agent_id)
-
-
-# --- Compatibilidad: gateway de delegacion legado ---
-
-@log_execution
-def delegar_tarea_run_task(agent_id, task, run_mode="sync"):
-    """Proxy legacy: resuelve el modelo del rol y delega (sin lanzar proceso)."""
-    provider, model, prioridad = resolver_modelo_rol(agent_id)
-    logger.info(
-        f"Delegando a '{agent_id}' | modelo={provider}/{model} | prioridad={prioridad} "
-        f"| run_mode={run_mode}"
-    )
-    return {"agent_id": agent_id, "provider": provider, "model": model, "task": task}
-
-
-@log_execution
-def broadcast_mensaje(subject, body):
-    """Proxy para team_broadcast"""
-    # Aquí iría la llamada real al sistema
-
-
-@log_execution
-def enviar_mensaje_agente(to_agent_id, subject, body):
-    """Proxy para team_send_message"""
-    # Aquí iría la llamada real al sistema

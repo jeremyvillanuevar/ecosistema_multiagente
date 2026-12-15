@@ -1,5 +1,6 @@
 # Python
 __pycache__/
+radar_pycache/
 *.py[cod]
 *$py.class
 .venv/
