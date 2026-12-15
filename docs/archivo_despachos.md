@@ -97,3 +97,5 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 
 <a id="s2-29"></a>
 ## S2.29 Costos de agentes en `finops_log` (C3) y purga segura de despachos sin cierre
+
+- 2026-12-15 09:44 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.054796 · tokens 9942159/52035 · [omitido: contenido genealogico] <!-- clave=eb7ad07d0ed23996cda87b81cdca0afc32dba51e141e60970af228247649efa8 costo=0.054795535 -->
