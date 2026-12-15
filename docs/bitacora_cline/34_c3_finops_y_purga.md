@@ -210,5 +210,60 @@ duras) quedaron intactas.
 
 ## Revisión del arquitecto, costos reales y propuestas de banco
 
-_(Sección para el arquitecto: pendiente de completar.)_
+**Veredicto: ACEPTADO** (encargo 34b, commit `bad9e10`, autor `Cline (agente IA de Jeremy Villanueva)`).
+Revisado con `git show --stat` y los diffs de `finops_agentes.py`, `cierre.py`, `presupuesto.py` y
+`retencion_logs.py` (no archivo por archivo). 15 archivos, todos dentro de la lista cerrada; nada
+del SSOT, ni de `logs/`, ni de `shared/db/`, ni de `conftest.py`.
+
+- **C3 bien resuelto y con la garantía correcta:** la fila se escribe en una sola transacción con
+  `finops_claves` como candado de idempotencia (sin `ALTER TABLE` sobre `finops_log`, que habría
+  exigido migrar la base real); sin costo no se abre la base; `except` acotado a `sqlite3.Error` y
+  `OSError`, de modo que `BaseDatosRealTocada` sigue propagándose y la guardia de `conftest.py` no
+  queda silenciada. El espejo es efecto lateral: las claves del `.cierre.json` no cambian.
+- **Sin doble conteo:** `_filas_finops` descarta `sistema='agentes'` y lo informa en
+  `db["filas_agentes_excluidas"]`; la prueba de `test_presupuesto.py` fija que el total general no
+  cambia por C3 (0,52 y no 0,54). El reporte FinOps queda igual que antes de C3.
+- **Purga:** la regla nueva exige **las dos** condiciones (antigüedad > 7 días **y** `pid` del
+  `.meta.json` no vivo); sin meta ⇒ sin pid; meta ilegible ⇒ conservar. `--solo-sin-cierre` acota
+  el plan a esa regla (el resto se emite como `conservar` con motivo explícito), así
+  `--aplicar --solo-sin-cierre` no dispara el resto de la política. Seco por defecto; `aplicar` y
+  `_motivo_no_borrable` intactos (ledgers `.jsonl` y `logs/evals/` siguen vetados).
+- **Nada se borró:** el arquitecto solo corrió el modo seco.
+
+**Verificación del arquitecto (una sola corrida de cada cosa, sobre `bad9e10`)**
+
+| Verificación | Resultado |
+| :--- | :--- |
+| `pytest -q` (a archivo, `Start-Process`) | **645 passed, 1 skipped** (base medida por la raíz antes del despacho: 624+1; +21 pruebas nuevas) |
+| `ruff check .` | limpio |
+| `python -m src.systems.radar.audit_secrets` | sin hallazgos |
+| `python -m src.core.candado_ssot --check` | `ok: true` (SSOT no tocado, sello vigente) |
+| `python -m src.core.gen_registro_roles --check` | OK |
+| `python -m src.core.gen_indice_docs --check` | OK (55 documentos con ficha, 31 excluidos) |
+| `python -m src.systems.evals.ejecutar_evals --solo-ruteo` | **28/28** (1 acierto por fallback, sin misroutes) |
+| `python -m src.core.retencion_logs --solo-sin-cierre` (seco) | exit 0: 191 archivos, **16 purgables (8,99 MB)**, 175 conservados (65,42 MB); 10 grupos sin cierre, 8 purgables, 2 conservados |
+
+**Plan en seco del arquitecto (el que Nexo puede aplicar tal cual):** 8 grupos sin cierre de 8,7 días
+sin proceso vivo (`deleg_02a053b9771a`, `deleg_1e330ead7a15`, `deleg_38f586ccf56d`,
+`deleg_5ad6286d996a`, `deleg_9567dcbde92b`, `deleg_abaf85b1f7e5`, `deleg_be46c1a1ee27`,
+`deleg_jeremy`), 16 archivos, **8,99 MB**. Los 2 grupos sin cierre que se conservan están dentro de
+los 7 días o tienen proceso vivo: no se tocan.
+
+**Costos reales**
+
+| Sesión | Iteraciones | Costo US$ |
+| :--- | ---: | ---: |
+| `programador` (34b, `backlog-f2`) | 107 | 0,058860 |
+| **Total flujo `backlog-f2`** | — | **0,058860** (tope del flujo 0,12: 49 % usado) |
+
+**Propuestas de banco (no implementadas aquí):**
+
+- **R29 — idempotencia del espejo FinOps:** `registrar_costo_despacho` dos veces con la misma `clave`
+  deja una sola fila (candado `finops_claves`).
+- **R30 — sin costo no hay fila:** cierre con `totalCost` nulo/0 no escribe en `finops_log`.
+- **R31 — total que no se mueve:** con la fila `sistema='agentes'` presente, el total de
+  `presupuesto.reporte` es idéntico al del ledger solo (0,52, no 0,54).
+- **R32 — purga solo de basura:** grupo sin cierre de 10 días **con pid vivo** ⇒ `conservar`;
+  sin proceso vivo ⇒ `purgar`.
+- **R33 — la bandera acota:** con `--solo-sin-cierre`, un grupo cerrado de 90 días no se purga.
 
