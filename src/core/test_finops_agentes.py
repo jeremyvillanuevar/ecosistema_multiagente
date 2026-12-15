@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -129,9 +130,46 @@ def test_base_inexistente_es_fail_soft_y_no_crea_el_archivo(tmp_path, monkeypatc
 
 
 def test_la_base_real_sigue_protegida_por_la_guardia(monkeypatch):
-    """El fail-soft NO puede silenciar `BaseDatosRealTocada` (la base real no se abre)."""
+    """El fail-soft NO puede silenciar `BaseDatosRealTocada` (la base real no se abre).
+
+    Determinista con y sin la base real: en el CI `shared/db/ecosistema.db` no existe y el
+    fail-soft de «base inexistente» saldria ANTES de conectar, de modo que la guardia de
+    `conftest.py` nunca se activaria y la prueba pasaria por el motivo equivocado. Se fuerza
+    que la comprobacion de existencia de ESA ruta devuelva verdadero (el archivo sigue sin
+    abrirse: la guardia lanza en `sqlite3.connect`), asi el camino es el mismo en la laptop y
+    en el CI.
+    """
     monkeypatch.delenv("ECOSISTEMA_DB_FINOPS", raising=False)
-    monkeypatch.setattr(finops_agentes.init_db, "DB_PATH", _c.DIR_DB_REAL / "ecosistema.db")
+    ruta_real = (_c.DIR_DB_REAL / "ecosistema.db").resolve()
+    monkeypatch.setattr(finops_agentes.init_db, "DB_PATH", ruta_real)
+    existia_antes = ruta_real.exists()
+
+    existe_original = Path.exists
+
+    def _existe_siempre(ruta):
+        """`Path.exists` de la base real responde True aunque el archivo falte (caso CI)."""
+        return True if Path(ruta).resolve() == ruta_real else existe_original(ruta)
+
+    monkeypatch.setattr(Path, "exists", _existe_siempre)
+    assert ruta_real.exists(), "la comprobacion de existencia debe devolver verdadero"
+    assert existe_original(ruta_real) == existia_antes, "la prueba no debe crear la base real"
 
     with pytest.raises(_c.BaseDatosRealTocada):
         registrar_costo_despacho("clave-real", "programador", "m", costo_usd=0.05, ahora=AHORA)
+
+
+def test_sin_la_base_real_el_fail_soft_no_la_crea(monkeypatch):
+    """Caso del CI, comprobado en local: si la base real NO existe, el fail-soft sale sin crearla.
+
+    En el CI `shared/db/ecosistema.db` no existe: `registrar_costo_despacho` debe devolver `None`
+    por el fail-soft de «base inexistente» y no debe crear el archivo. En la laptop la base real
+    existe, asi que la prueba se salta: el caso solo aplica cuando el archivo falta.
+    """
+    monkeypatch.delenv("ECOSISTEMA_DB_FINOPS", raising=False)
+    ruta_real = (_c.DIR_DB_REAL / "ecosistema.db").resolve()
+    monkeypatch.setattr(finops_agentes.init_db, "DB_PATH", ruta_real)
+    if ruta_real.exists():
+        pytest.skip("la base real existe en este equipo: el caso de este test es el del CI")
+
+    assert registrar_costo_despacho("clave-sin-base", "programador", "m", costo_usd=0.05, ahora=AHORA) is None
+    assert not ruta_real.exists(), "el fail-soft no debe crear la base real"

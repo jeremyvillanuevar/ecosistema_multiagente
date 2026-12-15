@@ -17,6 +17,9 @@ sin cambiar el comportamiento del codigo en corridas reales:
    lanza `BaseDatosRealTocada` (cubre `Path`, texto y URI `file:///...`).
 3. Toma una huella (mtime, tamano y filas de `finops_log`) de la base real al empezar y la
    compara al terminar: si cambio, la sesion falla con un mensaje claro.
+4. Redirige por ENTORNO el archivo de despachos (`ECOSISTEMA_ARCHIVO_DESPACHOS`) y el changelog
+   (`ECOSISTEMA_ESTADO_PROYECTO`) a un directorio temporal de sesion, y toma su huella: una
+   prueba que escriba `docs/archivo_despachos.md` o `shared/ESTADO_PROYECTO.md` REALES falla.
 
 No bloquea el directorio temporal ni ninguna base de `tmp_path`.
 """
@@ -56,6 +59,13 @@ _TMP_DB = Path(tempfile.mkdtemp(prefix="ecosistema_pytest_db_"))
 # `setdefault`: si el entorno ya define un override explicito, se respeta.
 os.environ.setdefault("ECOSISTEMA_DB_FINOPS", str(_TMP_DB / "ecosistema.db"))
 os.environ.setdefault("ECOSISTEMA_DB_CHECKPOINTS", str(_TMP_DB / "genealogia_checkpoints.db"))
+
+# Archivo de despachos y changelog REALES (S2.29b): ninguna prueba debe escribirlos.
+DIR_ARCHIVO_REAL = (RAIZ / "docs" / "archivo_despachos.md").resolve()
+DIR_CHANGELOG_REAL = (RAIZ / "shared" / "ESTADO_PROYECTO.md").resolve()
+_TMP_DOCS = Path(tempfile.mkdtemp(prefix="ecosistema_pytest_docs_"))
+os.environ.setdefault("ECOSISTEMA_ARCHIVO_DESPACHOS", str(_TMP_DOCS / "archivo_despachos.md"))
+os.environ.setdefault("ECOSISTEMA_ESTADO_PROYECTO", str(_TMP_DOCS / "ESTADO_PROYECTO.md"))
 
 
 def _normalizar(database) -> str:
@@ -135,3 +145,40 @@ def _limpiar_temporal_db():
     """Borra el directorio temporal de bases al terminar la sesion."""
     yield
     shutil.rmtree(_TMP_DB, ignore_errors=True)
+
+
+# --- 3. Huella del archivo de despachos y del changelog REALES (S2.29b) --------------------
+
+
+def _huella_doc(ruta):
+    """(mtime_ns, size) de un documento real, o None si no existe."""
+    ruta = Path(ruta)
+    if not ruta.exists():
+        return None
+    datos = ruta.stat()
+    return (datos.st_mtime_ns, datos.st_size)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def huella_archivo_despachos_real():
+    """Falla la sesion si una prueba escribio el archivo de despachos o el changelog REALES.
+
+    Las pruebas deben usar `tmp_path` y apuntar el codigo con `ECOSISTEMA_ARCHIVO_DESPACHOS` /
+    `ECOSISTEMA_ESTADO_PROYECTO` (que este `conftest.py` ya redirige a un directorio temporal).
+    """
+    antes = (_huella_doc(DIR_ARCHIVO_REAL), _huella_doc(DIR_CHANGELOG_REAL))
+    yield
+    despues = (_huella_doc(DIR_ARCHIVO_REAL), _huella_doc(DIR_CHANGELOG_REAL))
+    assert despues == antes, (
+        "una corrida de pytest toco archivos REALES de documentacion: "
+        f"docs/archivo_despachos.md y shared/ESTADO_PROYECTO.md, huella antes={antes} "
+        f"despues={despues}. Ninguna prueba debe escribirlos; usa tmp_path y las variables "
+        "ECOSISTEMA_ARCHIVO_DESPACHOS / ECOSISTEMA_ESTADO_PROYECTO."
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _limpiar_temporal_docs():
+    """Borra el directorio temporal del archivo de despachos al terminar la sesion."""
+    yield
+    shutil.rmtree(_TMP_DOCS, ignore_errors=True)

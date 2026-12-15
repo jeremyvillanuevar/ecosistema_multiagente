@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 55 documentos con ficha, 31 excluidos de la ficha.
+Total: 57 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -24,6 +24,7 @@ Total: 55 documentos con ficha, 31 excluidos de la ficha.
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
 | [BACKLOG.md](BACKLOG.md) | Backlog vivo del ecosistema (pendientes y bloques) | Backlog vivo unico: estado real de los bloques A-E de la auditoria, pendientes abiertos con su hallazgo y brechas conocidas del circuito. |
+| [docs/archivo_despachos.md](docs/archivo_despachos.md) | Archivo de despachos por version | Una seccion por version del changelog, con una linea por despacho cerrado (fecha de Lima, rol, modelo, costo/tokens y respuesta redactada). |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
 | [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.28 (higiene estructural y codigo muerto fuera) y bloques A-E de la auditoria con su evidencia. |
@@ -46,6 +47,7 @@ Total: 55 documentos con ficha, 31 excluidos de la ficha.
 | :--- | :--- | :--- |
 | [docs/bitacora_cline/33_higiene_estructural.md](docs/bitacora_cline/33_higiene_estructural.md) | "S2.28: higiene estructural (E4/H-16, H-15 y H-14)" | "Encargo 33 (S2.28): convención única de pruebas en src/**/test_*.py (E4/H-16), H-15 nombres que no mienten (llamar_llm_seguro con alias) y H-14 código muerto borrado." |
 | [docs/bitacora_cline/34_c3_finops_y_purga.md](docs/bitacora_cline/34_c3_finops_y_purga.md) | C3 finops de agentes y purga de despachos sin cierre | El cierre espeja el costo real del despacho en finops_log (sistema agentes, idempotente, fail-soft) sin doble conteo, y la retencion purga grupos sin cierre viejos y sin proceso vivo. |
+| [docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md](docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md) | Encargo 35b (S2.29b): CI en verde y archivo de despachos | Guardia de la base real determinista en CI y archivo automatico de despachos por version (docs/archivo_despachos.md, celda Corridas y backfill unico de 8 grupos del 6-dic). |
 
 ## Historico
 

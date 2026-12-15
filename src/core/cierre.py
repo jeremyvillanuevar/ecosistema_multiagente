@@ -21,7 +21,7 @@ import json
 import time
 from pathlib import Path
 
-from src.core import finops_agentes, presupuesto
+from src.core import archivo_despachos, finops_agentes, presupuesto
 from src.core.eventos import (
     _extras_de_tope,
     _ruta_hermana,
@@ -39,6 +39,22 @@ from src.core.ledger import anotar_despacho, registrar_alerta_procedencia
 from src.core.logging_config import get_logger
 
 logger = get_logger("Delegacion")
+
+
+def _archivar_en_archivo(cierre, ruta_salida):
+    """S2.29b: agrega la linea del despacho a `docs/archivo_despachos.md` (fail-soft).
+
+    Es un efecto lateral del cierre, igual que el espejo de `finops_log`: si el archivo no se
+    puede escribir, se avisa con `logger.warning` y el cierre sigue con su resultado intacto.
+    """
+    try:
+        return archivo_despachos.registrar_cierre(cierre, ruta_salida)
+    except Exception as exc:  # noqa: BLE001 - fail-soft: el archivo nunca tumba un cierre
+        logger.warning(
+            f"No se pudo archivar el despacho '{cierre.get('clave')}' en "
+            f"docs/archivo_despachos.md: {exc}"
+        )
+        return None
 
 
 def _registrar_en_finops(cierre, metricas):
@@ -120,6 +136,7 @@ def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
     )
     _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
     return cierre
 
 
@@ -171,6 +188,7 @@ def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
     )
     _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
     return cierre
 
 
@@ -310,6 +328,7 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
     }
     _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
     return cierre
 
 

@@ -34,6 +34,7 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 | H-15 | Nombres que mienten: `llamar_bionic_seguro` invoca OpenRouter/DeepSeek; `src/systems/radar/SKILL.md` no es el skill del radar; `radar_pycache/` y el `.db` de prueba dentro del paquete | **cerrado** | `docs/bitacora_cline/33_higiene_estructural.md` |
 | C3 (H-6) | El costo de los despachos no llegaba a `finops_log`: dos contabilidades que no se hablaban | **cerrado** | `src/core/finops_agentes.py` (tabla `finops_claves`, fail-soft, sin doble conteo en `presupuesto.reporte`) · `docs/bitacora_cline/34_c3_finops_y_purga.md` |
 | H-12 (purga) | Purga segura de grupos `deleg_<tag>.*` sin `.cierre.json`: basura permanente en `logs/` | **cerrado** | `src/core/retencion_logs.py` (`--solo-sin-cierre`, antigüedad > 7 días **y** sin proceso vivo) · `docs/bitacora_cline/34_c3_finops_y_purga.md` |
+| S2.29b | CI en verde (guardia de la base real determinista en CI) y archivo automático de despachos por versión con backfill único | **cerrado** | `src/core/archivo_despachos.py` · `docs/archivo_despachos.md` · `docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md` |
 
 ## Brechas conocidas del circuito
 
