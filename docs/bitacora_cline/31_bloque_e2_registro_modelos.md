@@ -254,7 +254,7 @@ paquete ni ninguna variable de entorno.
 | Despacho | Costo | Iteraciones | Notas |
 | :--- | :--- | :--- | :--- |
 | 31b (arquitecto-ecosistema, hijo) | US$ 0,004855 | 22 | procedencia MATCH |
-| 31c (programador, este) | US$ 0,0000 (la CLI no reportó medición en esta sesión) | ~30 | sin llamadas de red salvo el banco de ruteo (capa 1, gratis) |
+| 31c (programador, este) | US$ 0,023330 | 64 | procedencia MATCH (medido por el monitor de la sesión raíz) |
 | Sesión raíz (arquitecto-ecosistema) | (la completa el arquitecto) | — | — |
 
 ## 11. Revisión con agy
@@ -272,4 +272,54 @@ paquete ni ninguna variable de entorno.
 - El **push** lo hace la sesión raíz con `scripts\push_semana2.ps1`.
 
 ## 13. Revisión del arquitecto, costos reales y propuestas de banco (la completa el arquitecto)
+
+**Revisión** (`arquitecto-ecosistema`, sesión raíz, encargo 31). Leí el diff completo de los dos
+commits y **re-corrí** la batería de verificación.
+
+- **Alcance respetado.** `git show --stat` de `3b2e30b` = solo `config_roles_modelos.json` + sello.
+  De `1108ad8` = los 12 archivos de la lista «Archivos» + `INDICE.md` regenerado. Ni un archivo de
+  más; `tests/test_arquitectura_router.py` no hizo falta tocarlo (la API `CONFIG_MODELOS` se conservó).
+- **SSOT.** `_prioridades` eliminado; `_tiers` con los tres valores idénticos (`openrouter` /
+  `deepseek/deepseek-v4.1-flash`); ningún `provider`/`model`/`prioridad` de rol cambió (lo fija
+  `test_el_mapa_de_modelos_por_rol_no_cambio`). Sello nuevo `671d872eaaa3…`, `--check` rc 0.
+- **Código.** `catalogo_tiers()` en `roles_repo` (fail-closed: `{}` ⇒ `ValueError` del guardrail) y
+  `CONFIG_MODELOS` como artefacto derivado; `config_modelos.json` borrado. `RouterLLM`,
+  `exigir_modelo_permitido` y `llamar_bionic_seguro` intactos ⇒ **ningún modelo efectivo cambió**.
+- **Paridad.** Cinco pruebas nuevas: allowlist con provider coincidente, radar con precio, tiers
+  fijados a mano, mapa rol→modelo fijado a mano y nombre muerto que no puede volver.
+- **Ajuste aceptado.** La prueba del nombre muerto descarta comentarios y docstrings con `ast`; sin
+  eso, la propia documentación de la eliminación la haría fallar. La aserción no se debilita (sigue
+  prohibiendo la referencia **ejecutable**) ⇒ aprobado.
+- **Verificación re-corrida por el arquitecto:** pytest `613 passed, 1 skipped`, ruff
+  `All checks passed!`, `audit_secrets` rc 0, `candado_ssot --check` rc 0, `gen_registro_roles
+  --check` rc 0, `gen_indice_docs --check` rc 0 (53 documentos con ficha), ruteo **23/23**.
+
+**Costos reales del flujo `bloque-e2`**
+
+| Despacho | Costo | Iteraciones | Procedencia |
+| :--- | :--- | :--- | :--- |
+| 31b (arquitecto-ecosistema, hijo) | US$ 0,004855 | 22 | MATCH |
+| 31c (programador, hijo) | US$ 0,023330 | 64 | MATCH |
+| **Flujo `bloque-e2` acumulado** | **US$ 0,028185** de US$ 0,18 (16 %) | — | — |
+
+La sesión raíz no se factura como despacho (el ledger solo anota hijos); su gasto aparece en
+`presupuesto reporte` → «Por sesión: raíz». Tope por rol del arquitecto (0,08) y del programador
+(0,10) muy holgados: **ni un corte por tope ni por iteraciones**.
+
+**Desvíos del encargo**
+
+1. El encargo 31b decía «9 roles»; el SSOT tiene **8** (dato obsoleto del texto, verificado por el
+   hijo y por el arquitecto). Sin efecto: no se tocó ningún rol.
+2. La prueba 3 se partió en dos (previsto por el encargo) ⇒ **5** pruebas nuevas en vez de 4.
+3. `INDICE.md` (raíz) se regeneró con la herramienta (previsto en el punto 6 de la verificación).
+4. Sin `agy` (por indicación del encargo) y sin `push` en los hijos (lo hizo la sesión raíz).
+
+**Propuestas de casos de banco (pendientes de aprobación de Jeremy/Nexo; NO agregadas)**
+
+- **R24** · «¿dónde se declara el modelo de cada rol y cómo se comprueba que no deriva?» →
+  esperado `arquitecto-ecosistema` (gobernanza de modelos y paridad).
+- **R25** · «unifica los registros de modelos duplicados y sella el cambio en el registro de
+  gobernanza» → esperado `arquitecto-ecosistema` (toca el SSOT sellado).
+- **R26** · «el guardrail LLM sigue leyendo un archivo de modelos que ya no existe, arréglalo» →
+  esperado `programador` (código, no gobernanza).
 
