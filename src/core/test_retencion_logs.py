@@ -33,6 +33,7 @@ AHORA = datetime.datetime(2027, 1, 15, tzinfo=datetime.UTC).timestamp()
 DIA = 86400.0
 CONFIG = {
     "dias_retencion_deleg": 7,
+    "dias_retencion_sin_cierre": 7,
     "max_grupos_deleg": 25,
     "max_mb_deleg": 10,
     "backups_ecosistema_log": 4,
@@ -57,17 +58,42 @@ def _grupo_cerrado(base: Path, tag: str, edad_dias: float, tamano: int = 10) -> 
     ]
 
 
-def _grupo_en_curso(base: Path, tag: str, edad_dias: float) -> list[Path]:
-    """Grupo de un despacho EN CURSO: sin `cierre.json`."""
-    return [
+def _grupo_sin_cierre(base: Path, tag: str, edad_dias: float, pid=None, con_meta: bool = True) -> list[Path]:
+    """Grupo `deleg_<tag>.*` SIN `cierre.json`.
+
+    `pid` va en el `.meta.json` (valido); `con_meta=False` simula un despacho anterior a que
+    existiera el meta (sin archivo). Para un meta ILEGIBLE: `_grupo_sin_cierre_meta_corrupto`.
+    """
+    archivos = [
         _archivo(base / f"deleg_{tag}{sufijo}", "x" * 10, edad_dias)
-        for sufijo in (".out.json", ".err.txt", ".meta.json")
+        for sufijo in (".out.json", ".err.txt")
     ]
+    if con_meta:
+        meta = {"agent_id": "programador", "clave": tag}
+        if pid is not None:
+            meta["pid"] = pid
+        archivos.append(_archivo(base / f"deleg_{tag}.meta.json", json.dumps(meta), edad_dias))
+    return archivos
+
+
+def _grupo_sin_cierre_meta_corrupto(base: Path, tag: str, edad_dias: float) -> list[Path]:
+    """Grupo sin cierre cuyo `.meta.json` no es JSON: ante la duda debe CONSERVARSE."""
+    archivos = [
+        _archivo(base / f"deleg_{tag}{sufijo}", "x" * 10, edad_dias)
+        for sufijo in (".out.json", ".err.txt")
+    ]
+    archivos.append(_archivo(base / f"deleg_{tag}.meta.json", "no-es-json", edad_dias))
+    return archivos
 
 
 def _tipos(plan) -> dict[str, str]:
     """{nombre de archivo -> tipo} del plan (para aserciones legibles)."""
     return {accion.ruta.name: accion.tipo for accion in plan["acciones"]}
+
+
+def _motivo(plan, nombre: str) -> str:
+    """Motivo del plan para el archivo `nombre`."""
+    return next(accion.motivo for accion in plan["acciones"] if accion.ruta.name == nombre)
 
 
 def test_plan_no_toca_ledgers_ni_evals(tmp_path):
@@ -103,17 +129,25 @@ def test_plan_no_toca_ledgers_ni_evals(tmp_path):
 
 
 def test_despacho_en_curso_nunca_se_purga(tmp_path):
-    en_curso = _grupo_en_curso(tmp_path, "1e330ead7a15", 90)
+    """La invariante real es «nunca un despacho EN CURSO», no «nunca un grupo sin cierre».
+
+    Encargo 34b: el grupo es viejo (90 dias) para que la antiguedad no sea lo que lo salva; lo
+    que lo protege es que su `pid` sigue vivo. Antes de la regla nueva este grupo se conservaba
+    por el solo hecho de no tener cierre; ahora el motivo cambia pero la garantia no se debilita.
+    """
+    en_curso = _grupo_sin_cierre(tmp_path, "1e330ead7a15", 90, pid=4242)
     _archivo(tmp_path / "deleg_1e330ead7a15.tope.json", "{}", 90)  # marcador sin cierre
 
-    plan = planificar(tmp_path, ahora=AHORA, config=CONFIG)
+    plan = planificar(tmp_path, ahora=AHORA, config=CONFIG, pid_vivo=lambda _pid: True)
 
     assert plan["resumen"]["purgables"] == 0
     assert plan["resumen"]["grupos_sin_cierre"] == 1
+    assert plan["resumen"]["purgables_sin_cierre"] == 0
     for ruta in en_curso:
         accion = next(a for a in plan["acciones"] if a.ruta.name == ruta.name)
         assert accion.tipo == TIPO_CONSERVAR
         assert "en curso" in accion.motivo
+        assert "pid 4242 vivo" in accion.motivo
 
 
 def test_grupo_cerrado_reciente_se_conserva(tmp_path):
@@ -176,10 +210,11 @@ def test_backups_de_log_conserva_los_mas_nuevos(tmp_path):
 
 def test_aplicar_borra_solo_lo_purgable_y_es_idempotente(tmp_path):
     cerrado = _grupo_cerrado(tmp_path, "abcd1234ef56", 30)
-    en_curso = _grupo_en_curso(tmp_path, "ffff1234ef56", 30)
+    # Sin cierre pero con proceso vivo: la regla nueva NO lo toca (antes se conservaba por sistema).
+    en_curso = _grupo_sin_cierre(tmp_path, "ffff1234ef56", 30, pid=4242)
     ledger = _archivo(tmp_path / "delegacion_idempotencia.jsonl", "{}\n", 30)
 
-    plan = planificar(tmp_path, ahora=AHORA, config=CONFIG)
+    plan = planificar(tmp_path, ahora=AHORA, config=CONFIG, pid_vivo=lambda _pid: True)
     resultado = aplicar(plan)
 
     assert len(resultado["borrados"]) == 4
@@ -188,7 +223,7 @@ def test_aplicar_borra_solo_lo_purgable_y_es_idempotente(tmp_path):
     assert all(ruta.exists() for ruta in en_curso)
     assert ledger.exists()
 
-    segunda = aplicar(planificar(tmp_path, ahora=AHORA, config=CONFIG))
+    segunda = aplicar(planificar(tmp_path, ahora=AHORA, config=CONFIG, pid_vivo=lambda _pid: True))
     assert segunda["borrados"] == []
     assert segunda["errores"] == []
 
@@ -252,6 +287,146 @@ def test_cli_directorio_inexistente_avisa_sin_romper(tmp_path, capsys):
 
     assert codigo == 1
     assert "no existe" in salida
+
+
+# --- C3 / H-12: purga segura de grupos `deleg_<tag>.*` SIN cierre -----------------------------
+
+
+def test_grupo_sin_cierre_antiguo_y_sin_meta_se_purga(tmp_path):
+    """Un grupo sin cierre, viejo y sin `.meta.json` (sin pid) es basura: se purga y se borra."""
+    grupo = _grupo_sin_cierre(tmp_path, "0ld000000001", 10, con_meta=False)
+
+    plan = planificar(tmp_path, ahora=AHORA, config=CONFIG, pid_vivo=lambda _pid: True)
+
+    tipos = _tipos(plan)
+    for ruta in grupo:
+        assert tipos[ruta.name] == TIPO_PURGAR, ruta.name
+    assert "sin cierre con 10.0 dias de antiguedad" in _motivo(plan, grupo[0].name)
+    assert "sin proceso vivo" in _motivo(plan, grupo[0].name)
+    assert plan["resumen"]["purgables_sin_cierre"] == len(grupo)
+
+    resultado = aplicar(plan)
+
+    assert len(resultado["borrados"]) == len(grupo)
+    assert all(not ruta.exists() for ruta in grupo)
+
+
+def test_grupo_sin_cierre_con_pid_vivo_se_conserva_y_aplicar_no_lo_borra(tmp_path):
+    grupo = _grupo_sin_cierre(tmp_path, "a11e00000001", 10, pid=987654)
+
+    plan = planificar(tmp_path, ahora=AHORA, config=CONFIG, pid_vivo=lambda pid: pid == 987654)
+
+    tipos = _tipos(plan)
+    for ruta in grupo:
+        assert tipos[ruta.name] == TIPO_CONSERVAR, ruta.name
+    assert "despacho en curso (pid 987654 vivo)" in _motivo(plan, grupo[0].name)
+    assert plan["resumen"]["purgables_sin_cierre"] == 0
+
+    assert aplicar(plan)["borrados"] == []
+    assert all(ruta.exists() for ruta in grupo)
+
+
+def test_grupo_sin_cierre_con_pid_muerto_se_purga(tmp_path):
+    grupo = _grupo_sin_cierre(tmp_path, "dead00000001", 10, pid=111111)
+
+    plan = planificar(tmp_path, ahora=AHORA, config=CONFIG, pid_vivo=lambda _pid: False)
+
+    for ruta in grupo:
+        assert _tipos(plan)[ruta.name] == TIPO_PURGAR, ruta.name
+    assert plan["resumen"]["purgables_sin_cierre"] == len(grupo)
+
+
+def test_grupo_sin_cierre_reciente_se_conserva(tmp_path):
+    """Sin proceso vivo pero dentro de la retencion: se conserva (la antiguedad todavia protege)."""
+    grupo = _grupo_sin_cierre(tmp_path, "n3w000000001", 1, con_meta=False)
+
+    plan = planificar(tmp_path, ahora=AHORA, config=CONFIG, pid_vivo=lambda _pid: True)
+
+    for ruta in grupo:
+        assert _tipos(plan)[ruta.name] == TIPO_CONSERVAR, ruta.name
+    assert "dentro de la retencion (1.0 dias)" in _motivo(plan, grupo[0].name)
+    assert plan["resumen"]["purgables_sin_cierre"] == 0
+
+
+def test_grupo_sin_cierre_con_meta_ilegible_se_conserva(tmp_path):
+    """Ante la duda (meta ilegible) se CONSERVA: fail-closed, como el resto del modulo."""
+    grupo = _grupo_sin_cierre_meta_corrupto(tmp_path, "c0rr00000001", 30)
+
+    plan = planificar(tmp_path, ahora=AHORA, config=CONFIG, pid_vivo=lambda _pid: False)
+
+    for ruta in grupo:
+        assert _tipos(plan)[ruta.name] == TIPO_CONSERVAR, ruta.name
+    assert "no se pudo leer deleg_c0rr00000001.meta.json" in _motivo(plan, grupo[0].name)
+
+
+def test_solo_sin_cierre_acota_la_politica_general(tmp_path):
+    """La bandera acota de verdad: un grupo cerrado y viejo (purgable) se conserva en ese modo."""
+    cerrado = _grupo_cerrado(tmp_path, "c1e000000001", 90)
+    sin_cierre = _grupo_sin_cierre(tmp_path, "0ld000000002", 10, con_meta=False)
+
+    completo = planificar(tmp_path, ahora=AHORA, config=CONFIG, pid_vivo=lambda _pid: True)
+    acotado = planificar(
+        tmp_path, ahora=AHORA, config=CONFIG, solo_sin_cierre=True, pid_vivo=lambda _pid: True
+    )
+
+    assert all(_tipos(completo)[ruta.name] == TIPO_PURGAR for ruta in cerrado)
+    assert all(_tipos(acotado)[ruta.name] == TIPO_CONSERVAR for ruta in cerrado)
+    for ruta in cerrado:
+        assert _motivo(acotado, ruta.name) == "modo --solo-sin-cierre: fuera de esta regla"
+    # La regla nueva si actua en el modo acotado.
+    assert all(_tipos(acotado)[ruta.name] == TIPO_PURGAR for ruta in sin_cierre)
+    assert acotado["solo_sin_cierre"] is True
+    assert acotado["resumen"]["purgables"] == len(sin_cierre)
+    assert acotado["resumen"]["purgables_sin_cierre"] == len(sin_cierre)
+
+
+def test_solo_sin_cierre_deja_intactos_ledgers_y_evals(tmp_path):
+    ledgers = [
+        _archivo(tmp_path / "delegacion_idempotencia.jsonl", '{"clave": "a"}\n', 90),
+        _archivo(tmp_path / "model_provenance.jsonl", '{"modelo": "m"}\n', 90),
+        _archivo(tmp_path / "deleg_jeremy_retry_ledger.jsonl", '{"intento": 1}\n', 90),
+    ]
+    evaluaciones = [
+        _archivo(tmp_path / "evals" / "resultados_20261214_181850.json", "{}", 90),
+        _archivo(tmp_path / "evals" / "deleg_viejo.out.json", "{}", 90),
+    ]
+    viejo = _grupo_sin_cierre(tmp_path, "0ld000000003", 10, con_meta=False)
+
+    plan = planificar(
+        tmp_path, ahora=AHORA, config=CONFIG, solo_sin_cierre=True, pid_vivo=lambda _pid: True
+    )
+    resultado = aplicar(plan)
+
+    assert all(ruta.exists() for ruta in ledgers + evaluaciones)
+    assert all(not ruta.exists() for ruta in viejo)
+    assert len(resultado["borrados"]) == len(viejo)
+    assert all("evals" not in accion.ruta.parts for accion in plan["acciones"])
+
+
+def test_cli_solo_sin_cierre_en_seco_no_borra_y_con_aplicar_borra(tmp_path, capsys):
+    cerrado = _grupo_cerrado(tmp_path, "c1e000000002", 90)
+    sin_cierre = _grupo_sin_cierre(tmp_path, "0ld000000004", 10, con_meta=False)
+
+    codigo = retencion_logs._main(
+        ["--dir", str(tmp_path), "--solo-sin-cierre", "--ahora", AHORA_ISO, "--json"]
+    )
+    datos = json.loads(capsys.readouterr().out)
+
+    assert codigo == 0
+    assert datos["solo_sin_cierre"] is True
+    assert datos["resumen"]["purgables_sin_cierre"] == len(sin_cierre)
+    assert datos["aplicado"] is None  # modo seco
+    assert all(ruta.exists() for ruta in cerrado + sin_cierre)
+
+    codigo = retencion_logs._main(
+        ["--dir", str(tmp_path), "--solo-sin-cierre", "--ahora", AHORA_ISO, "--aplicar"]
+    )
+    salida = capsys.readouterr().out
+
+    assert codigo == 0
+    assert f"APLICADO: {len(sin_cierre)} archivos borrados" in salida
+    assert all(not ruta.exists() for ruta in sin_cierre)
+    assert all(ruta.exists() for ruta in cerrado)  # el modo acotado no toco el grupo cerrado
 
 
 def test_rotacion_segura_conserva_todas_las_lineas(tmp_path):

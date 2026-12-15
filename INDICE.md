@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 54 documentos con ficha, 31 excluidos de la ficha.
+Total: 55 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -45,6 +45,7 @@ Total: 54 documentos con ficha, 31 excluidos de la ficha.
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
 | [docs/bitacora_cline/33_higiene_estructural.md](docs/bitacora_cline/33_higiene_estructural.md) | "S2.28: higiene estructural (E4/H-16, H-15 y H-14)" | "Encargo 33 (S2.28): convención única de pruebas en src/**/test_*.py (E4/H-16), H-15 nombres que no mienten (llamar_llm_seguro con alias) y H-14 código muerto borrado." |
+| [docs/bitacora_cline/34_c3_finops_y_purga.md](docs/bitacora_cline/34_c3_finops_y_purga.md) | C3 finops de agentes y purga de despachos sin cierre | El cierre espeja el costo real del despacho en finops_log (sistema agentes, idempotente, fail-soft) sin doble conteo, y la retencion purga grupos sin cierre viejos y sin proceso vivo. |
 
 ## Historico
 

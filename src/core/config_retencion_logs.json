@@ -1,6 +1,7 @@
 {
-  "_comentario": "Retencion de logs/ (H-12). Se aplica solo con `python -m src.core.retencion_logs --aplicar` (opt-in). Los ledgers .jsonl y logs/evals/ nunca se tocan.",
+  "_comentario": "Retencion de logs/ (H-12). Se aplica solo con `python -m src.core.retencion_logs --aplicar` (opt-in). Los ledgers .jsonl y logs/evals/ nunca se tocan. Regla nueva (C3): un grupo deleg_<tag>.* SIN .cierre.json se purga solo si supera dias_retencion_sin_cierre dias Y su pid del .meta.json ya no esta vivo; con proceso vivo nunca se toca (bandera --solo-sin-cierre para aplicar solo esa regla).",
   "dias_retencion_deleg": 7,
+  "dias_retencion_sin_cierre": 7,
   "max_grupos_deleg": 25,
   "max_mb_deleg": 10,
   "backups_ecosistema_log": 4

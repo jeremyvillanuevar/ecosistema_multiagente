@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import subprocess
 import time
 from pathlib import Path
@@ -19,6 +20,7 @@ from src.core.delegacion import (
     profundidad_actual,
     resolver_modelo_rol,
 )
+from src.core.init_db import init_db
 
 
 class _PopenFalso:
@@ -1039,6 +1041,54 @@ def test_cierre_detenido_por_tope_anota_el_ledger_aunque_no_haya_run_result(monk
     n = len(_estados(panel))
     assert delegacion.cerrar_despacho(salida)["estado"] == "detenido_por_tope"
     assert len(_estados(panel)) == n
+
+
+def _filas_finops(ruta):
+    """Filas de `finops_log` de una base temporal (lectura directa, sin pasar por el modulo)."""
+    conexion = sqlite3.connect(ruta)
+    try:
+        return conexion.execute(
+            "SELECT sistema, agente, modelo, tokens_in, tokens_out, costo_usd "
+            "FROM finops_log ORDER BY id"
+        ).fetchall()
+    finally:
+        conexion.close()
+
+
+def test_c3_el_cierre_espeja_el_costo_en_finops_log(monkeypatch, tmp_path):
+    """C3 (H-6): el cierre normal escribe UNA fila `sistema='agentes'` en `finops_log`.
+
+    Idempotencia doble: la segunda llamada devuelve el cierre cacheado y, aunque se borre el
+    `.cierre.json` para forzar el recalculo, el candado `finops_claves` impide duplicar la fila.
+    """
+    _panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    base = tmp_path / "ecosistema.db"
+    monkeypatch.setenv("ECOSISTEMA_DB_FINOPS", str(base))
+    init_db(base)
+    salida.write_text(_FIXTURE_REAL.read_text(encoding="utf-8"), encoding="utf-8")
+
+    cierre = delegacion.cerrar_despacho(salida)
+
+    assert cierre["estado"] == "completado"
+    assert cierre["clave"] == clave
+    assert cierre["totalCost"] == pytest.approx(0.05218)
+    filas = _filas_finops(base)
+    assert len(filas) == 1
+    sistema, agente, modelo, tokens_in, tokens_out, costo = filas[0]
+    assert sistema == "agentes"
+    assert agente == "consulta-genealogia"
+    assert modelo == _MODELO_GENEALOGIA  # el modelo REAL del cierre, no el declarado
+    assert (tokens_in, tokens_out) == (2744258, 16436)
+    assert costo == pytest.approx(0.05218)
+
+    # Cerrar otra vez (cacheado) no escribe nada nuevo.
+    assert delegacion.cerrar_despacho(salida)["estado"] == "completado"
+    assert len(_filas_finops(base)) == 1
+
+    # Y forzando el recalculo, el candado por `clave` sigue dejando una sola fila.
+    salida.with_name(salida.name.replace(".out.json", ".cierre.json")).unlink()
+    assert delegacion.cerrar_despacho(salida)["estado"] == "completado"
+    assert len(_filas_finops(base)) == 1
 
 
 def test_monitor_devuelve_detenido_por_tope_cuando_hay_marcador(monkeypatch, tmp_path):

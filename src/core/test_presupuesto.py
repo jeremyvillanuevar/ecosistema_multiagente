@@ -15,6 +15,7 @@ from src.core.presupuesto import (
     costo_acumulado,
     detener_por_iteraciones,
     detener_proceso,
+    formatear_reporte,
     gasto_flujo,
     reporte,
     verificar_presupuesto,
@@ -433,6 +434,52 @@ def test_reporte_concilia_las_dos_fuentes_con_totales(tmp_path):
     assert set(datos["filas"][0]) == {"fecha_lima", "fuente", "sistema", "sesion", "rol", "modelo", "costo_usd"}
     # Las lineas del ledger sin `sesion: "raiz"` son despachos; finops_log es su propio grupo.
     assert datos["totales"]["por_sesion"] == {"despacho": 0.03, "finops_log": 0.08}
+
+
+def test_reporte_no_cuenta_dos_veces_las_filas_de_agentes(tmp_path):
+    """C3 (H-6): las filas `sistema='agentes'` son el MISMO dinero que el ledger.
+
+    La invariante se fija dos veces: con la fila espejo el total es 0,52 (no 0,54) y sin ella el
+    total es exactamente el mismo.
+    """
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(
+        json.dumps(
+            {
+                "clave": "a", "ts": _TS_LIMA_14, "estado": "completado",
+                "agent_id": "programador", "modelo_cline": "cohere/x", "totalCost": 0.02,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    db_con_espejo = tmp_path / "con_espejo.db"
+    _crear_db(
+        db_con_espejo,
+        [
+            ("2026-12-14T10:00:00-05:00", "agentes", "programador", "cohere/x", 0.02),
+            ("2026-12-14T11:00:00-05:00", "radar", "curador", "cohere/x", 0.50),
+        ],
+    )
+    db_sin_espejo = tmp_path / "sin_espejo.db"
+    _crear_db(db_sin_espejo, [("2026-12-14T11:00:00-05:00", "radar", "curador", "cohere/x", 0.50)])
+
+    con_espejo = reporte(ledger, db_con_espejo)
+    sin_espejo = reporte(ledger, db_sin_espejo)
+
+    assert con_espejo["totales"]["general"] == pytest.approx(0.52)
+    assert con_espejo["totales"]["por_fuente"] == {"agentes": 0.02, "finops_log": 0.5}
+    assert con_espejo["db"]["filas_agentes_excluidas"] == 1
+    assert con_espejo["n_filas"] == 2  # la fila de agentes no entra en las filas del reporte
+
+    # Invariante explicita: el espejo NO cambia el total.
+    assert sin_espejo["totales"]["general"] == con_espejo["totales"]["general"]
+    assert sin_espejo["db"]["filas_agentes_excluidas"] == 0
+
+    # La nota del texto lo dice sin alterar el resto del formato.
+    texto = formatear_reporte(con_espejo)
+    assert "ya contadas en el ledger de agentes: 1 (no se suman)" in texto
+    assert "total: US$ 0.520000" in texto
 
 
 def test_reporte_filtra_por_fechas_y_sobrevive_sin_base(tmp_path):
