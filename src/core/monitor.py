@@ -23,9 +23,10 @@ from pathlib import Path
 from src.core import presupuesto
 from src.core.cierre import _resultado_detenido, _tope_y_pid_de_meta, cerrar_despacho
 from src.core.cortacircuito import entorno_hijo
-from src.core.eventos import _tag_desde_ruta, buscar_evento_done
+from src.core.eventos import _tag_desde_ruta, buscar_evento_done, buscar_run_result
 from src.core.ledger import ESTADOS_COMPLETADOS
 from src.core.logging_config import get_logger
+from src.core.qa_verificador import redactar_linea
 
 logger = get_logger("Delegacion")
 
@@ -150,6 +151,35 @@ def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=N
 # eso la recomendacion operativa es quedarse por debajo de ese corte; 1200 s es el techo duro.
 MAX_ESPERA_MONITOR = 1200
 
+# Texto final del hijo en el compacto (encargo 32): la raiz gastaba una iteracion extra leyendo
+# el log con `Get-Content -Tail 40` despues de un `--monitor --compacto` que ya decia `completado`.
+# El compacto trae ahora `respuesta`, acotada para no romper la linea JSON barata: 1200 caracteres
+# con marca de truncado y redactada con `qa_verificador.redactar_linea` (cero claves en el chat).
+MAX_RESPUESTA_COMPACTA = 1200
+_MARCA_TRUNCADO = "…[truncado]"
+
+
+def _respuesta_final(ruta_salida):
+    """Texto final del hijo, acotado y redactado, o None si no hay texto.
+
+    Fuente fiable: el `text` del ULTIMO `run_result` (cierre del proceso, lo que el hijo entrego
+    de verdad); si esa salida antigua no trae `text`, se usa el `texto` del evento `done`
+    (`buscar_evento_done` ya prioriza `done` y cae al `run_result` como respaldo).
+    Se recorta a `MAX_RESPUESTA_COMPACTA` caracteres (con `_MARCA_TRUNCADO`) y se pasa por
+    `redactar_linea` para que ningun token/clave acabe en la linea del monitor.
+    """
+    run_result = buscar_run_result(ruta_salida)
+    texto = run_result.get("text") if isinstance(run_result, dict) else None
+    if not texto:
+        evento = buscar_evento_done(ruta_salida)
+        texto = (evento or {}).get("texto")
+    texto = (texto or "").strip()
+    if not texto:
+        return None
+    if len(texto) > MAX_RESPUESTA_COMPACTA:
+        texto = texto[:MAX_RESPUESTA_COMPACTA] + _MARCA_TRUNCADO
+    return redactar_linea(texto)
+
 
 def _max_espera_valida(valor):
     """`--max-espera` del monitor: segundos en 0..MAX_ESPERA_MONITOR (tipo de argparse).
@@ -259,6 +289,12 @@ def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, 
       salida (para volver a vigilar) y, si el despacho cerro, `cierre` (estado del cierre) y
       `procedencia`.
 
+    Encargo 32: si el hijo YA CERRO (evento `done` o cierre escrito), la linea incluye ademas
+    `respuesta` = su texto final (ver `_respuesta_final`: ultimo `run_result.text`, respaldo
+    `done.text`), truncado a `MAX_RESPUESTA_COMPACTA` caracteres con marca y redactado con
+    `redactar_linea`. Asi la raiz no gasta una iteracion extra leyendo el log. Sin hijo cerrado
+    no hay `respuesta`.
+
     `dormir`/`reloj` son inyectables para que las pruebas sean hermeticas. El modo sin
     `--compacto` de `--monitor` no cambia.
     """
@@ -278,7 +314,7 @@ def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, 
     if costo <= 0:
         # Hijo matado antes de emitir `usage`: el costo real queda en el marcador/cierre.
         costo = float(cierre.get("costo_usd") or cierre.get("totalCost") or 0.0)
-    return {
+    resumen = {
         "estado": resultado.get("estado"),
         "completado": bool(resultado.get("completado")),
         "clave": resultado.get("clave"),
@@ -289,3 +325,9 @@ def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, 
         "cierre": cierre.get("estado"),
         "procedencia": cierre.get("procedencia"),
     }
+    # Encargo 32: el hijo ya cerro (done o cierre escrito) => la linea trae su texto final.
+    if resultado.get("evento") is not None or resultado.get("cierre") is not None:
+        respuesta = _respuesta_final(ruta_salida)
+        if respuesta:
+            resumen["respuesta"] = respuesta
+    return resumen
