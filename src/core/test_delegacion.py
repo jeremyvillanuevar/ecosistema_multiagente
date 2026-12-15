@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import delegacion
+from src.core import delegacion, presupuesto
 from src.core.delegacion import (
     DelegacionBloqueadaError,
     buscar_evento_done,
@@ -20,16 +20,12 @@ from src.core.delegacion import (
 )
 
 
-class _ProcFalso:
-    """Proceso falso para probar el despacho sin lanzar cline-cli real."""
-
-    returncode = 0
-    stdout = ""
-    stderr = ""
-
-
 class _PopenFalso:
-    """Proceso falso (Popen) para probar el modo detach sin lanzar cline-cli real."""
+    """Proceso falso (Popen) para probar el despacho sin lanzar cline-cli real.
+
+    Sirve al modo `--detach` y al sincrono (S2.21: el sincrono tambien vigila el costo, por lo
+    que ya no usa `subprocess.run`). `expira=True` simula un hijo que no termina en la ventana.
+    """
 
     def __init__(self, returncode=0, expira=False):
         self.pid = 4242
@@ -170,7 +166,7 @@ def test_idempotencia_omite_despacho_repetido(monkeypatch, tmp_path):
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     primero = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert primero.get("omitido") is not True
@@ -201,7 +197,7 @@ def test_idempotencia_expira_por_ttl(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert resultado.get("omitido") is not True  # TTL expirado => se vuelve a despachar
@@ -219,16 +215,13 @@ def test_idempotencia_no_envenena_tras_despacho_fallido(monkeypatch, tmp_path):
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
 
-    class _ProcFallo(_ProcFalso):
-        returncode = 1
-
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFallo())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=1))
     fallo = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert fallo["returncode"] == 1
     assert not panel.exists()  # un despacho fallido no se registra
 
     # El reintento NO se omite (no hay entrada "completado").
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
     reintento = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert reintento.get("omitido") is not True
     assert panel.exists()  # ahora si: exito => registrado (dedupe)
@@ -316,7 +309,7 @@ def test_forzar_despacha_aunque_el_ledger_marque_reciente(monkeypatch, tmp_path)
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
     _ledger_reciente(panel)
 
     def no_consultar(*a, **k):
@@ -821,7 +814,7 @@ def test_alias_e_id_del_ssot_comparten_la_clave_de_idempotencia(monkeypatch, tmp
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.run", lambda *a, **k: _ProcFalso())
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol("rol-aula", "misma tarea", dry_run=False)
     assert resultado["agent_id"] == "programador"
@@ -906,3 +899,168 @@ def test_main_devuelve_3_cuando_el_despacho_se_omite(monkeypatch, tmp_path, caps
     assert rc == 3
     assert "AVISO: despacho omitido por idempotencia" in capturado.err
     assert json.loads(capturado.out)["omitido"] is True
+
+
+# --- S2.21 (H-5/H-6): tope de costo EJECUTABLE por despacho y por flujo ---
+
+
+def _usage_de(agent_id, total):
+    """Evento `usage` con la forma real de cline-cli (totalCost acumulado por agentId)."""
+    return json.dumps(
+        {
+            "ts": "t",
+            "type": "agent_event",
+            "event": {"type": "usage", "cost": total, "totalCost": total, "agentId": agent_id},
+        }
+    )
+
+
+def _ledger_con_gasto(panel, flujo, costo):
+    """Ledger con una corrida previa del flujo que ya consumio `costo`."""
+    panel.write_text(
+        json.dumps(
+            {
+                "clave": "previa",
+                "ts": time.time(),
+                "estado": "completado",
+                "flujo": flujo,
+                "agent_id": "programador",
+                "totalCost": costo,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def _preparar_tope(monkeypatch, tmp_path):
+    panel = tmp_path / "ledger.jsonl"
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    return panel
+
+
+def _no_lanzar(*_a, **_k):
+    raise AssertionError("con el presupuesto agotado NO debe lanzarse ningun proceso")
+
+
+def test_flujo_agotado_bloquea_el_despacho_sin_lanzar_nada(monkeypatch, tmp_path):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    _ledger_con_gasto(panel, "flujo-1", 0.05)  # ya gasto el tope del flujo
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _no_lanzar)
+
+    resultado = lanzar_agente_rol(
+        "consulta-genealogia", "consulta", dry_run=False, detach=True, flujo="flujo-1"
+    )
+    assert resultado["bloqueado_por_presupuesto"] is True
+    assert resultado["flujo"] == "flujo-1"
+    assert resultado["completado"] is False
+    assert "flujo-1" in resultado["motivo"]
+
+
+def test_main_devuelve_4_cuando_el_flujo_agoto_el_presupuesto(monkeypatch, tmp_path, capsys):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    _ledger_con_gasto(panel, "flujo-1", 0.05)
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _no_lanzar)
+
+    rc = delegacion._main(["--agent", "programador", "--task", "x", "--flujo", "flujo-1"])
+    capturado = capsys.readouterr()
+    assert rc == 4
+    assert json.loads(capturado.out)["bloqueado_por_presupuesto"] is True
+    assert "bloqueado por presupuesto" in capturado.err
+
+
+def test_tope_efectivo_del_despacho_es_el_saldo_del_flujo(monkeypatch, tmp_path):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    _ledger_con_gasto(panel, "flujo-1", 0.02)  # saldo = 0.05 - 0.02 = 0.03
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
+
+    resultado = lanzar_agente_rol(
+        "consulta-genealogia", "consulta", dry_run=False, detach=True, espera=1, flujo="flujo-1"
+    )
+    salida = Path(resultado["salida"])
+    meta = json.loads(salida.with_name(salida.name.replace(".out.json", ".meta.json")).read_text(encoding="utf-8"))
+    assert meta["tope_usd"] == pytest.approx(0.03)
+    assert meta["flujo"] == "flujo-1"
+
+
+def test_la_linea_lanzada_guarda_el_flujo_y_el_tope(monkeypatch, tmp_path):
+    panel = _preparar_tope(monkeypatch, tmp_path)
+    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
+
+    lanzar_agente_rol(
+        "consulta-genealogia", "consulta", dry_run=False, detach=True, espera=0.2,
+        flujo="flujo-1", tope_usd=0.02,
+    )
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "lanzado"
+    assert linea["flujo"] == "flujo-1"
+    assert linea["tope_usd"] == pytest.approx(0.02)
+
+
+def test_cierre_detenido_por_tope_anota_el_ledger_aunque_no_haya_run_result(monkeypatch, tmp_path):
+    panel, salida, _clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    # El hijo alcanzo a emitir `usage` (0.06 > tope 0.05) y el vigilante dejo el marcador.
+    salida.write_text(_usage_de("agent_x", 0.06) + "\n", encoding="utf-8")
+    presupuesto.detener_por_tope(salida, 4242, 0.06, 0.05, detener=lambda _pid: True)
+
+    cierre = delegacion.cerrar_despacho(salida)
+
+    assert cierre["estado"] == "detenido_por_tope"
+    assert cierre["verificado"] is False
+    assert cierre["totalCost"] == pytest.approx(0.06)
+    assert cierre["costo_usd"] == pytest.approx(0.06)
+    assert cierre["tope_usd"] == pytest.approx(0.05)
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "detenido_por_tope"
+    assert linea["agent_id"] == "consulta-genealogia"
+    assert linea["totalCost"] == pytest.approx(0.06)
+
+    # Idempotente: el cierre queda cacheado y no se vuelve a anotar.
+    n = len(_estados(panel))
+    assert delegacion.cerrar_despacho(salida)["estado"] == "detenido_por_tope"
+    assert len(_estados(panel)) == n
+
+
+def test_monitor_devuelve_detenido_por_tope_cuando_hay_marcador(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_usage_de("agent_x", 0.06) + "\n", encoding="utf-8")
+    presupuesto.detener_por_tope(salida, 4242, 0.06, 0.05, detener=lambda _pid: True)
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+
+    assert res["completado"] is False
+    assert res["estado"] == "detenido_por_tope"
+    assert res["cierre"]["estado"] == "detenido_por_tope"
+    assert res["costo_usd"] == pytest.approx(0.06)
+
+
+def test_monitor_detiene_si_el_costo_supera_el_tope_aunque_no_haya_marcador(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_usage_de("agent_x", 0.06) + "\n", encoding="utf-8")
+    detenidos = []
+    monkeypatch.setattr("src.core.presupuesto.detener_proceso", lambda pid: detenidos.append(pid) or True)
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+
+    assert res["estado"] == "detenido_por_tope"
+    assert detenidos == [4242]
+    assert presupuesto.ruta_marcador(salida).exists()
+
+
+def test_monitor_cierra_completado_si_el_hijo_termina_por_debajo_del_tope(monkeypatch, tmp_path):
+    _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(_usage_de("agent_x", 0.01) + "\n" + _linea_done() + "\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "src.core.presupuesto.detener_proceso",
+        lambda _pid: pytest.fail("no debe detener un despacho que termino dentro del tope"),
+    )
+
+    res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
+
+    assert res["completado"] is True
+    # Sin `run_result` con modelo la procedencia es UNKNOWN: se cierra como no verificado.
+    assert res["estado"] == "completado_no_verificado"
+    assert not presupuesto.ruta_marcador(salida).exists()

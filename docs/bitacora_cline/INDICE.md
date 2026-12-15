@@ -26,4 +26,5 @@ resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se m
 - `22c_banco_evaluacion_falso_timeout.md` — Bitácora — Encargo 22c (S2.18c): la vigilancia se ancla en el `done` del archivo, no en `completado`; `procedencia_rechazada` ya no produce un falso timeout
 - `23_bloque_b_ruteo.md` — Bitácora — Encargo 23 (S2.19): Bloque B del ruteo (H-3): ejemplos de intención en el SSOT, prueba blindada de las 20 consultas reales y fallback visible en `--auto` (20/20, 1 acierto por fallback)
 - `24_procedencia_run_result.md` — Bitácora — Encargo 24 (S2.20): procedencia real del modelo desde `run_result.model` (fin del `UNKNOWN`), estado `completado_no_verificado` y corrección de la bitácora 23
+- `24b_tope_costo_finops.md` — Bitácora — Encargo 24b (S2.21): tope de costo ejecutable por despacho y por flujo (vigilante, `detenido_por_tope`) y reporte FinOps unificado de agentes + `finops_log`
 

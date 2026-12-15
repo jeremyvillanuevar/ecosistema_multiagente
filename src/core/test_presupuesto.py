@@ -1,0 +1,401 @@
+"""Pruebas hermeticas del tope de costo y del reporte FinOps (S2.21, H-5/H-6).
+
+Sin red y sin procesos reales: `detener`/`ejecutar`/`pid_vivo`/`dormir`/`reloj` se inyectan y
+los archivos viven en `tmp_path`. La base `finops_log` de prueba es un SQLite temporal.
+"""
+
+import json
+import sqlite3
+
+import pytest
+
+from src.core import presupuesto
+from src.core.presupuesto import (
+    PresupuestoSobrepasadoError,
+    costo_acumulado,
+    detener_proceso,
+    gasto_flujo,
+    reporte,
+    verificar_presupuesto,
+    vigilar,
+)
+
+# ts del ledger: 2026-12-15T02:06:45Z = 2026-12-14 21:06:45 en Lima (UTC-5).
+_TS_LIMA_14 = 1797300405.679
+
+
+def _usage(agent_id, total, ts="t"):
+    """Evento `usage` con la forma REAL de cline-cli (totalCost acumulado por agentId)."""
+    return json.dumps(
+        {
+            "ts": ts,
+            "type": "agent_event",
+            "event": {
+                "type": "usage",
+                "cost": total,
+                "totalCost": total,
+                "agentId": agent_id,
+                "parentAgentId": None,
+            },
+        }
+    )
+
+
+def _run_result(total):
+    return json.dumps(
+        {"ts": "t", "type": "run_result", "finishReason": "completed", "usage": {"totalCost": total}}
+    )
+
+
+def _done():
+    return json.dumps({"ts": "t", "type": "agent_event", "event": {"type": "done", "reason": "completed"}})
+
+
+# --- costo_acumulado ----------------------------------------------------------------------
+
+
+def test_costo_acumulado_usa_el_mayor_por_agente_y_suma_entre_agentes(tmp_path):
+    salida = tmp_path / "deleg_abc.out.json"
+    salida.write_text(
+        "\n".join(
+            [
+                _usage("agent_a", 0.001),
+                _usage("agent_a", 0.002),  # acumulado del MISMO agente: se queda el mayor
+                _usage("agent_b", 0.0005),
+                _run_result(0.0019),  # menor que la suma por agente (0.0025): no manda
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert costo_acumulado(salida) == pytest.approx(0.0025)
+
+
+def test_costo_acumulado_usa_el_run_result_si_es_mayor(tmp_path):
+    salida = tmp_path / "deleg_abc.out.json"
+    salida.write_text(_usage("agent_a", 0.001) + "\n" + _run_result(0.004) + "\n", encoding="utf-8")
+    assert costo_acumulado(salida) == pytest.approx(0.004)
+
+
+def test_costo_acumulado_tolera_lineas_corruptas_y_archivo_ausente(tmp_path):
+    salida = tmp_path / "deleg_abc.out.json"
+    salida.write_text(
+        "{esto no es json\n"
+        + _usage("agent_a", 0.003)
+        + "\n"
+        + '{"type": "agent_event", "event": {"type": "usage"}}\n',
+        encoding="utf-8",
+    )
+    assert costo_acumulado(salida) == pytest.approx(0.003)
+    assert costo_acumulado(tmp_path / "no_existe.json") == 0.0
+
+
+def test_costo_acumulado_sin_eventos_de_uso_es_cero(tmp_path):
+    salida = tmp_path / "deleg_abc.out.json"
+    salida.write_text(_done() + "\n", encoding="utf-8")
+    assert costo_acumulado(salida) == 0.0
+
+
+# --- gasto por flujo y verificacion previa ------------------------------------------------
+
+
+def test_gasto_flujo_suma_solo_su_flujo_y_omite_lo_que_no_tiene_costo(tmp_path):
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(
+        "\n".join(
+            [
+                json.dumps({"clave": "a", "flujo": "X", "estado": "completado", "totalCost": 0.02}),
+                json.dumps({"clave": "b", "flujo": "Y", "estado": "completado", "totalCost": 0.05}),
+                json.dumps({"clave": "c", "flujo": "X", "estado": "lanzado"}),
+                "{linea corrupta",
+                json.dumps({"clave": "d", "flujo": "X", "estado": "completado", "totalCost": 0.01}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert gasto_flujo("X", ledger) == pytest.approx(0.03)
+    assert gasto_flujo("Z", ledger) == 0.0
+    assert gasto_flujo("X", tmp_path / "no_existe.jsonl") == 0.0
+    assert gasto_flujo(None, ledger) == 0.0
+
+
+def test_verificar_presupuesto_devuelve_saldo_y_falla_al_alcanzar_el_tope(tmp_path):
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(json.dumps({"flujo": "X", "totalCost": 0.02}) + "\n", encoding="utf-8")
+    assert verificar_presupuesto("X", 0.05, ledger) == pytest.approx(0.03)
+
+    ledger.write_text(json.dumps({"flujo": "X", "totalCost": 0.05}) + "\n", encoding="utf-8")
+    with pytest.raises(PresupuestoSobrepasadoError):
+        verificar_presupuesto("X", 0.05, ledger)
+
+
+def test_config_del_tope_es_la_acordada():
+    assert presupuesto.tope_por_despacho() == pytest.approx(0.05)
+    assert presupuesto.tope_por_flujo() == pytest.approx(0.05)
+    assert presupuesto.intervalo_vigilancia() == pytest.approx(2.0)
+
+
+# --- detener_proceso ----------------------------------------------------------------------
+
+
+def test_detener_proceso_mata_el_arbol_por_lista_y_sin_shell():
+    visto = {}
+
+    class _Proceso:
+        returncode = 0
+
+    def ejecutar(cmd, **kwargs):
+        visto["cmd"] = cmd
+        visto["kwargs"] = kwargs
+        return _Proceso()
+
+    assert detener_proceso(1234, ejecutar=ejecutar) is True
+    assert visto["cmd"] == ["taskkill", "/PID", "1234", "/T", "/F"]
+    assert "shell" not in visto["kwargs"]
+    assert visto["kwargs"]["check"] is False
+
+
+def test_detener_proceso_devuelve_false_si_taskkill_falla():
+    class _Proceso:
+        returncode = 1
+
+    assert detener_proceso(1, ejecutar=lambda *a, **k: _Proceso()) is False
+
+    def revienta(*_a, **_k):
+        raise OSError("taskkill no esta")
+
+    assert detener_proceso(1, ejecutar=revienta) is False
+
+
+# --- vigilar ------------------------------------------------------------------------------
+
+
+def _reloj_manual():
+    estado = {"t": 0.0}
+    return estado, (lambda: estado["t"])
+
+
+def test_vigilar_detiene_una_vez_y_deja_el_marcador(tmp_path):
+    salida = tmp_path / "deleg_1a2b3c4d5e6f.out.json"
+    salida.write_text(_usage("agent_a", 0.01) + "\n", encoding="utf-8")
+    estado, reloj = _reloj_manual()
+    detenidos = []
+
+    def dormir(segundos):
+        estado["t"] += segundos
+        with salida.open("a", encoding="utf-8") as f:  # el JSONL crece por encima del tope
+            f.write(_usage("agent_a", 0.02 * estado["t"]) + "\n")
+
+    resultado = vigilar(
+        salida,
+        4242,
+        0.05,
+        intervalo=1,
+        dormir=dormir,
+        reloj=reloj,
+        pid_vivo=lambda _pid: True,
+        detener=lambda pid: detenidos.append(pid) or True,
+    )
+    assert resultado["estado"] == "detenido_por_tope"
+    assert resultado["detenido_por_tope"] is True
+    assert detenidos == [4242]  # UNA sola vez
+
+    marcador = json.loads((tmp_path / "deleg_1a2b3c4d5e6f.tope.json").read_text(encoding="utf-8"))
+    assert marcador["estado"] == "detenido_por_tope"
+    assert marcador["pid"] == 4242
+    assert marcador["tope_usd"] == pytest.approx(0.05)
+    assert marcador["costo_usd"] > 0.05
+
+    # Idempotente: el marcador ya existe => no se vuelve a matar.
+    segundo = vigilar(
+        salida,
+        4242,
+        0.05,
+        intervalo=1,
+        dormir=dormir,
+        reloj=reloj,
+        pid_vivo=lambda _pid: True,
+        detener=lambda pid: detenidos.append(pid) or True,
+    )
+    assert segundo["estado"] == "detenido_por_tope"
+    assert detenidos == [4242]
+
+
+def test_vigilar_no_detiene_si_termina_por_debajo_del_tope(tmp_path):
+    salida = tmp_path / "deleg_ffeeddccbbaa.out.json"
+    salida.write_text(_usage("agent_a", 0.01) + "\n" + _done() + "\n", encoding="utf-8")
+    detenidos = []
+
+    resultado = vigilar(
+        salida,
+        4242,
+        0.05,
+        intervalo=0.05,
+        dormir=lambda _s: None,
+        reloj=lambda: 0.0,
+        pid_vivo=lambda _pid: True,
+        detener=lambda pid: detenidos.append(pid) or True,
+    )
+    assert resultado["estado"] == "terminado"
+    assert resultado["detenido_por_tope"] is False
+    assert detenidos == []
+    assert not (tmp_path / "deleg_ffeeddccbbaa.tope.json").exists()
+
+
+def test_vigilar_sale_si_el_pid_ya_no_existe(tmp_path):
+    salida = tmp_path / "deleg_0011223344ff.out.json"
+    salida.write_text(_usage("agent_a", 0.01) + "\n", encoding="utf-8")
+    resultado = vigilar(
+        salida,
+        4242,
+        0.05,
+        intervalo=0.05,
+        dormir=lambda _s: None,
+        reloj=lambda: 0.0,
+        pid_vivo=lambda _pid: False,
+        detener=lambda _pid: pytest.fail("no debe detener un proceso muerto"),
+    )
+    assert resultado["estado"] == "terminado"
+
+
+def test_vigilar_respeta_max_segundos(tmp_path):
+    salida = tmp_path / "deleg_aaaabbbbcccc.out.json"
+    salida.write_text(_usage("agent_a", 0.01) + "\n", encoding="utf-8")
+    estado, reloj = _reloj_manual()
+
+    def dormir(segundos):
+        estado["t"] += segundos
+
+    resultado = vigilar(
+        salida,
+        4242,
+        0.05,
+        intervalo=1,
+        max_segundos=2,
+        dormir=dormir,
+        reloj=reloj,
+        pid_vivo=lambda _pid: True,
+        detener=lambda _pid: pytest.fail("no debe detener: esta por debajo del tope"),
+    )
+    assert resultado["estado"] == "en_curso"
+    assert resultado["segundos_esperados"] == pytest.approx(2.0)
+
+
+# --- reporte FinOps unificado --------------------------------------------------------------
+
+
+def _crear_db(ruta, filas):
+    """SQLite temporal con la MISMA tabla `finops_log` de `src/core/init_db.py`."""
+    conexion = sqlite3.connect(ruta)
+    conexion.execute(
+        "CREATE TABLE finops_log (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp_lima TEXT NOT NULL, "
+        "sistema TEXT NOT NULL, agente TEXT NOT NULL, modelo TEXT NOT NULL, tokens_in INTEGER DEFAULT 0, "
+        "tokens_out INTEGER DEFAULT 0, costo_usd REAL DEFAULT 0.0)"
+    )
+    conexion.executemany(
+        "INSERT INTO finops_log (timestamp_lima, sistema, agente, modelo, costo_usd) VALUES (?, ?, ?, ?, ?)",
+        filas,
+    )
+    conexion.commit()
+    conexion.close()
+
+
+def _ledger_demo(tmp_path):
+    """Ledger con dos cierres con costo, uno sin costo, uno en vuelo y una linea corrupta."""
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "clave": "a", "ts": _TS_LIMA_14, "estado": "completado",
+                        "agent_id": "programador", "modelo_cline": "cohere/x", "totalCost": 0.02,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "clave": "b", "ts": _TS_LIMA_14, "estado": "completado_no_verificado",
+                        "agent_id": "documentador", "modelo_declarado": "gemini/y", "totalCost": 0.01,
+                    }
+                ),
+                json.dumps({"clave": "c", "ts": _TS_LIMA_14, "estado": "fallido", "agent_id": "programador"}),
+                json.dumps({"clave": "d", "ts": _TS_LIMA_14, "estado": "lanzado", "agent_id": "programador"}),
+                "{corrupta",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return ledger
+
+
+def test_reporte_concilia_las_dos_fuentes_con_totales(tmp_path):
+    ledger = _ledger_demo(tmp_path)
+    db = tmp_path / "ecosistema.db"
+    _crear_db(
+        db,
+        [
+            ("2026-12-14T10:00:00-05:00", "radar", "curador", "cohere/x", 0.03),
+            ("2026-12-14T11:00:00-05:00", "genealogia", "AgenteTranscriptor", "gpt-4o", 0.05),
+        ],
+    )
+
+    datos = reporte(ledger, db)
+
+    assert datos["db"]["disponible"] is True
+    assert datos["n_filas"] == 4
+    assert datos["sin_costo_registrado"] == 1  # el cierre fallido; el "lanzado" no cuenta
+    assert datos["totales"]["por_fuente"] == {"agentes": 0.03, "finops_log": 0.08}
+    assert datos["totales"]["por_dia"] == {"2026-12-14": 0.11}
+    assert datos["totales"]["por_rol"] == {
+        "AgenteTranscriptor": 0.05,
+        "curador": 0.03,
+        "documentador": 0.01,
+        "programador": 0.02,
+    }
+    assert datos["totales"]["por_modelo"] == {"cohere/x": 0.05, "gemini/y": 0.01, "gpt-4o": 0.05}
+    assert datos["totales"]["general"] == pytest.approx(0.11)
+    assert set(datos["filas"][0]) == {"fecha_lima", "fuente", "sistema", "rol", "modelo", "costo_usd"}
+
+
+def test_reporte_filtra_por_fechas_y_sobrevive_sin_base(tmp_path):
+    ledger = _ledger_demo(tmp_path)
+    datos = reporte(ledger, tmp_path / "no_existe.db", desde="2026-12-14", hasta="2026-12-14")
+    assert datos["db"]["disponible"] is False
+    assert "no existe" in datos["db"]["motivo"]
+    assert datos["n_filas"] == 2  # solo las lineas del ledger (la base no esta)
+    assert datos["totales"]["por_fuente"] == {"agentes": 0.03}
+
+    vacio = reporte(ledger, tmp_path / "no_existe.db", desde="2026-12-15")
+    assert vacio["n_filas"] == 0
+    assert vacio["totales"]["general"] == 0.0
+
+
+def test_reporte_con_base_sin_tabla_finops_no_falla(tmp_path):
+    db = tmp_path / "vacia.db"
+    conexion = sqlite3.connect(db)
+    conexion.execute("CREATE TABLE otra (x INTEGER)")
+    conexion.commit()
+    conexion.close()
+
+    datos = reporte(_ledger_demo(tmp_path), db)
+    assert datos["db"]["disponible"] is False
+    assert "finops_log" in datos["db"]["motivo"]
+    assert datos["totales"]["por_fuente"] == {"agentes": 0.03}
+
+
+def test_cli_reporte_json_y_tabla(tmp_path, capsys):
+    ledger = _ledger_demo(tmp_path)
+    db = tmp_path / "ecosistema.db"
+    _crear_db(db, [("2026-12-14T10:00:00-05:00", "radar", "curador", "cohere/x", 0.03)])
+
+    assert presupuesto._main(["reporte", "--ledger", str(ledger), "--db", str(db), "--json"]) == 0
+    datos = json.loads(capsys.readouterr().out)
+    assert datos["totales"]["general"] == pytest.approx(0.06)
+
+    assert presupuesto._main(["reporte", "--ledger", str(ledger), "--db", str(tmp_path / "no.db")]) == 0
+    salida = capsys.readouterr().out
+    assert "Reporte FinOps unificado" in salida
+    assert "NO disponible" in salida
+    assert "Por fuente" in salida

@@ -1,0 +1,6 @@
+{
+    "_comentario": "Tope de costo EJECUTABLE de la capa de agentes (S2.21, H-5/H-6). Sin secretos. cline-cli 3.0.76 no tiene flag de tope: el tope se hace cumplir desde fuera leyendo totalCost de la salida del hijo y deteniendo el proceso. tope_usd_por_despacho es el valor por defecto de --tope-usd; tope_usd_por_flujo es el tope acumulado de un flujo (--flujo) y bloquea el despacho antes de lanzar si ya se gasto; intervalo_vigilancia_s es el sondeo del vigilante (el tope puede pasarse por el costo de una iteracion entre dos sondeos).",
+    "tope_usd_por_despacho": 0.05,
+    "tope_usd_por_flujo": 0.05,
+    "intervalo_vigilancia_s": 2
+}
