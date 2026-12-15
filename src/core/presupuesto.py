@@ -47,12 +47,17 @@ _DB_DEFAULT = _ROOT / "shared" / "db" / "ecosistema.db"
 _LIMA = timezone(timedelta(hours=-5))
 
 _TOPE_DESPACHO_DEFAULT = 0.05
-_TOPE_FLUJO_DEFAULT = 0.05
+# Tope acumulado de un FLUJO (encargo 27): 0.20 = varias corridas de un mismo flujo (una sesion
+# raiz + el salto al programador) sin que el tope por despacho se coma el presupuesto del flujo.
+_TOPE_FLUJO_DEFAULT = 0.20
 _INTERVALO_DEFAULT = 2.0
 # Limite de iteraciones por despacho (encargo 26). Antes el freno era una frase en las reglas
 # ("~25 iteraciones") que el LLM podia ignorar; ahora se cuenta y se hace cumplir igual que el
 # costo. `<= 0` en la config o en el flag DESACTIVA el freno.
 _MAX_ITERACIONES_DEFAULT = 40
+# Clave del bloque de topes por rol (encargo 27): `por_rol.<rol>` y, si el rol no tiene entrada,
+# `por_rol._otros`; si tampoco hay `_otros`, el valor global de arriba.
+_CLAVE_OTROS = "_otros"
 
 _ESTADO_DETENIDO = "detenido_por_tope"
 _ESTADO_DETENIDO_ITER = "detenido_por_iteraciones"
@@ -84,9 +89,32 @@ def _numero(valor, defecto: float) -> float:
         return defecto
 
 
-def tope_por_despacho(config=None) -> float:
-    """Tope por defecto de UN despacho (`--tope-usd` lo sobreescribe)."""
+def _entrada_por_rol(rol, cfg: dict) -> dict:
+    """Entrada `por_rol` del rol: `por_rol.<rol>` -> `por_rol._otros` -> {} (sin bloque).
+
+    `rol` debe ser el id del SSOT (`delegacion.normalizar_rol` traduce los alias legados antes
+    de llamar aqui). Un rol desconocido o ausente del bloque cae a `_otros`, nunca a un valor
+    inventado: si tampoco hay `_otros`, se usan los valores globales de la config.
+    """
+    por_rol = cfg.get("por_rol")
+    if not isinstance(por_rol, dict):
+        return {}
+    entrada = por_rol.get(rol) if isinstance(rol, str) else None
+    if not isinstance(entrada, dict):
+        entrada = por_rol.get(_CLAVE_OTROS)
+    return entrada if isinstance(entrada, dict) else {}
+
+
+def tope_por_despacho(rol=None, config=None) -> float:
+    """Tope por defecto de UN despacho del rol (`--tope-usd` lo sobreescribe).
+
+    Resolucion (encargo 27): `por_rol.<rol>.tope_usd` -> `por_rol._otros.tope_usd` ->
+    `tope_usd_por_despacho` -> defecto del codigo. `rol=None` resuelve por `_otros`.
+    """
     cfg = cargar_config() if config is None else config
+    entrada = _entrada_por_rol(rol, cfg)
+    if "tope_usd" in entrada:
+        return _numero(entrada["tope_usd"], _TOPE_DESPACHO_DEFAULT)
     return _numero(cfg.get("tope_usd_por_despacho"), _TOPE_DESPACHO_DEFAULT)
 
 
@@ -102,10 +130,18 @@ def intervalo_vigilancia(config=None) -> float:
     return max(0.05, _numero(cfg.get("intervalo_vigilancia_s"), _INTERVALO_DEFAULT))
 
 
-def max_iteraciones(config=None) -> int:
-    """Iteraciones maximas por despacho (`--max-iteraciones` lo sobreescribe; `<= 0` no frena)."""
+def max_iteraciones(rol=None, config=None) -> int:
+    """Iteraciones maximas por despacho del rol (`--max-iteraciones` lo sobreescribe; `<= 0` no frena).
+
+    Resolucion (encargo 27): `por_rol.<rol>.max_iteraciones` -> `por_rol._otros.max_iteraciones`
+    -> `max_iteraciones_por_despacho` -> defecto del codigo. `rol=None` resuelve por `_otros`.
+    """
     cfg = cargar_config() if config is None else config
+    entrada = _entrada_por_rol(rol, cfg)
+    if "max_iteraciones" in entrada:
+        return int(_numero(entrada["max_iteraciones"], _MAX_ITERACIONES_DEFAULT))
     return int(_numero(cfg.get("max_iteraciones_por_despacho"), _MAX_ITERACIONES_DEFAULT))
+
 
 
 # --- Lectura tolerante de JSONL -----------------------------------------------------------

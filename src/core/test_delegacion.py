@@ -948,7 +948,7 @@ def _no_lanzar(*_a, **_k):
 
 def test_flujo_agotado_bloquea_el_despacho_sin_lanzar_nada(monkeypatch, tmp_path):
     panel = _preparar_tope(monkeypatch, tmp_path)
-    _ledger_con_gasto(panel, "flujo-1", 0.05)  # ya gasto el tope del flujo
+    _ledger_con_gasto(panel, "flujo-1", 0.20)  # ya gasto el tope del flujo (0.20)
     monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _no_lanzar)
 
     resultado = lanzar_agente_rol(
@@ -962,7 +962,7 @@ def test_flujo_agotado_bloquea_el_despacho_sin_lanzar_nada(monkeypatch, tmp_path
 
 def test_main_devuelve_4_cuando_el_flujo_agoto_el_presupuesto(monkeypatch, tmp_path, capsys):
     panel = _preparar_tope(monkeypatch, tmp_path)
-    _ledger_con_gasto(panel, "flujo-1", 0.05)
+    _ledger_con_gasto(panel, "flujo-1", 0.20)
     monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _no_lanzar)
 
     rc = delegacion._main(["--agent", "programador", "--task", "x", "--flujo", "flujo-1"])
@@ -974,15 +974,16 @@ def test_main_devuelve_4_cuando_el_flujo_agoto_el_presupuesto(monkeypatch, tmp_p
 
 def test_tope_efectivo_del_despacho_es_el_saldo_del_flujo(monkeypatch, tmp_path):
     panel = _preparar_tope(monkeypatch, tmp_path)
-    _ledger_con_gasto(panel, "flujo-1", 0.02)  # saldo = 0.05 - 0.02 = 0.03
+    # Flujo con 0.20 de tope y 0.10 ya gastado => saldo 0.10, menor que el tope del rol (0.12).
+    _ledger_con_gasto(panel, "flujo-1", 0.10)
     monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol(
-        "consulta-genealogia", "consulta", dry_run=False, detach=True, espera=1, flujo="flujo-1"
+        "programador", "consulta", dry_run=False, detach=True, espera=1, flujo="flujo-1"
     )
     salida = Path(resultado["salida"])
     meta = json.loads(salida.with_name(salida.name.replace(".out.json", ".meta.json")).read_text(encoding="utf-8"))
-    assert meta["tope_usd"] == pytest.approx(0.03)
+    assert meta["tope_usd"] == pytest.approx(0.10)
     assert meta["flujo"] == "flujo-1"
 
 
@@ -1209,7 +1210,9 @@ def test_esperar_hijo_detiene_por_iteraciones_y_devuelve_entero(monkeypatch, tmp
 
 
 def test_dry_run_informa_el_limite_de_iteraciones():
-    assert lanzar_agente_rol("programador", "x", dry_run=True)["max_iteraciones"] == 40
+    # Encargo 27: el defecto sale del bloque por_rol (programador 0.12/120).
+    assert lanzar_agente_rol("programador", "x", dry_run=True)["max_iteraciones"] == 120
+    assert lanzar_agente_rol("programador", "x", dry_run=True)["tope_usd"] == pytest.approx(0.12)
     assert lanzar_agente_rol("programador", "x", dry_run=True, max_iteraciones=7)["max_iteraciones"] == 7
     # `<= 0` desactiva el freno: no se pasa limite (None) al despacho.
     assert lanzar_agente_rol("programador", "x", dry_run=True, max_iteraciones=0)["max_iteraciones"] is None
@@ -1237,7 +1240,7 @@ def test_main_acepta_max_iteraciones_y_tope_flujo(monkeypatch, tmp_path, capsys)
 
 def test_flujo_agotado_no_llama_al_despacho(monkeypatch, tmp_path):
     panel = _preparar_tope(monkeypatch, tmp_path)
-    _ledger_con_gasto(panel, "f", 0.06)  # config: tope del flujo 0.05 => agotado
+    _ledger_con_gasto(panel, "f", 0.20)  # config: tope del flujo 0.20 => agotado
 
     monkeypatch.setattr(
         "src.core.delegacion._despachar_en_segundo_plano",
@@ -1247,7 +1250,7 @@ def test_flujo_agotado_no_llama_al_despacho(monkeypatch, tmp_path):
     resultado = lanzar_agente_rol("programador", "x", flujo="f", detach=True)
 
     assert resultado["bloqueado_por_presupuesto"] is True
-    assert resultado["tope_usd"] == pytest.approx(0.05)
+    assert resultado["tope_usd"] == pytest.approx(0.20)
 
 
 def test_tope_flujo_por_parametro_desbloquea_y_usa_el_saldo(monkeypatch, tmp_path):
@@ -1266,8 +1269,131 @@ def test_tope_flujo_por_parametro_desbloquea_y_usa_el_saldo(monkeypatch, tmp_pat
 
     assert resultado.get("bloqueado_por_presupuesto") is None
     assert resultado["completado"] is True
-    # Tope efectivo del despacho = min(tope_usd_por_despacho 0.05, saldo 0.04)
+    # Tope efectivo del despacho = min(tope del rol 0.12, saldo 0.04)
     assert resultado["tope_usd"] == pytest.approx(0.04)
     assert resultado["tope_flujo_usd"] == pytest.approx(0.10)
     assert llamadas["kwargs"]["tope_usd"] == pytest.approx(0.04)
+
+
+# --- Encargo 27: procedencia de despachos CORTADOS (tope / iteraciones) ---------------------
+
+
+def _restaurar_procedencia_real(monkeypatch, tmp_path):
+    """Devuelve `registrar_procedencia` a la real y la redirige a un JSONL de `tmp_path`."""
+    from src.core import gate_modelos
+
+    provenance = tmp_path / "prov.jsonl"
+    monkeypatch.setattr("src.core.gate_modelos._LOG_PROCEDENCIA", provenance)
+    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", gate_modelos.registrar_procedencia)
+    return provenance
+
+
+def test_cierre_por_tope_sin_modelo_es_no_verificado_por_corte(monkeypatch, tmp_path):
+    panel, salida, _clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    provenance = _restaurar_procedencia_real(monkeypatch, tmp_path)
+    # El hijo alcanzo a emitir `usage` y el vigilante dejo el marcador, pero NUNCA emitio su
+    # `run_result`: no hay ninguna fuente con el modelo.
+    salida.write_text(_usage_de("agent_x", 0.06) + "\n", encoding="utf-8")
+    presupuesto.detener_por_tope(salida, 4242, 0.06, 0.05, detener=lambda _pid: True)
+
+    cierre = delegacion.cerrar_despacho(salida)
+
+    assert cierre["estado"] == "detenido_por_tope"
+    assert cierre["procedencia"] == "no_verificado_por_corte"
+    assert cierre["procedencia"] != "UNKNOWN"  # el UNKNOWN generico es de un despacho que termino
+    assert cierre["modelo_cline"] is None
+    assert cierre["provider_cline"] is None
+    assert cierre["modelo_declarado"] == _MODELO_GENEALOGIA  # el del SSOT
+    assert cierre["verificado"] is False
+    linea = _ultima_linea(panel)
+    assert linea["estado"] == "detenido_por_tope"
+    assert linea["procedencia"] == "no_verificado_por_corte"
+    assert linea["verificado"] is False
+    # Y queda distinguible en model_provenance.jsonl (veredicto y origen propios del corte).
+    registro = json.loads(provenance.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert registro["veredicto"] == "no_verificado_por_corte"
+    assert registro["origen"] == "corte"
+    assert registro["ok"] is False
+
+
+def test_cierre_por_iteraciones_sin_modelo_es_no_verificado_por_corte(monkeypatch, tmp_path):
+    panel, salida, _clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    provenance = _restaurar_procedencia_real(monkeypatch, tmp_path)
+    salida.write_text(
+        _usage_de("agent_x", 0.02) + "\n" + "\n".join(_linea_iteracion(n) for n in range(1, 4)) + "\n",
+        encoding="utf-8",
+    )
+    presupuesto.detener_por_iteraciones(salida, 4242, 3, 2, detener=lambda _pid: True)
+
+    cierre = delegacion.cerrar_despacho(salida)
+
+    assert cierre["estado"] == "detenido_por_iteraciones"
+    assert cierre["procedencia"] == "no_verificado_por_corte"
+    assert cierre["modelo_cline"] is None
+    assert cierre["modelo_declarado"] == _MODELO_GENEALOGIA
+    assert cierre["verificado"] is False
+    assert _ultima_linea(panel)["procedencia"] == "no_verificado_por_corte"
+    registro = json.loads(provenance.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert registro["veredicto"] == "no_verificado_por_corte"
+
+
+def test_cierre_por_tope_con_run_result_aplica_el_veredicto_normal(monkeypatch, tmp_path):
+    # Si el modelo SI llego (un run_result alcanzo a escribirse), se aplica la logica de la tarea 24.
+    _panel, salida, _clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    salida.write_text(
+        _usage_de("agent_x", 0.06) + "\n" + _linea_run_result(modelo=(_MODELO_GENEALOGIA, "openrouter")) + "\n",
+        encoding="utf-8",
+    )
+    presupuesto.detener_por_tope(salida, 4242, 0.06, 0.05, detener=lambda _pid: True)
+
+    cierre = delegacion.cerrar_despacho(salida)
+
+    assert cierre["estado"] == "detenido_por_tope"
+    assert cierre["procedencia"] == "MATCH"
+    assert cierre["modelo_cline"] == _MODELO_GENEALOGIA
+    assert cierre["verificado"] is False  # un corte nunca se presenta como verificado
+
+
+# --- Encargo 27: monitor de espera larga ---------------------------------------------------
+
+
+def test_monitor_acepta_una_espera_de_hasta_1200_segundos(tmp_path, capsys):
+    assert delegacion.MAX_ESPERA_MONITOR == 1200
+    ruta = tmp_path / "deleg_larga.out.json"
+    ruta.write_text(_linea_done(texto="listo") + "\n", encoding="utf-8")
+    rc = delegacion._main(["--monitor", str(ruta), "--max-espera", "1200"])
+    salida = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert salida["completado"] is True  # sale en cuanto ve el `done`, no espera los 1200 s
+
+
+def test_monitor_rechaza_una_espera_de_mas_de_1200_segundos(tmp_path):
+    with pytest.raises(SystemExit):
+        delegacion._main(["--monitor", str(tmp_path / "deleg_x.out.json"), "--max-espera", "1201"])
+
+
+def test_monitor_de_espera_larga_usa_el_reloj_inyectado(tmp_path):
+    # La espera ocurre DENTRO de Python (una sola llamada): el reloj inyectado demuestra que no
+    # hay espera real ni comandos de shell repetidos.
+    ruta = tmp_path / "deleg_larga2.out.json"
+    ruta.write_text(
+        json.dumps({"type": "agent_event", "event": {"type": "iteration_start"}}) + "\n",
+        encoding="utf-8",
+    )
+    estado = {"t": 0.0}
+
+    def reloj():
+        return estado["t"]
+
+    def dormir(segundos):
+        estado["t"] += segundos
+
+    resultado = monitorizar_salida(
+        ruta, max_espera=900, intervalo=30.0, dormir=dormir, reloj=reloj
+    )
+    assert resultado["completado"] is False
+    assert resultado["estado"] == "en_curso"
+    assert resultado["segundos_esperados"] == pytest.approx(900.0)
+    assert estado["t"] == pytest.approx(900.0)  # el reloj lo movio el sondeo, no una espera real
+
 

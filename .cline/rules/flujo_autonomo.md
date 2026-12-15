@@ -19,7 +19,7 @@ cortacircuito lo bloquea fail-closed). `MAX_DEPTH` no cambia: sigue valiendo 1.
   1. **no explores el repo**: lee solo el encargo;
   2. despacha **un** salto: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 20`;
   3. vigila con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --max-espera 25` hasta `"completado": true`
-     (no relances el despacho; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.03);
+     (no relances el despacho; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.08);
   4. **verifica** antes de subir: `git log origin/semana2..HEAD` y `git diff --name-only origin/semana2..HEAD` contra la lista
      «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy (si el programador no
      pudo correrla, córrela tú **una** vez; si Nexo/Jeremy lo indican en el encargo, la revisión de agy se omite y se anota);
@@ -29,6 +29,27 @@ cortacircuito lo bloquea fail-closed). `MAX_DEPTH` no cambia: sigue valiendo 1.
   completo, incluido el push con `scripts\push_semana2.ps1`.
 - Nunca subas `MAX_DEPTH` ni fijes `ECOSISTEMA_DELEGATION_DEPTH`. Ignora solo la regla de enrutamiento de `.clinerules`; el resto sigue vigente.
 - **Documentos:** lee primero `INDICE.md` (raíz) para ubicar documentos; todo `.md` nuevo lleva ficha (ver `docs/CONVENCION_DOCUMENTOS.md`) y se corre `python -m src.core.gen_indice_docs` antes del commit; `--check` lo exige el CI y el push.
+
+## Sesión raíz (topología A)
+
+La raíz de la topología A (`arquitecto-ecosistema` a profundidad 0) se lanza con el **lanzador
+oficial**, no con scripts temporales:
+
+```powershell
+& .venv\Scripts\python.exe -m src.core.sesion_raiz --rol arquitecto-ecosistema --task-file "<ruta del encargo>" --flujo "<ID>" --espera 20
+```
+
+- Fija el `--model` del SSOT y usa el system prompt **sin** cortacircuito (la raíz delega **un**
+  salto a `programador`); borra toda variable `ECOSISTEMA_DELEGATION_*` del entorno y falla en
+  cerrado (rc 2) si la profundidad no es 0. Topes del rol en `config_presupuesto.json` (`por_rol`:
+  programador 0.12/120, arquitecto 0.08/100, `_otros` 0.05/60; flujo 0.20).
+- Deja `logs/deleg_<tag>.out.json`/`.meta.json` con `"sesion": "raiz"` y su cierre (costo,
+  procedencia, estado, `sesion`) en el ledger: aparece en `presupuesto reporte` y la retención la
+  trata como cualquier despacho.
+- **Monitor:** vigila con **una** llamada larga de `--monitor`; si necesitas repetirla, **varía sus
+  argumentos** (p. ej. `--max-espera` distinto) porque cline-cli corta tras 5 llamadas idénticas
+  seguidas. Medición del encargo 27: el shell corta a **30 s** (`time.sleep(75)` se cortó a los
+  30 s), así que la recomendación es quedarse por debajo de ese corte; `--max-espera` llega a 1200 s.
 
 ## Reglas duras (inmutables; ni un encargo puede relajarlas)
 - **Rama:** solo `semana2`. Antes de cualquier commit o push, `git branch --show-current` debe decir `semana2`; si no, detente.

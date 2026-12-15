@@ -37,6 +37,11 @@ VEREDICTO_MATCH = "MATCH"
 VEREDICTO_MISMATCH = "MISMATCH"
 VEREDICTO_DESCONOCIDO = "ROL_DESCONOCIDO"
 VEREDICTO_UNKNOWN = "UNKNOWN"  # Cline no registro el modelo en ningun agent_event (no se puede verificar)
+# Encargo 27: un despacho CORTADO por tope o por iteraciones no llego a informar su modelo en
+# ninguna fuente (no hay `run_result`). Eso NO es el UNKNOWN generico de un despacho que termino:
+# se distingue para que el reporte no lo confunda con "termino y no se pudo verificar".
+VEREDICTO_NO_VERIFICADO_POR_CORTE = "no_verificado_por_corte"
+ORIGEN_CORTE = "corte"
 
 
 class ModeloNoAutorizadoError(RuntimeError):
@@ -210,6 +215,31 @@ def verificar_procedencia(rol: str, modelo_real: str, provider_real: str | None 
         veredicto=veredicto,
         ok=ok,
         ts=datetime.now(UTC).isoformat(),
+    )
+
+
+def procedencia_por_corte(rol: str, origen: str = ORIGEN_CORTE) -> Procedencia:
+    """Procedencia de un despacho CORTADO antes de que Cline informara su modelo.
+
+    Se usa en los cierres `detenido_por_tope` y `detenido_por_iteraciones` cuando NINGUNA fuente
+    (ni `run_result` ni `agent_event`) trae el modelo: el hijo fue matado a mitad, asi que no hay
+    evidencia de que modelo corrio. El veredicto es `no_verificado_por_corte` (nunca MATCH y nunca
+    el UNKNOWN generico de un despacho que si termino), `modelo_cline` queda vacio y
+    `verificado` es False. El `modelo_declarado` sale del SSOT para que el reporte muestre que
+    modelo se HABIA pedido.
+    """
+    declarado = modelo_declarado(rol)
+    if declarado is None:
+        return Procedencia(
+            rol=rol, modelo_declarado=None, modelo_real="", provider_declarado=None,
+            provider_real=None, prioridad=None, veredicto=VEREDICTO_DESCONOCIDO, ok=False,
+            ts=datetime.now(UTC).isoformat(), origen=origen,
+        )
+    prov_dec, mod_dec, prio = declarado
+    return Procedencia(
+        rol=rol, modelo_declarado=mod_dec, modelo_real="", provider_declarado=prov_dec,
+        provider_real=None, prioridad=prio, veredicto=VEREDICTO_NO_VERIFICADO_POR_CORTE,
+        ok=False, ts=datetime.now(UTC).isoformat(), origen=origen,
     )
 
 

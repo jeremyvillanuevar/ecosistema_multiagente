@@ -1,7 +1,12 @@
 {
-    "_comentario": "Tope de costo EJECUTABLE de la capa de agentes (S2.21, H-5/H-6) y limite de iteraciones por despacho (encargo 26). Sin secretos. cline-cli 3.0.76 no tiene flag de tope: el tope se hace cumplir desde fuera leyendo totalCost de la salida del hijo y deteniendo el proceso. tope_usd_por_despacho es el valor por defecto de --tope-usd; tope_usd_por_flujo es el tope acumulado de un flujo (--flujo) y bloquea el despacho antes de lanzar si ya se gasto (--tope-flujo-usd lo sobreescribe); intervalo_vigilancia_s es el sondeo del vigilante (el tope puede pasarse por el costo de una iteracion entre dos sondeos). max_iteraciones_por_despacho se cuentan como los eventos iteration_start de la salida JSONL del arbol: al pasarse se detiene el arbol y el cierre queda detenido_por_iteraciones (--max-iteraciones lo sobreescribe; un valor <= 0 desactiva el freno).",
+    "_comentario": "Tope de costo EJECUTABLE de la capa de agentes (S2.21, H-5/H-6) y limite de iteraciones por despacho (encargo 26). Sin secretos. cline-cli 3.0.76 no tiene flag de tope: el tope se hace cumplir desde fuera leyendo totalCost de la salida del hijo y deteniendo el proceso. tope_usd_por_despacho es el valor por defecto de --tope-usd; topes POR ROL (encargo 27): por_rol resuelve rol -> _otros -> valor global, y las CLI --tope-usd/--max-iteraciones/--tope-flujo-usd siguen mandando. Calibracion (14-dic, corridas observadas): programador despachado se corto por tope en US$ 0.050 con 85 iteraciones sin terminar -> 0.12/120; arquitecto despachado (E3) US$ 0.038 en 76 iteraciones, arquitecto raiz US$ 0.023/42 y US$ 0.021/85 -> 0.08/100; despachos triviales < US$ 0.001 en 3-4 iteraciones -> _otros 0.05/60. tope_usd_por_flujo es el tope acumulado de un flujo (--flujo) y bloquea el despacho antes de lanzar si ya se gasto (--tope-flujo-usd lo sobreescribe): 0.20 alcanza para una sesion raiz (0.08) + el salto al programador (0.12); intervalo_vigilancia_s es el sondeo del vigilante (el tope puede pasarse por el costo de una iteracion entre dos sondeos). max_iteraciones_por_despacho se cuentan como los eventos iteration_start de la salida JSONL del arbol: al pasarse se detiene el arbol y el cierre queda detenido_por_iteraciones (--max-iteraciones lo sobreescribe; un valor <= 0 desactiva el freno).",
     "tope_usd_por_despacho": 0.05,
-    "tope_usd_por_flujo": 0.05,
+    "tope_usd_por_flujo": 0.20,
     "intervalo_vigilancia_s": 2,
-    "max_iteraciones_por_despacho": 40
+    "max_iteraciones_por_despacho": 40,
+    "por_rol": {
+        "programador": {"tope_usd": 0.12, "max_iteraciones": 120},
+        "arquitecto-ecosistema": {"tope_usd": 0.08, "max_iteraciones": 100},
+        "_otros": {"tope_usd": 0.05, "max_iteraciones": 60}
+    }
 }
