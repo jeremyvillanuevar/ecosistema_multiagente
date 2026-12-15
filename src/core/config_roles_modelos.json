@@ -45,7 +45,8 @@
                 "evalúa si hay fugas de secretos o credenciales expuestas en el código",
                 "auditoría de seguridad de la integración de datos y de las llaves de acceso",
                 "detecta fallos de seguridad en la arquitectura de agentes autónomos",
-                "es seguro que un agente ejecute comandos sin aprobación humana"
+                "es seguro que un agente ejecute comandos sin aprobación humana",
+                "verifica que las claves de API y los tokens del ecosistema estén protegidos"
             ]
         },
         "programador": {
@@ -60,7 +61,12 @@
                 "implementa una nueva funcionalidad en src/core y pasa ruff",
                 "refactoriza este módulo para que el código sea más limpio",
                 "explícame cómo funciona asyncio y enséñame con un ejemplo",
-                "agrega un test unitario que cubra este caso de error"
+                "agrega un test unitario que cubra este caso de error",
+                "arregla el error que rompe esta función y agrega su prueba",
+                "arregla el bug del script: lanza una excepción al ejecutarlo",
+                "hay un fallo en el código de un módulo, depúralo y corrígelo",
+                "corrige la función que devuelve un valor incorrecto",
+                "el test falla con un error de Python: encuentra la causa y arréglalo"
             ]
         },
         "documentador": {
@@ -74,7 +80,7 @@
                 "resume y organiza estas notas en un documento de conocimiento",
                 "escribe el glosario y la bitácora de cambios de esta sesión",
                 "convierte un archivo TSV al formato GEDCOM 5.5.1 sin tocar los datos",
-                "documenta el procedimiento paso a paso para el equipo"
+                "documenta el procedimiento detallado para el equipo"
             ]
         },
         "investigador-ia": {
@@ -122,7 +128,13 @@
                 "qué fuentes documentales respaldan este dato genealógico",
                 "agrega o corrige una persona en el árbol de la familia",
                 "lista los hijos, hermanos y descendientes de un ancestro",
-                "dónde nació mi bisabuelo y con quién se casó"
+                "dónde nació mi bisabuelo y con quién se casó",
+                "qué pasó con mi abuelo o mi tatarabuelo y dónde murió",
+                "cuántos hijos tuvo mi bisabuela y cómo se llamaban",
+                "qué se sabe de la familia de mi abuela materna",
+                "de dónde era la familia de mi tía abuela",
+                "con quién se casó el hermano de mi abuelo y cuántos nietos tuvo",
+                "en qué parroquia bautizaron a mi antepasado"
             ]
         },
         "asistente-escritorio": {

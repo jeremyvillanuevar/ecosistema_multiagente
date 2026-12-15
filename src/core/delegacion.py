@@ -934,15 +934,31 @@ def _main(argv=None):
 
     agent_id = args.agent
     decision = None
+    aviso_fallback = False
     if args.auto:
         # Enrutamiento por significado (no por palabra clave). Fail-closed: el enrutador
         # solo devuelve roles registrados y enrutables (o su rol_fallback); el despacho
         # sigue pasando por la via forzada (modelo del rol) y el cortacircuito.
-        from src.core.enrutador import enrutar
+        from src.core.enrutador import METODO_FALLBACK, enrutar
 
         decision = enrutar(args.task)
         agent_id = decision.rol
         logger.info(f"Auto-ruteo: '{agent_id}' ({decision.metodo}, conf={decision.confianza:.2f})")
+        # B3 (H-3): un fallback NO es un ruteo por intencion. Se hace VISIBLE al usuario:
+        # aviso en stderr + `"aviso_fallback": true` en el JSON, sin cambiar el despacho.
+        aviso_fallback = decision.metodo == METODO_FALLBACK
+        if aviso_fallback:
+            logger.warning(
+                f"Enrutamiento por fallback: rol={decision.rol} "
+                f"conf={decision.confianza:.2f} motivo={decision.motivo}"
+            )
+            top3 = ", ".join(f"{rol}={puntaje:.3f}" for rol, puntaje in decision.ranking[:3])
+            print(
+                "AVISO: enrutamiento por fallback -> "
+                f"{decision.rol} (confianza {decision.confianza:.2f}; "
+                f"motivo: {decision.motivo}; top-3: {top3})",
+                file=sys.stderr,
+            )
 
     resultado = lanzar_agente_rol(
         agent_id,
@@ -957,6 +973,8 @@ def _main(argv=None):
     )
     if decision is not None:
         resultado = {**resultado, "enrutamiento": decision.a_dict()}
+        if aviso_fallback:
+            resultado["aviso_fallback"] = True
     print(json.dumps(resultado, ensure_ascii=False, indent=2))
     # Despacho omitido por idempotencia: NO es un exito silencioso (antes salia con 0).
     if resultado.get("omitido"):

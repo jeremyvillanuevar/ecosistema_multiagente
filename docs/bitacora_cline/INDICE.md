@@ -24,4 +24,5 @@ resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se m
 - `22_banco_evaluacion_juez.md` — Bitácora — Encargo 22 (S2.18): banco de evaluación con juez (ruteo determinista 17/20, juez Haiku sobre clon desechable y tope de costo)
 - `22b_banco_evaluacion_captura.md` — Bitácora — Encargo 22b (S2.18b): captura de la salida del despacho (`--detach`/`--monitor`), estados `sin_respuesta` y `timeout` sin juez ni puntaje falso
 - `22c_banco_evaluacion_falso_timeout.md` — Bitácora — Encargo 22c (S2.18c): la vigilancia se ancla en el `done` del archivo, no en `completado`; `procedencia_rechazada` ya no produce un falso timeout
+- `23_bloque_b_ruteo.md` — Bitácora — Encargo 23 (S2.19): Bloque B del ruteo (H-3): ejemplos de intención en el SSOT, prueba blindada de las 20 consultas reales y fallback visible en `--auto` (20/20, 1 acierto por fallback)
 
