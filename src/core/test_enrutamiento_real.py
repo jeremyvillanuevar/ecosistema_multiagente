@@ -23,7 +23,7 @@ from src.core.enrutador import (
     tokenizar,
 )
 
-_RAIZ = Path(__file__).resolve().parents[1]
+_RAIZ = Path(__file__).resolve().parents[2]
 _CASOS = _RAIZ / "src" / "systems" / "evals" / "casos.json"
 
 # Tabla §4.1 de la auditoria integral: las 20 consultas reales con el rol CORRECTO, mas R21-R23

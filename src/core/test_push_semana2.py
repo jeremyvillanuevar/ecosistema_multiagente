@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-RAIZ = Path(__file__).resolve().parents[1]
+RAIZ = Path(__file__).resolve().parents[2]
 SCRIPT = RAIZ / "scripts" / "push_semana2.ps1"
 
 

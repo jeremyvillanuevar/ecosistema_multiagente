@@ -67,3 +67,23 @@ def test_h8_bionic_logs_sin_variable_no_usa_ruta_de_usuario(monkeypatch, capsys)
     monkeypatch.delenv("BIONIC_LOG_PATH", raising=False)
     qa_verificador.main(["--bionic-logs"])
     assert "BIONIC_LOG_PATH" in capsys.readouterr().out
+
+
+# --- E4 (H-16): la suite de QA no lleva rutas fijas de tests ---
+
+
+def test_e4_qa_suite_no_usa_rutas_fijas_de_tests(monkeypatch):
+    from src.core import qa_verificador
+
+    lanzados = []
+
+    def captura(cmd, *a, **k):
+        lanzados.append(list(cmd))
+        return _Resultado(0)
+
+    monkeypatch.setattr(qa_verificador.subprocess, "run", captura)
+    assert qa_verificador.run_qa_suite() == 0
+    assert lanzados == [
+        [sys.executable, "-m", "ruff", "check", "."],
+        [sys.executable, "-m", "pytest"],
+    ]

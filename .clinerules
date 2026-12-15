@@ -68,6 +68,7 @@ Los ids viejos de la flota anterior siguen aceptándose como alias legados.
 - Seguridad: `.env` obligatorio para secretos; prohibido hardcoding.
 - Web: Prohibido scraping de `familysearch.org` o sitios protegidos.
 - QA: `pytest`, `ruff` y `./src/core/qa_verificador.py` son obligatorios con evidencia antes de cerrar tarea.
+- Pruebas: convención única — toda prueba vive en `src/**/test_*.py`, junto al paquete que prueba, sin raíz de pruebas separada; `pytest` corre desde la raíz (`pytest.ini` → `testpaths = src`).
 - SQLite: Leer siempre esquema desde `./src/core/init_db.py`.
 - Ambiente: Usar siempre `.venv` en Windows.
 - **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.
