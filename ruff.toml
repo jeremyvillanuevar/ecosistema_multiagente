@@ -1,4 +1,4 @@
-# Gobernanza de lint (fase 2) - se audita codigo activo (src/, tests/, raiz).
+# Gobernanza de lint (fase 2) - se audita codigo activo (src/, raiz).
 # Excluye: legacy rescatado (no es codigo activo) y entornos/cuarentena.
 target-version = "py314"
 extend-exclude = ["Reciclaje_Ecosistema/", "local/", ".venv/"]

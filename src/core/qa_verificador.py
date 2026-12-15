@@ -52,17 +52,19 @@ def run_qa_suite() -> int:
     print("--- QA SUITE ---")
     # Usamos sys.executable para asegurar que usamos el mismo entorno donde corre este script
     python_exe = sys.executable
+    # E4: sin rutas fijas de tests; se corre desde la raiz del repo (este archivo vive en src/core/).
+    raiz = Path(__file__).resolve().parents[2]
 
     cmds = [
-        [python_exe, "-m", "ruff", "check", "src/core/", "src/systems/genealogia/", "src/systems/radar/"],
-        [python_exe, "-m", "pytest", "src/core/", "src/systems/genealogia/", "src/systems/radar/"]
+        [python_exe, "-m", "ruff", "check", "."],
+        [python_exe, "-m", "pytest"]
     ]
 
     fallos = 0
     for cmd in cmds:
         print(f"Ejecutando: {' '.join(cmd)}")
         try:
-            res = subprocess.run(cmd, check=False, capture_output=True, text=True)
+            res = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=raiz)
             print(f"Exit Code: {res.returncode}")
             # Resumen de salida, controlando longitud
             if res.stdout:

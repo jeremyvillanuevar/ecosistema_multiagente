@@ -4,7 +4,7 @@ from pathlib import Path
 
 from scripts import auditar_diff as ad
 
-RAIZ = Path(__file__).resolve().parents[1]
+RAIZ = Path(__file__).resolve().parents[2]
 PS1 = RAIZ / "scripts" / "revisar_con_agy.ps1"
 REGLAS = RAIZ / ".cline" / "rules" / "flujo_autonomo.md"
 

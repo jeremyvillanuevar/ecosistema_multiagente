@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 54 documentos con ficha, 30 excluidos de la ficha.
+Total: 54 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -26,7 +26,7 @@ Total: 54 documentos con ficha, 30 excluidos de la ficha.
 | [BACKLOG.md](BACKLOG.md) | Backlog vivo del ecosistema (pendientes y bloques) | Backlog vivo unico: estado real de los bloques A-E de la auditoria, pendientes abiertos con su hallazgo y brechas conocidas del circuito. |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
-| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.27 (texto final en el monitor compacto y banco ampliado) y bloques A-E de la auditoria con su evidencia. |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.28 (higiene estructural y codigo muerto fuera) y bloques A-E de la auditoria con su evidencia. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
 | [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
@@ -39,7 +39,12 @@ Total: 54 documentos con ficha, 30 excluidos de la ficha.
 | [src/systems/genealogia/ONTOLOGIA.md](src/systems/genealogia/ONTOLOGIA.md) | Ontologia y esquemas de genealogia | Taxonomia y esquemas tecnicos del sistema de genealogia (personas, certeza, ramas). |
 | [src/systems/genealogia/OPERACIONES.md](src/systems/genealogia/OPERACIONES.md) | Operaciones del sistema de genealogia | Flujo de trabajo del agente genealogista y del sistema de genealogia (SSOT por GENEALOGIA_ROOT). |
 | [src/systems/genealogia/docs/ARQUITECTURA_GRAFO.md](src/systems/genealogia/docs/ARQUITECTURA_GRAFO.md) | Arquitectura del grafo de genealogia | Circuito de pensamiento en LangGraph (StateGraph) del sistema de genealogia. |
-| [src/systems/radar/SKILL.md](src/systems/radar/SKILL.md) | Skill de auditoria de seguridad (radar) | Skill del agente auditor que escanea el ecosistema en busca de secretos hardcodeados. |
+
+### bitacora
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [docs/bitacora_cline/33_higiene_estructural.md](docs/bitacora_cline/33_higiene_estructural.md) | "S2.28: higiene estructural (E4/H-16, H-15 y H-14)" | "Encargo 33 (S2.28): convención única de pruebas en src/**/test_*.py (E4/H-16), H-15 nombres que no mienten (llamar_llm_seguro con alias) y H-14 código muerto borrado." |
 
 ## Historico
 
@@ -99,6 +104,7 @@ Total: 54 documentos con ficha, 30 excluidos de la ficha.
 | Documento | Motivo |
 | :--- | :--- |
 | `.cline/skills/agy-antigravity/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
+| `.cline/skills/auditoria-secretos/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
 | `.cline/skills/bionic-local/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
 | `.cline/skills/cline-cli/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
 | `.cline/skills/openrouter/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |

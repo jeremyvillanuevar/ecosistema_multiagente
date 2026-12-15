@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-RAIZ = Path(__file__).resolve().parents[1]
+RAIZ = Path(__file__).resolve().parents[2]
 SKILLS = RAIZ / ".cline" / "skills"
 REGLAS = RAIZ / ".cline" / "rules"
 NOMBRES = [

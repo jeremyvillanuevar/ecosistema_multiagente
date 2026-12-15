@@ -28,7 +28,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from src.core.guardrails_llm import llamar_bionic_seguro
+from src.core.guardrails_llm import llamar_llm_seguro
 from src.core.init_db import init_db as _init_db
 from src.systems.genealogia.ontologia import CategoriaFuente, PropuestaActa
 
@@ -127,7 +127,7 @@ def transcripcion(state: State):
     
     # Llamada a API local (Qwen) mediante guardrail
     messages = [{"role": "user", "content": f"Transcribe este archivo: {state['input_file']}"}]
-    resultado = llamar_bionic_seguro(messages=messages, model="qwen2.5-coder-7b-instruct", timeout=60)
+    resultado = llamar_llm_seguro(messages=messages, model="qwen2.5-coder-7b-instruct", timeout=60)
     
     raw_text = resultado["content"]
     bionic_request_id = resultado.get("request_id") or ""

@@ -29,9 +29,9 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 
 | ID | Qué | Estado | Evidencia / hallazgo |
 | :--- | :--- | :--- | :--- |
-| E4 (resto) | Convención única de tests y `qa_verificador` sin rutas | abierto | H-16 de `docs/auditorias/2026-12-14_auditoria_integral.md` |
-| H-14 | Nombres que mienten: `llamar_bionic_seguro` invoca OpenRouter/DeepSeek; `src/systems/radar/SKILL.md` no es el skill del radar; `radar_pycache/` y el `.db` de prueba dentro del paquete | abierto | H-14 de `docs/auditorias/2026-12-14_auditoria_integral.md` |
-| H-15 | Documentos superados / drift restante (los que quedan fuera del alcance del encargo 21) | abierto | H-15 de `docs/auditorias/2026-12-14_auditoria_integral.md` |
+| E4 (resto) | Convención única de tests y `qa_verificador` sin rutas | **cerrado** | `docs/bitacora_cline/33_higiene_estructural.md` |
+| H-14 | Código muerto: `ACCIONES_SISTEMA`, `config_app.AppSettings`, proxies vacíos (`broadcast_mensaje`, `enviar_mensaje_agente`, `delegar_tarea_run_task`), fixtures `dummy` | **cerrado** | `docs/bitacora_cline/33_higiene_estructural.md` |
+| H-15 | Nombres que mienten: `llamar_bionic_seguro` invoca OpenRouter/DeepSeek; `src/systems/radar/SKILL.md` no es el skill del radar; `radar_pycache/` y el `.db` de prueba dentro del paquete | **cerrado** | `docs/bitacora_cline/33_higiene_estructural.md` |
 
 ## Brechas conocidas del circuito
 
@@ -46,10 +46,10 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 | Ítem | Evidencia |
 | :--- | :--- |
 | Esperas baratas: `--monitor --compacto` (una línea JSON con estado, completado, iteraciones, costo, segundos, cierre y procedencia) | `src/core/delegacion.py`, `src/core/test_delegacion.py`, `docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md` |
-| Push usable desde Cline: `-Desacoplado` relanza el mismo script y devuelve `logs/push_semana2.estado.json`; `-Estado` lo imprime | `scripts/push_semana2.ps1`, `tests/test_push_semana2.py` |
-| Ruido del log de rotación (dos AVISOS por lanzamiento con `WinError 32`) | `src/core/logging_config.py`, `tests/test_logging.py` |
+| Push usable desde Cline: `-Desacoplado` relanza el mismo script y devuelve `logs/push_semana2.estado.json`; `-Estado` lo imprime | `scripts/push_semana2.ps1`, `src/core/test_push_semana2.py` |
+| Ruido del log de rotación (dos AVISOS por lanzamiento con `WinError 32`) | `src/core/logging_config.py`, `src/core/test_logging.py` |
 | FinOps por sesión: bloque «Por sesión» (`raiz` / `despacho` / `finops_log`) en tabla y `--json` | `src/core/presupuesto.py`, `src/core/test_presupuesto.py` |
-| Banco de evaluación: R21-R23 de ruteo y T06-T08 de tarea (23/23) | `src/systems/evals/casos.json`, `src/systems/evals/test_ruteo.py`, `tests/test_enrutamiento_real.py` |
+| Banco de evaluación: R21-R23 de ruteo y T06-T08 de tarea (23/23) | `src/systems/evals/casos.json`, `src/systems/evals/test_ruteo.py`, `src/core/test_enrutamiento_real.py` |
 
 ## Heredado de las fases 1–3 (antes de la auditoría)
 
@@ -69,6 +69,7 @@ comprobado en el repositorio (no se borran: un backlog vivo que pierde pendiente
 
 ## Cerrado recientemente
 
+- S2.28 · higiene estructural: convención única de pruebas en `src/`, `qa_verificador` sin rutas fijas, `llamar_llm_seguro` con alias, skill de auditoría de secretos en `.cline/skills/` y código muerto fuera (E4/H-16, H-14, H-15) → `docs/bitacora_cline/33_higiene_estructural.md`
 - S2.27 · texto final en el monitor compacto y 7 casos de banco aprobados (R24-R28, T09-T10) → `docs/bitacora_cline/32_compacto_respuesta_y_banco.md`
 - S2.26 · Bloque E2 (H-13): un solo registro de modelos → `docs/bitacora_cline/31_bloque_e2_registro_modelos.md`
 - S2.25 · Bloque E1: `delegacion.py` partido en módulos con fachada CLI (`roles_repo`, `ledger`, `eventos`, `cortacircuito`, `cierre`, `monitor`, `runner`) → `docs/bitacora_cline/30_bloque_e1_delegacion.md`

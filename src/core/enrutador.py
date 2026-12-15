@@ -233,10 +233,10 @@ def clasificador_bionic(
 ) -> str | None:
     """Etapa 2 acotada: pide al modelo local (Bionic, via guardrail) elegir UN candidato.
 
-    Solo se invoca con `--llm`. Pasa por `llamar_bionic_seguro` (allowlist fail-closed).
+    Solo se invoca con `--llm`. Pasa por `llamar_llm_seguro` (allowlist fail-closed).
     Devuelve el rol si la respuesta contiene exactamente un candidato; si no, None.
     """
-    from src.core.guardrails_llm import llamar_bionic_seguro
+    from src.core.guardrails_llm import llamar_llm_seguro
 
     opciones = "\n".join(f"- {r}: {descripciones.get(r, '')}" for r in candidatos)
     mensajes = [
@@ -246,7 +246,7 @@ def clasificador_bionic(
         },
         {"role": "user", "content": f"Consulta: {consulta}\nOpciones:\n{opciones}\nRespuesta:"},
     ]
-    contenido = llamar_bionic_seguro(mensajes, model="qwen2.5-coder-7b-instruct", timeout=30)["content"]
+    contenido = llamar_llm_seguro(mensajes, model="qwen2.5-coder-7b-instruct", timeout=30)["content"]
     hallados = [r for r in candidatos if r in contenido]
     return hallados[0] if len(hallados) == 1 else None
 

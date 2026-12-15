@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-RAIZ = Path(__file__).resolve().parents[1]
+RAIZ = Path(__file__).resolve().parents[2]
 
 
 def _pasos_ci():
@@ -35,7 +35,7 @@ def test_ci_corre_en_windows_con_acciones_v4_v5():
 def test_pytest_ini_incluye_tests_y_src():
     cfg = configparser.ConfigParser()
     cfg.read(RAIZ / "pytest.ini", encoding="utf-8")
-    assert set(cfg["pytest"]["testpaths"].split()) == {"src", "tests"}
+    assert set(cfg["pytest"]["testpaths"].split()) == {"src"}
 
 
 def test_pytest_ini_pone_la_raiz_en_pythonpath():

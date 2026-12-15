@@ -17,7 +17,7 @@ description: Hechos verificados y errores reales de pytest, ruff y JSON en este 
 - La documentación lista solo `raw_decode(s)`: pasarle un segundo argumento (como hace la etapa 4 del radar) no está documentado y debe quedar cubierto por una prueba (fuente: https://docs.python.org/3/library/json.html).
 
 ## En este proyecto
-- `pytest.ini` fija `testpaths = src tests` y `pythonpath = . src` (repo: pytest.ini).
+- `pytest.ini` fija `testpaths = src` y `pythonpath = . src` (repo: pytest.ini): convención única, las pruebas viven en `src/**/test_*.py` junto al código, sin raíz de pruebas separada.
 - Siempre `& .venv\Scripts\python.exe -m pytest -q`; nunca `python` ni `pytest` a secas (preámbulo, punto 11).
 - Línea base: pytest todo en verde (310 passed al 13-dic, tras el resello `eb3de90`); el sello ya no falla. Si `test_candado_ssot` falla, no lo arregles ni selles: repórtalo.
 - El `UnicodeEncodeError` de cp1252 se resolvió con UTF-8 en E/S (repo: shared/ESTADO_PROYECTO.md, src/core/consola.py).

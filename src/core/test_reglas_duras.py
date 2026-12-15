@@ -14,7 +14,6 @@ import pytest
 from src.core.delegacion import (
     RolDesconocidoError,
     construir_comando,
-    delegar_tarea_run_task,
     resolver_modelo_rol,
 )
 from src.systems.radar.audit_secrets import SECRET_PATTERNS, buscar_secretos
@@ -29,11 +28,6 @@ def test_resolver_modelo_rol_desconocido_falla():
 def test_construir_comando_rol_desconocido_falla():
     with pytest.raises(RolDesconocidoError):
         construir_comando("rol-inexistente", "tarea")
-
-
-def test_delegar_tarea_run_task_rol_desconocido_falla():
-    with pytest.raises(RolDesconocidoError):
-        delegar_tarea_run_task("rol-inexistente", "tarea")
 
 
 _RAIZ = Path(__file__).resolve().parents[2]

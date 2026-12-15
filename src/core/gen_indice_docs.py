@@ -31,6 +31,7 @@ ESTADOS = ("vigente", "historico", "reemplazado")
 EXCLUSIONES: dict[str, str] = {
     # Frontmatter propio exigido por la herramienta Cline (test_reglas_duras valida name == carpeta).
     ".cline/skills/agy-antigravity/SKILL.md": "frontmatter propio de la herramienta Cline (name == carpeta)",
+    ".cline/skills/auditoria-secretos/SKILL.md": "frontmatter propio de la herramienta Cline (name == carpeta)",
     ".cline/skills/bionic-local/SKILL.md": "frontmatter propio de la herramienta Cline (name == carpeta)",
     ".cline/skills/cline-cli/SKILL.md": "frontmatter propio de la herramienta Cline (name == carpeta)",
     ".cline/skills/openrouter/SKILL.md": "frontmatter propio de la herramienta Cline (name == carpeta)",

@@ -139,16 +139,19 @@ def _extraer_request_id(response) -> str | None:
     return rid if isinstance(rid, str) else None
 
 
-def llamar_bionic_seguro(messages: list[dict[str, str]], model: str, timeout: int = 60) -> dict[str, Any]:
+def llamar_llm_seguro(messages: list[dict[str, str]], model: str, timeout: int = 60) -> dict[str, Any]:
     """Punto de entrada unico y fail-closed para invocar un LLM del Ecosistema.
 
+    Sirve para cualquier proveedor de la allowlist: OpenRouter, DeepSeek y Bionic
+    (el nombre anterior, `llamar_bionic_seguro`, mentia: no era solo Bionic).
     HONRA `model` y `timeout` (antes se ignoraban: la version previa forzaba
     tier="low") y aplica la allowlist de modelos. Lanza ValueError si el modelo
     no esta permitido o el timeout es demasiado bajo. Sin degradacion silenciosa.
     """
-    # Wrapper para mantener compatibilidad con la API anterior
     router = RouterLLM()
-    # Mapeamos 'model' a 'tier' simplificado si fuera necesario, 
-    # o asumimos que model es el id directo si tier es 'low'
     return router.call(messages, model=model, timeout=timeout, temperature=0.0)
+
+
+# Alias deprecado: conservado para no romper consumidores externos.
+llamar_bionic_seguro = llamar_llm_seguro
 

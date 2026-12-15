@@ -10,7 +10,7 @@ from pathlib import Path
 
 from src.core.delegacion import resolver_modelo_rol
 
-RAIZ = Path(__file__).resolve().parents[1]
+RAIZ = Path(__file__).resolve().parents[2]
 ROLES_OPERATIVOS = RAIZ / "src" / "core" / "roles_operativos.json"
 CONFIG_ROLES = RAIZ / "src" / "core" / "config_roles_modelos.json"
 SKILLS_ROL = RAIZ / "src" / "skills"

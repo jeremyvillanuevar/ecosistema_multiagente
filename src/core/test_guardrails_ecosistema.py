@@ -1,16 +1,24 @@
 import pytest
 
-from src.core.guardrails_llm import llamar_bionic_seguro
+from src.core.guardrails_llm import llamar_bionic_seguro, llamar_llm_seguro
 
 
 def test_modelo_no_permitido():
     with pytest.raises(ValueError, match="Modelo no permitido"):
-        llamar_bionic_seguro([], model="google/gemini-2.5-flash")
+        llamar_llm_seguro([], model="google/gemini-2.5-flash")
 
 def test_timeout_bajo():
     # Aseguramos que pasamos un modelo válido para que el chequeo de timeout ocurra
     with pytest.raises(ValueError, match="Timeout muy bajo"):
-        llamar_bionic_seguro([], model="openai/gpt-4o-mini", timeout=1)
+        llamar_llm_seguro([], model="openai/gpt-4o-mini", timeout=1)
+
+
+def test_h15_el_alias_deprecado_sigue_siendo_el_guardrail():
+    # H-15: `llamar_bionic_seguro` es solo un alias del nombre nuevo; no es otra funcion
+    # ni se salta la allowlist (un consumidor externo viejo sigue fail-closed).
+    assert llamar_bionic_seguro is llamar_llm_seguro
+    with pytest.raises(ValueError, match="Modelo no permitido"):
+        llamar_bionic_seguro([], model="google/gemini-2.5-flash")
 
 def test_auditoria_estatica_radar():
     path = "src/systems/radar/etapa1_curador.py"
@@ -20,14 +28,14 @@ def test_auditoria_estatica_radar():
     assert "gemini" not in content
     # S2.12: la etapa 1 ya no habla con Bionic; usa el cliente de OpenRouter.
     assert "qwen2.5-coder-7b-instruct" not in content
-    assert "llamar_bionic_seguro" not in content
+    assert "llamar_llm_seguro" not in content
     assert "cliente_openrouter" in content
 
 def test_auditoria_estatica_genealogia():
     path = "src/systems/genealogia/grafo_genealogia.py"
     with open(path, "r", encoding="utf-8") as f:
         content = f.read()
-    assert "llamar_bionic_seguro" in content
+    assert "llamar_llm_seguro" in content
     assert "requests.post" not in content # Asegurar que no se use directamente
 
 
@@ -59,7 +67,7 @@ def test_h4_guardrail_devuelve_el_modelo_real_del_proveedor(monkeypatch, devuelt
     monkeypatch.setattr(
         "src.core.guardrails_llm.requests.post", lambda *a, **k: _RespuestaFalsa(devuelto)
     )
-    resp = llamar_bionic_seguro([{"role": "user", "content": "x"}], model="openai/gpt-4o-mini")
+    resp = llamar_llm_seguro([{"role": "user", "content": "x"}], model="openai/gpt-4o-mini")
     assert resp["modelo"] == real_esperado
     assert resp["modelo_solicitado"] == "openai/gpt-4o-mini"
     assert resp["modelo_coincide"] is coincide
@@ -74,7 +82,7 @@ def test_guardrail_deepseek_directo_envia_clave_y_desactiva_thinking(monkeypatch
         return _RespuestaFalsa("deepseek-flash")
 
     monkeypatch.setattr("src.core.guardrails_llm.requests.post", post)
-    resp = llamar_bionic_seguro([{"role": "user", "content": "x"}], model="deepseek-flash")
+    resp = llamar_llm_seguro([{"role": "user", "content": "x"}], model="deepseek-flash")
     assert visto["url"] == "https://api.deepseek.com/chat/completions"
     assert visto["headers"]["Authorization"] == "Bearer k-test"
     assert visto["payload"]["thinking"] == {"type": "disabled"}
@@ -87,7 +95,7 @@ def test_guardrail_deepseek_directo_sin_clave_falla_antes_de_la_red(monkeypatch)
         "src.core.guardrails_llm.requests.post", lambda *a, **k: pytest.fail("no debe llamar a la red")
     )
     with pytest.raises(ValueError, match="DEEPSEEK_API_KEY"):
-        llamar_bionic_seguro([{"role": "user", "content": "x"}], model="deepseek-flash")
+        llamar_llm_seguro([{"role": "user", "content": "x"}], model="deepseek-flash")
 
 
 # --- S2.15 (H-4/A3): la allowlist se aplica DENTRO de los clientes ---

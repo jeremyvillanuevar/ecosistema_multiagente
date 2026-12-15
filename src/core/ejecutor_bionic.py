@@ -18,16 +18,6 @@ except ModuleNotFoundError:  # ejecucion directa (src/core en sys.path)
 
 # ... (rest of imports)
 
-# Definir ACCIONES_SISTEMA como diccionario de mapeo
-ACCIONES_SISTEMA = {
-    "pytest_genealogia": [sys.executable, "-m", "pytest", "src/systems/genealogia/"],
-    "ruff_genealogia": [sys.executable, "-m", "ruff", "check", "src/systems/genealogia/"],
-    "qa_suite": [sys.executable, "-m", "pytest", "src/core/", "src/systems/genealogia/", "src/systems/radar/"],
-    "correr_radar": [sys.executable, "src/systems/radar/ejecutar_radar.py"]
-}
-
-# ... (rest of file)
-
 # Backend del LLM. SSOT del modelo: asistente-escritorio en src/core/config_roles_modelos.json (paridad en tests).
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 MODELO_DEEPSEEK = "deepseek-flash"
