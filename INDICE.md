@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 39 documentos con ficha, 30 excluidos de la ficha.
+Total: 43 documentos con ficha, 30 excluidos de la ficha.
 
 ## Vigente
 
@@ -25,6 +25,7 @@ Total: 39 documentos con ficha, 30 excluidos de la ficha.
 | :--- | :--- | :--- |
 | [BACKLOG.md](BACKLOG.md) | Backlog del ecosistema (fases y pendientes) | Lista de pendientes por fases; sin estado real desde la Fase 1 (ver H-10 de la auditoria 2026-12-14). |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
+| [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
 | [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 14-dic-2026: MVP en main, roadmap S2.11-S2.17 y capas operativas verificadas. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
@@ -65,6 +66,9 @@ Total: 39 documentos con ficha, 30 excluidos de la ficha.
 | [docs/bitacora_cline/19_gates_seguridad.md](docs/bitacora_cline/19_gates_seguridad.md) | Encargo 19 (S2.15): compuertas de seguridad | audit_secrets con exit real, CI en semana2, allowlist en clientes y --force en despachos. |
 | [docs/bitacora_cline/20_indice_documentos.md](docs/bitacora_cline/20_indice_documentos.md) | Encargo 20 (S2.16): indice de documentos | Fichas YAML para todo .md rastreado, INDICE.md generado sin modelo, --check en CI y push, y auditoria movida a docs/auditorias. |
 | [docs/bitacora_cline/21_documentacion_vigente.md](docs/bitacora_cline/21_documentacion_vigente.md) | Encargo 21 (S2.17): documentacion vigente | Protocolos operativos reales (sin team_task ni CONTEXTO.md), estado S2.11-S2.17, documentos superados marcados y sin rutas de unidad a mano. |
+| [docs/bitacora_cline/22_banco_evaluacion_juez.md](docs/bitacora_cline/22_banco_evaluacion_juez.md) | Encargo 22 (S2.18): banco de evaluacion con juez | Banco a demanda: capa 1 de ruteo determinista (17/20 medido) y capa 2 con juez Haiku sobre clon desechable y tope de costo. |
+| [docs/bitacora_cline/22b_banco_evaluacion_captura.md](docs/bitacora_cline/22b_banco_evaluacion_captura.md) | Encargo 22b (S2.18b): captura de la salida del despacho | El banco despacha con --detach/--monitor y captura texto, costo y cierre; sin respuesta o timeout no se juzgan ni puntúan. |
+| [docs/bitacora_cline/22c_banco_evaluacion_falso_timeout.md](docs/bitacora_cline/22c_banco_evaluacion_falso_timeout.md) | Encargo 22c (S2.18c): sin falso timeout en el banco | La vigilancia del banco se ancla en el archivo (done/run_result) y no en `completado`; el cierre procedencia_rechazada ya no produce un falso timeout de 600 s. |
 
 ### auditoria
 

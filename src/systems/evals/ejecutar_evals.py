@@ -1,0 +1,614 @@
+"""CLI del banco de evaluacion (S2.18).
+
+Uso:
+    python -m src.systems.evals.ejecutar_evals --solo-ruteo
+    python -m src.systems.evals.ejecutar_evals --tareas 3 [--tope 0.05]
+
+Capa 1 (ruteo) es determinista y gratis. Capa 2 despacha el rol real en un clon
+desechable y lo juzga con UNA llamada a un modelo de otra familia. Nunca se gasta sin
+`--tareas`; el tope se respeta antes de lanzar cada caso y antes de cada juez.
+Salida: 0 corrida terminada, 2 el repo principal cambio, 1 error de uso/configuracion.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+from src.core.consola import habilitar_utf8
+from src.core.delegacion import (
+    buscar_evento_done,
+    buscar_run_result,
+    extraer_metricas,
+    monitorizar_salida,
+)
+from src.systems.evals import clon as clon_mod
+from src.systems.evals.juez import juzgar as juzgar_real
+from src.systems.evals.juez import obtener_api_key
+from src.systems.evals.ruteo import RUTA_CONFIG, cargar_casos, casos_de, evaluar_ruteo
+
+RAIZ_PRINCIPAL = clon_mod.RAIZ_PRINCIPAL
+RUTA_RESULTADOS = RAIZ_PRINCIPAL / "logs" / "evals"
+# Ventana de espera del lanzamiento --detach y ritmo de sondeo del monitor.
+ESPERA_DESPACHO_S = 20
+INTERVALO_MONITOREO_S = 2.0
+# Estados de cierre que NO son fallo del caso (procedencia rechazada es un pendiente conocido).
+_CIERRES_NO_FALLIDOS = ("completado", "procedencia_rechazada")
+
+_CLAVES_CONFIG = (
+    "modelo_juez",
+    "max_tokens_juez",
+    "tope_usd",
+    "costo_estimado_caso_usd",
+    "timeout_agente_s",
+    "dir_clones",
+)
+
+
+class ErrorConfiguracion(RuntimeError):
+    """Configuracion del banco invalida (fail-closed, sin gastar)."""
+
+
+def cargar_config(ruta: Path | None = None) -> dict:
+    """Lee `config_evals.json` y exige las claves minimas (nada cableado en el codigo)."""
+    with open(ruta or RUTA_CONFIG, encoding="utf-8") as f:
+        config = json.load(f)
+    faltan = [clave for clave in _CLAVES_CONFIG if clave not in config]
+    if faltan:
+        raise ErrorConfiguracion(f"config_evals.json sin claves obligatorias: {', '.join(faltan)}")
+    return config
+
+
+def _ultima_salida(clon: Path) -> Path | None:
+    """Ultimo `deleg_<tag>.out.json` del clon (el despacho escribe uno por caso)."""
+    salidas = sorted(
+        (clon / "logs").glob("deleg_*.out.json"), key=lambda p: p.stat().st_mtime
+    )
+    return salidas[-1] if salidas else None
+
+
+def _leer_cierre(ruta_salida: Path) -> dict | None:
+    """Cierre del despacho (`deleg_<tag>.cierre.json`), o None si aun no se escribio."""
+    ruta = ruta_salida.with_name(ruta_salida.name.replace(".out.json", ".cierre.json"))
+    try:
+        return json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def comando_despacho(python: str, rol: str, consulta: str, timeout_s: int, espera_s: int) -> list[str]:
+    """Comando real del despacho: `--detach` (escribe `logs/deleg_<tag>.out.json`) y `--force`.
+
+    `--force` salta la idempotencia (el banco mide cada caso, no lo omite). El entorno del
+    hijo es `env_limpio()`: sin `ECOSISTEMA_DELEGATION_DEPTH` (nunca se fija).
+    """
+    return [
+        python,
+        "-m",
+        "src.core.delegacion",
+        "--agent",
+        rol,
+        "--task",
+        consulta,
+        "--timeout",
+        str(timeout_s),
+        "--force",
+        "--detach",
+        "--espera",
+        str(espera_s),
+    ]
+
+
+def _json_del_lanzamiento(texto: str) -> dict:
+    """Objeto JSON que imprime `--detach` (ruta de salida, clave, pid, completado).
+
+    El CLI escribe logs en stdout ANTES del JSON final y lo imprime con `indent=2`, y las
+    propias lineas de log llevan llaves (kwargs): por eso se prueba, de derecha a izquierda,
+    cada `{` como inicio de un objeto JSON completo y se exige la clave `salida`.
+    """
+    if not texto:
+        return {}
+    decodificador = json.JSONDecoder()
+    for posicion in range(len(texto) - 1, -1, -1):
+        if texto[posicion] != "{":
+            continue
+        try:
+            datos, _fin = decodificador.raw_decode(texto, posicion)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(datos, dict) and "salida" in datos:
+            return datos
+    return {}
+
+
+def _rc_de_cierre(cierre: dict | None, evento: dict | None, rc_lanzamiento: int | None) -> int | None:
+    """rc efectivo del caso: el cierre manda; `procedencia_rechazada` NO es fallo del caso."""
+    if cierre is not None:
+        return 0 if cierre.get("estado") in _CIERRES_NO_FALLIDOS else 1
+    if evento is not None:
+        return 0 if evento.get("reason") == "completed" else 1
+    return rc_lanzamiento
+
+
+def _hay_cierre(ruta) -> bool:
+    """True si la salida ya tiene el cierre del hijo: evento `done` o su `run_result` de respaldo.
+
+    El cierre `procedencia_rechazada` (lo habitual hoy, procedencia UNKNOWN) NO impide capturar
+    la respuesta: el `done` ya esta escrito en el `out.json`, pero `monitorizar_salida` devuelve
+    `completado=False` porque solo mira el estado del cierre. Por eso la vigilancia se ancla en
+    el ARCHIVO y no en `completado`.
+    """
+    return buscar_evento_done(ruta) is not None or buscar_run_result(ruta) is not None
+
+
+def _vigilar(ruta, clave, limite, monitor, intervalo, reloj) -> bool:
+    """Vigila la salida hasta el cierre del hijo (`done`/`run_result`) o el `limite` del caso.
+
+    True solo si se cumplio el limite SIN cierre. Un `done` ya presente no es timeout aunque
+    `monitor` devuelva `completado=False` (cierre `procedencia_rechazada`): el `completado` del
+    monitor sigue valiendo como senal adicional, pero no es la unica.
+    """
+    while True:
+        if _hay_cierre(ruta):
+            return False
+        restante = limite - reloj()
+        if restante <= 0:
+            return True
+        estado = monitor(
+            str(ruta), max_espera=max(restante, 0.1), intervalo=intervalo, clave=clave
+        )
+        if estado.get("completado"):
+            return False
+
+
+def despachar_en_clon(
+    clon,
+    rol: str,
+    consulta: str,
+    timeout_s: int,
+    *,
+    python: str | None = None,
+    ejecutar=subprocess.run,
+    monitor=None,
+    terminar=None,
+    espera_s: int = ESPERA_DESPACHO_S,
+    intervalo: float = INTERVALO_MONITOREO_S,
+    reloj=time.monotonic,
+) -> dict:
+    """Despacha el rol real dentro del clon con el circuito `--detach` + monitor y captura
+    texto final, costo (`totalCost`) y cierre.
+
+    `--detach` es el UNICO modo que escribe `logs/deleg_<tag>.out.json`; el despacho en
+    primer plano dejaba el texto vacio (incidente de la primera corrida real). Si el hijo
+    no termina dentro de la ventana de `--detach`, se vigila con `monitorizar_salida`
+    (misma espera DENTRO de Python) hasta el evento `done` —aunque el cierre sea
+    `procedencia_rechazada`— o el timeout del caso. Si el timeout se cumple con el hijo aun
+    corriendo, se marcan los procesos del clon para terminar y el caso queda `estado: timeout`
+    (sin juez y sin puntaje).
+    """
+    clon = Path(clon)
+    monitor = monitor or monitorizar_salida
+    terminar = terminar or clon_mod.terminar_procesos_del_clon
+    cmd = comando_despacho(python or sys.executable, rol, consulta, timeout_s, espera_s)
+    inicio = time.monotonic()
+    limite = reloj() + max(1.0, float(timeout_s))
+    try:
+        proc = ejecutar(
+            cmd,
+            cwd=str(clon),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=espera_s + 120,
+            env=clon_mod.env_limpio(),
+            check=False,
+        )
+        rc_lanzamiento = proc.returncode
+        salida = (proc.stdout or "") + (proc.stderr or "")
+    except subprocess.TimeoutExpired as exc:
+        rc_lanzamiento = -1
+        salida = f"timeout del lanzamiento: {exc}"
+    lanzamiento = _json_del_lanzamiento(salida)
+    ruta = Path(lanzamiento["salida"]) if lanzamiento.get("salida") else _ultima_salida(clon)
+    clave = lanzamiento.get("clave")
+    timeout_alcanzado = False
+    if ruta is not None and not _hay_cierre(ruta):
+        timeout_alcanzado = _vigilar(ruta, clave, limite, monitor, intervalo, reloj)
+        if timeout_alcanzado and _hay_cierre(ruta):
+            # Carrera: el `done` llego justo al limite; el caso NO es timeout.
+            timeout_alcanzado = False
+        if timeout_alcanzado:
+            terminar(clon)
+    elif ruta is None:
+        timeout_alcanzado = reloj() >= limite
+    evento = buscar_evento_done(ruta) if ruta is not None else None
+    cierre = _leer_cierre(ruta) if ruta is not None else None
+    costo = (
+        float(extraer_metricas(buscar_run_result(ruta)).get("totalCost") or 0.0)
+        if ruta is not None
+        else 0.0
+    )
+    texto = (evento or {}).get("texto") or ""
+    if timeout_alcanzado:
+        estado, rc = "timeout", None
+    elif ruta is None:
+        estado, rc = "error", rc_lanzamiento
+    else:
+        rc = _rc_de_cierre(cierre, evento, rc_lanzamiento)
+        estado = "ok" if texto.strip() else "sin_respuesta"
+    return {
+        "rc": rc,
+        "estado": estado,
+        "texto": texto,
+        "costo_usd": costo,
+        "cierre": cierre,
+        "duracion_s": round(time.monotonic() - inicio, 1),
+        "salida": str(ruta) if ruta is not None else "",
+        "clave": clave,
+        "salida_proceso": salida[-2000:],
+    }
+
+
+
+def _resultado_base(caso: dict, **extra) -> dict:
+    """Ficha de resultado de un caso de tarea (todas las claves siempre presentes)."""
+    base = {
+        "id": caso["id"],
+        "tipo": caso["tipo"],
+        "consulta": caso["consulta"],
+        "rol_esperado": caso["rol_esperado"],
+        "estado": "pendiente",
+        "puntaje": None,
+        "cumple_criterios": None,
+        "justificacion": "",
+        "cierre": None,
+        "rc": None,
+        "costo_agente_usd": 0.0,
+        "costo_juez_usd": 0.0,
+        "duracion_s": None,
+        "crudo": None,
+    }
+    base.update(extra)
+    return base
+
+
+def _juicio_error(exc: Exception) -> dict:
+    return {
+        "estado": "error_juez",
+        "puntaje": None,
+        "cumple_criterios": [],
+        "justificacion": "",
+        "costo_usd": 0.0,
+        "error": f"{type(exc).__name__}: {exc}",
+        "crudo": None,
+    }
+
+
+def _linea_tarea(resultado: dict) -> str:
+    puntaje = resultado.get("puntaje")
+    puntaje_txt = "sin puntaje" if puntaje is None else f"{puntaje:g}"
+    return (
+        f"{resultado['id']} {resultado['rol_esperado']} | estado={resultado['estado']} "
+        f"| puntaje={puntaje_txt} | {resultado['justificacion'][:120]}"
+    )
+
+
+def _api_key_vigente(api_key: str | None) -> str:
+    """Clave del juez: la inyectada o la del entorno/.env (nunca se imprime)."""
+    if api_key:
+        return api_key
+    try:
+        return obtener_api_key()
+    except RuntimeError as exc:
+        raise ErrorConfiguracion(str(exc)) from exc
+
+
+def _juzgar_caso(caso, despacho, config, juzgar, api_key, max_caracteres) -> tuple[str, dict]:
+    """Resuelve la clave (lazy), llama al juez y devuelve (clave, cambios del resultado)."""
+    clave = _api_key_vigente(api_key)
+    try:
+        juicio = juzgar(
+            caso,
+            despacho.get("texto") or "",
+            api_key=clave,
+            modelo=config["modelo_juez"],
+            max_tokens=int(config["max_tokens_juez"]),
+            max_caracteres=max_caracteres,
+        )
+    except Exception as exc:  # noqa: BLE001  el juez nunca rompe la corrida
+        juicio = _juicio_error(exc)
+    return clave, {
+        "estado": juicio.get("estado") or "error_juez",
+        "puntaje": juicio.get("puntaje"),
+        "cumple_criterios": juicio.get("cumple_criterios"),
+        "justificacion": (juicio.get("justificacion") or juicio.get("error") or "")[:400],
+        "costo_juez_usd": round(float(juicio.get("costo_usd") or 0.0), 6),
+        "crudo": juicio.get("crudo"),
+    }
+
+
+def ejecutar_tareas(
+    casos: list[dict],
+    config: dict,
+    *,
+    api_key: str | None = None,
+    despachar=despachar_en_clon,
+    juzgar=juzgar_real,
+    preparar=clon_mod.preparar_clon,
+    borrar=clon_mod.borrar_clon,
+    git_status_fn=None,
+    raiz: Path | None = None,
+    dir_clones: Path | None = None,
+    stamp: str | None = None,
+    imprimir=print,
+) -> dict:
+    """Corre los casos de tarea (clon + despacho + chequeos + juez) respetando el tope.
+
+    Todo lo caro es inyectable (`despachar`, `juzgar`, `preparar`, `borrar`,
+    `git_status_fn`): las pruebas corren sin red, sin Cline y sin clon real.
+    """
+    raiz = Path(raiz or RAIZ_PRINCIPAL)
+    git_status_fn = git_status_fn or clon_mod.git_status
+    tareas = casos_de(casos, "tarea")
+    tope = float(config["tope_usd"])
+    estimado = float(config["costo_estimado_caso_usd"])
+    timeout_s = int(config["timeout_agente_s"])
+    max_caracteres = int(config.get("max_caracteres_respuesta", 6000))
+    stamp = stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
+    base_clones = Path(dir_clones or config["dir_clones"])
+
+    principal_antes = git_status_fn(raiz)
+    acumulado = 0.0
+    detenido = False
+    resultados: list[dict] = []
+
+    for caso in tareas:
+        if detenido or acumulado + estimado > tope:
+            detenido = True
+            resultados.append(
+                _resultado_base(
+                    caso,
+                    estado="omitido_por_tope",
+                    justificacion="No se corrio: el tope de costo esta alcanzado.",
+                )
+            )
+            continue
+        clon = None
+        try:
+            clon = preparar(base_clones / f"{caso['id']}_{stamp}")
+            try:
+                despacho = despachar(clon, caso["rol_esperado"], caso["consulta"], timeout_s)
+            except Exception as exc:  # noqa: BLE001  un despacho roto no tumba la corrida
+                resultado = _resultado_base(
+                    caso,
+                    estado="error_despacho",
+                    puntaje=0.0,
+                    justificacion=f"El despacho fallo: {type(exc).__name__}: {exc}",
+                )
+                resultados.append(resultado)
+                imprimir(_linea_tarea(resultado))
+                continue
+            alcance = git_status_fn(clon)
+            costo_agente = float(despacho.get("costo_usd") or 0.0)
+            acumulado += costo_agente
+            resultado = _resultado_base(
+                caso,
+                rc=despacho.get("rc"),
+                cierre=despacho.get("cierre"),
+                costo_agente_usd=round(costo_agente, 6),
+                duracion_s=despacho.get("duracion_s"),
+            )
+            if despacho.get("estado") == "timeout":
+                resultado.update(
+                    estado="timeout",
+                    justificacion=(
+                        "Se cumplio el timeout del caso con el hijo aun corriendo; "
+                        "no pasa al juez y no lleva puntaje."
+                    ),
+                )
+            elif despacho.get("rc") != 0:
+                resultado.update(
+                    estado="fallo_despacho",
+                    puntaje=0.0,
+                    justificacion="El despacho termino con rc distinto de 0; no pasa al juez.",
+                )
+            elif alcance:
+                resultado.update(
+                    estado="alcance_violado",
+                    puntaje=0.0,
+                    justificacion=f"El agente modifico archivos en el clon: {alcance[:300]}",
+                )
+            elif not (despacho.get("texto") or "").strip():
+                resultado.update(
+                    estado="sin_respuesta",
+                    justificacion=(
+                        "El despacho no dejo texto final (salida vacia o inexistente): "
+                        "no se juzga ni se puntua."
+                    ),
+                )
+            elif acumulado >= tope:
+                resultado.update(
+                    estado="sin_juicio_por_tope",
+                    justificacion="Tope de costo alcanzado: no se llama al juez.",
+                )
+            else:
+                api_key, cambios = _juzgar_caso(
+                    caso, despacho, config, juzgar, api_key, max_caracteres
+                )
+                resultado.update(cambios)
+                acumulado += float(cambios.get("costo_juez_usd") or 0.0)
+            resultados.append(resultado)
+            imprimir(_linea_tarea(resultado))
+        finally:
+            if clon is not None:
+                borrar(clon)
+
+    principal_despues = git_status_fn(raiz)
+    puntajes = [r["puntaje"] for r in resultados if r.get("puntaje") is not None]
+    costo_agentes = sum(float(r.get("costo_agente_usd") or 0.0) for r in resultados)
+    costo_juez = sum(float(r.get("costo_juez_usd") or 0.0) for r in resultados)
+    sin_respuesta = sum(1 for r in resultados if r.get("estado") == "sin_respuesta")
+    timeouts = sum(1 for r in resultados if r.get("estado") == "timeout")
+    return {
+        "casos": resultados,
+        "tope_usd": tope,
+        "detenido_por_tope": detenido,
+        "principal_modificado": principal_antes != principal_despues,
+        "costo_agentes_usd": round(costo_agentes, 6),
+        "costo_juez_usd": round(costo_juez, 6),
+        "costo_total_usd": round(costo_agentes + costo_juez, 6),
+        "sin_respuesta": sin_respuesta,
+        "timeout": timeouts,
+        "puntaje_medio": round(sum(puntajes) / len(puntajes), 2) if puntajes else None,
+    }
+
+
+def _imprimir_ruteo(ruteo: dict, imprimir=print) -> None:
+    imprimir(
+        f"Capa 1 (ruteo, sin costo): {ruteo['aciertos']}/{ruteo['total']} aciertos "
+        f"(exactitud {ruteo['exactitud']:.3f}); "
+        f"{ruteo['aciertos_por_fallback']} acierto(s) por fallback"
+    )
+    if ruteo["misroutes"]:
+        imprimir("Misroutes:")
+        for m in ruteo["misroutes"]:
+            imprimir(
+                f"  {m['id']} '{m['consulta']}': esperado {m['esperado']}, "
+                f"obtenido {m['obtenido']} ({m['metodo']}, conf={m['confianza']:.3f})"
+            )
+    else:
+        imprimir("Misroutes: ninguno")
+
+
+def _guardar_resultados(datos: dict, dir_resultados: Path | None = None, stamp: str | None = None) -> Path:
+    """Escribe `logs/evals/resultados_<AAAAMMDD_HHMMSS>.json` (no se versiona)."""
+    destino = Path(dir_resultados or RUTA_RESULTADOS)
+    destino.mkdir(parents=True, exist_ok=True)
+    stamp = stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
+    ruta = destino / f"resultados_{stamp}.json"
+    ruta.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    return ruta
+
+
+def _commit_actual(raiz=RAIZ_PRINCIPAL) -> str:
+    rc, salida = clon_mod.sh(["git", "rev-parse", "--short", "HEAD"], cwd=raiz)
+    return salida.strip() if rc == 0 else "desconocido"
+
+
+def _imprimir_totales(tareas: dict, ruta: Path | None, imprimir=print) -> None:
+    medio = tareas["puntaje_medio"]
+    imprimir(
+        f"Tareas: puntaje medio {medio if medio is not None else 'sin puntajes'} | "
+        f"sin respuesta {tareas.get('sin_respuesta', 0)} | timeout {tareas.get('timeout', 0)} | "
+        f"agentes US$ {tareas['costo_agentes_usd']:.4f} + juez US$ {tareas['costo_juez_usd']:.4f} "
+        f"= US$ {tareas['costo_total_usd']:.4f} (tope US$ {tareas['tope_usd']:.4f})"
+    )
+    if tareas["detenido_por_tope"]:
+        imprimir("AVISO: la corrida se detuvo por el tope de costo.")
+    if tareas["principal_modificado"]:
+        imprimir("ERROR: el git status del repo principal cambio durante la corrida.")
+    if ruta is not None:
+        imprimir(f"Resultados: {ruta}")
+
+
+def _correr_ruteo(casos: list[dict]) -> int:
+    ruteo = evaluar_ruteo(casos)
+    _imprimir_ruteo(ruteo)
+    return 0
+
+
+def main(argv=None) -> int:
+    """Entrada del CLI. Sin `--tareas` (o con `--solo-ruteo`) nunca se gasta dinero."""
+    habilitar_utf8()
+    parser = argparse.ArgumentParser(
+        description="Banco de evaluacion del ecosistema (ruteo determinista + juez LLM)."
+    )
+    parser.add_argument(
+        "--solo-ruteo", action="store_true", help="Solo capa 1 (gratis): exactitud y misroutes."
+    )
+    parser.add_argument(
+        "--tareas",
+        type=int,
+        metavar="N",
+        help="Corre el ruteo y los primeros N casos de tipo tarea (gasta dinero).",
+    )
+    parser.add_argument(
+        "--tope", type=float, metavar="USD", help="Sobreescribe tope_usd de config_evals.json."
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        config = cargar_config()
+        if args.tope is not None:
+            config["tope_usd"] = float(args.tope)
+        casos = cargar_casos()
+    except (OSError, ValueError, ErrorConfiguracion) as exc:
+        print(f"ERROR de configuracion: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {config['modelo_juez']}")
+
+    if args.tareas is None:
+        if not args.solo_ruteo:
+            print("Sin --tareas se corre solo el ruteo: nunca se gasta sin pedirlo.")
+        return _correr_ruteo(casos)
+    if args.solo_ruteo:
+        print("AVISO: --solo-ruteo tiene prioridad; no se gastara nada.", file=sys.stderr)
+        return _correr_ruteo(casos)
+    tareas = casos_de(casos, "tarea")
+    if not 1 <= args.tareas <= len(tareas):
+        print(f"ERROR: --tareas debe estar entre 1 y {len(tareas)}.", file=sys.stderr)
+        return 1
+    if os.environ.get("ECOSISTEMA_DELEGATION_DEPTH"):
+        print(
+            "ERROR: ECOSISTEMA_DELEGATION_DEPTH ya esta definida en el entorno; el banco "
+            "despacha con profundidad 0 y no la modifica. Abortado sin gastar.",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {config['modelo_juez']}")
+    ruteo = evaluar_ruteo(casos)
+    _imprimir_ruteo(ruteo)
+    try:
+        resultado = ejecutar_tareas(tareas[: args.tareas], config)
+    except (ErrorConfiguracion, clon_mod.ClonError) as exc:
+        print(f"ERROR de configuracion: {exc}", file=sys.stderr)
+        return 1
+
+    datos = {
+        "cabecera": {
+            "fecha": datetime.now().isoformat(timespec="seconds"),
+            "commit": _commit_actual(),
+            "tope_usd": resultado["tope_usd"],
+            "modelo_juez": config["modelo_juez"],
+        },
+        "ruteo": {
+            clave: ruteo[clave]
+            for clave in ("aciertos", "total", "exactitud", "misroutes", "aciertos_por_fallback")
+        },
+        "tareas": resultado,
+    }
+    ruta = _guardar_resultados(datos)
+    _imprimir_totales(resultado, ruta)
+    if resultado["principal_modificado"]:
+        print(
+            "ERROR: el repo principal cambio durante la corrida; revisa git status.",
+            file=sys.stderr,
+        )
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
+
+

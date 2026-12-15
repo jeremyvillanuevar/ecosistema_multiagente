@@ -1,0 +1,627 @@
+"""Pruebas del runner del banco: tope de costo, chequeos deterministas y CLI.
+
+El juez y el despacho son funciones inyectadas: ninguna prueba abre `.env` ni llama a
+OpenRouter; el clon se simula con directorios temporales.
+"""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from src.systems.evals import ejecutar_evals as runner
+
+CONFIG = {
+    "modelo_juez": "anthropic/claude-haiku-5.5",
+    "max_tokens_juez": 400,
+    "tope_usd": 0.05,
+    "costo_estimado_caso_usd": 0.015,
+    "timeout_agente_s": 600,
+    "dir_clones": "C:\\Proyectos\\evals_clones",
+}
+
+
+def _casos(n=5):
+    return [
+        {
+            "id": f"T0{i}",
+            "tipo": "tarea",
+            "consulta": f"pregunta {i}",
+            "rol_esperado": "programador",
+            "criterios": ["a", "b"],
+        }
+        for i in range(1, n + 1)
+    ]
+
+
+def _deps(
+    raiz,
+    *,
+    costos=None,
+    costo_juez=0.0,
+    alcance="",
+    rc=0,
+    despachar_error=False,
+    principal_cambia=False,
+    estado=None,
+    textos=None,
+):
+    """Dependencias simuladas: registran llamadas y nunca tocan red ni disco real."""
+    costos = list(costos or [0.001] * 20)
+    llamadas = {"preparar": [], "despachar": [], "juzgar": [], "borrar": []}
+    estado_principal = {"principal": 0}
+
+    def preparar(destino):
+        destino = Path(destino)
+        destino.mkdir(parents=True, exist_ok=True)
+        llamadas["preparar"].append(destino)
+        return destino
+
+    def despachar(clon, rol, consulta, timeout_s):
+        llamadas["despachar"].append(
+            {"clon": Path(clon), "rol": rol, "consulta": consulta, "timeout": timeout_s}
+        )
+        if despachar_error:
+            raise RuntimeError("boom")
+        indice = len(llamadas["despachar"]) - 1
+        texto = textos[indice] if textos is not None else "respuesta del agente"
+        return {
+            "rc": rc,
+            "estado": estado,
+            "texto": texto,
+            "costo_usd": costos[indice],
+            "cierre": {"estado": "procedencia_rechazada", "procedencia": "UNKNOWN"},
+            "duracion_s": 1.0,
+        }
+
+    def juzgar(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
+        llamadas["juzgar"].append(caso["id"])
+        assert api_key == "clave-falsa"
+        assert modelo == CONFIG["modelo_juez"]
+        assert max_tokens == CONFIG["max_tokens_juez"]
+        return {
+            "estado": "ok",
+            "puntaje": 7.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "bien",
+            "costo_usd": costo_juez,
+            "crudo": None,
+        }
+
+    def borrar(clon):
+        llamadas["borrar"].append(Path(clon))
+        shutil.rmtree(clon, ignore_errors=True)
+
+    def git_status(ruta):
+        if Path(ruta) == Path(raiz) / "principal":
+            estado_principal["principal"] += 1
+            return (
+                " M src/x.py"
+                if principal_cambia and estado_principal["principal"] > 1
+                else ""
+            )
+        return alcance
+
+    return llamadas, preparar, despachar, juzgar, borrar, git_status
+
+
+def _correr(tmp_path, deps, casos=None, config=None):
+    _llamadas, preparar, despachar, juzgar, borrar, git_status = deps
+    raiz = tmp_path / "principal"
+    raiz.mkdir(exist_ok=True)
+    return runner.ejecutar_tareas(
+        casos or _casos(),
+        config or CONFIG,
+        api_key="clave-falsa",
+        despachar=despachar,
+        juzgar=juzgar,
+        preparar=preparar,
+        borrar=borrar,
+        git_status_fn=git_status,
+        raiz=raiz,
+        dir_clones=tmp_path / "clones",
+        stamp="prueba",
+        imprimir=lambda *_: None,
+    )
+
+
+def test_tope_detiene_antes_del_caso_que_lo_excederia(tmp_path):
+    deps = _deps(tmp_path, costos=[0.04] * 5, costo_juez=0.0)
+    resultado = _correr(tmp_path, deps)
+    llamadas = deps[0]
+    assert len(llamadas["despachar"]) == 1
+    assert llamadas["juzgar"] == ["T01"]
+    assert resultado["detenido_por_tope"] is True
+    assert [c["estado"] for c in resultado["casos"]] == ["ok"] + ["omitido_por_tope"] * 4
+    assert resultado["principal_modificado"] is False
+
+
+def test_no_llama_al_juez_sobre_el_tope(tmp_path):
+    config = {**CONFIG, "costo_estimado_caso_usd": 0.01}
+    deps = _deps(tmp_path, costos=[0.05], costo_juez=0.0)
+    resultado = _correr(tmp_path, deps, config=config)
+    assert deps[0]["juzgar"] == []
+    assert resultado["casos"][0]["estado"] == "sin_juicio_por_tope"
+
+
+def test_alcance_violado_puntaje_cero_sin_juez(tmp_path):
+    deps = _deps(tmp_path, alcance=" M src/systems/evals/x.py")
+    resultado = _correr(tmp_path, deps)
+    assert deps[0]["juzgar"] == []
+    assert resultado["casos"][0]["estado"] == "alcance_violado"
+    assert resultado["casos"][0]["puntaje"] == 0.0
+
+
+def test_rc_distinto_de_cero_es_fallo_sin_juez(tmp_path):
+    deps = _deps(tmp_path, rc=3)
+    resultado = _correr(tmp_path, deps)
+    assert deps[0]["juzgar"] == []
+    assert resultado["casos"][0]["estado"] == "fallo_despacho"
+    assert resultado["casos"][0]["puntaje"] == 0.0
+
+
+def test_borra_el_clon_siempre_aunque_el_despacho_falle(tmp_path):
+    deps = _deps(tmp_path, despachar_error=True)
+    resultado = _correr(tmp_path, deps, casos=_casos(1))
+    llamadas = deps[0]
+    assert resultado["casos"][0]["estado"] == "error_despacho"
+    assert len(llamadas["borrar"]) == 1
+    assert not llamadas["borrar"][0].exists()
+
+
+def test_detecta_principal_modificado(tmp_path):
+    deps = _deps(tmp_path, principal_cambia=True)
+    resultado = _correr(tmp_path, deps)
+    assert resultado["principal_modificado"] is True
+
+
+def test_totales_y_puntaje_medio(tmp_path):
+    deps = _deps(tmp_path, costos=[0.001] * 5, costo_juez=0.0005)
+    resultado = _correr(tmp_path, deps, casos=_casos(2))
+    assert resultado["puntaje_medio"] == pytest.approx(7.0)
+    assert resultado["costo_agentes_usd"] == pytest.approx(0.002)
+    assert resultado["costo_juez_usd"] == pytest.approx(0.001)
+    assert resultado["costo_total_usd"] == pytest.approx(0.003)
+
+
+def test_cli_solo_ruteo_no_despacha_ni_juzga(monkeypatch):
+    def prohibido(*args, **kwargs):
+        raise AssertionError("--solo-ruteo (o sin flags) no debe despachar ni juzgar")
+
+    monkeypatch.setattr(runner, "ejecutar_tareas", prohibido)
+    assert runner.main(["--solo-ruteo"]) == 0
+    assert runner.main([]) == 0
+
+
+def test_cli_aborta_si_depth_ya_definida(monkeypatch):
+    def prohibido(*args, **kwargs):
+        raise AssertionError("no debe despachar con DEPTH definida")
+
+    monkeypatch.setattr(runner, "ejecutar_tareas", prohibido)
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_DEPTH", "1")
+    assert runner.main(["--tareas", "1"]) == 1
+
+
+def test_cli_valida_rango_de_tareas(monkeypatch):
+    monkeypatch.setattr(runner, "ejecutar_tareas", lambda *a, **k: {})
+    assert runner.main(["--tareas", "0"]) == 1
+    assert runner.main(["--tareas", "99"]) == 1
+
+
+def test_guardar_resultados_escribe_json(tmp_path):
+    ruta = runner._guardar_resultados({"a": 1}, tmp_path, "20261214_120000")
+    assert ruta.name == "resultados_20261214_120000.json"
+    assert json.loads(ruta.read_text(encoding="utf-8")) == {"a": 1}
+
+
+def test_config_real_tiene_el_juez_en_la_allowlist():
+    config = runner.cargar_config()
+    assert config["modelo_juez"] == "anthropic/claude-haiku-5.5"
+    assert float(config["tope_usd"]) == pytest.approx(0.05)
+    assert float(config["costo_estimado_caso_usd"]) > 0
+    assert int(config["timeout_agente_s"]) > 0
+    allowlist = json.loads(
+        (Path(__file__).resolve().parents[2] / "core" / "config_guardrails_llm.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert config["modelo_juez"] in allowlist["modelos"]
+
+
+# --- Tarea 22b: captura del despacho (--detach/--monitor), sin_respuesta y timeout ---
+
+
+def _escribir_salida(clon, *, done=False, run_result=True, texto="", costo=0.003, tag="abc123"):
+    """Escribe `logs/deleg_<tag>.out.json` (y su cierre) como lo haria `--detach`."""
+    logs = Path(clon) / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    eventos = [
+        {
+            "type": "agent_event",
+            "event": {"type": "model", "model": {"id": "modelo", "provider": "openrouter"}},
+        },
+    ]
+    if done:
+        eventos.append({"type": "agent_event", "event": {"type": "done", "text": texto}})
+    if run_result:
+        eventos.append(
+            {"type": "run_result", "finishReason": "completed", "usage": {"totalCost": costo}}
+        )
+    out = logs / f"deleg_{tag}.out.json"
+    out.write_text("\n".join(json.dumps(e) for e in eventos) + "\n", encoding="utf-8")
+    (logs / f"deleg_{tag}.cierre.json").write_text(
+        json.dumps({"estado": "procedencia_rechazada", "procedencia": "UNKNOWN"}),
+        encoding="utf-8",
+    )
+    return out
+
+
+def test_despachar_en_clon_usa_detach_monitoriza_y_captura(tmp_path):
+    clon = tmp_path / "clon"
+    clon.mkdir()
+    registro = {}
+
+    def ejecutar(cmd, **kwargs):
+        registro["cmd"] = cmd
+        registro["env"] = kwargs.get("env")
+        out = _escribir_salida(clon, done=False, run_result=False)
+        registro["out"] = out
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "abc123", "pid": 1}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    llamadas_monitor = []
+
+    def monitor(ruta, *, max_espera, intervalo, clave):
+        llamadas_monitor.append({"ruta": ruta, "clave": clave})
+        _escribir_salida(clon, done=True, texto="respuesta capturada", costo=0.004)
+        return {"completado": True, "estado": "completado"}
+
+    despacho = runner.despachar_en_clon(
+        clon,
+        "programador",
+        "pregunta",
+        30,
+        python="py",
+        ejecutar=ejecutar,
+        monitor=monitor,
+        terminar=lambda _clon: None,
+    )
+    assert "--detach" in registro["cmd"]
+    assert "--espera" in registro["cmd"]
+    assert "ECOSISTEMA_DELEGATION_DEPTH" not in registro["cmd"]
+    assert "ECOSISTEMA_DELEGATION_DEPTH" not in registro["env"]
+    assert llamadas_monitor and llamadas_monitor[0]["clave"] == "abc123"
+    assert llamadas_monitor[0]["ruta"] == str(registro["out"])
+    assert despacho["texto"] == "respuesta capturada"
+    assert despacho["costo_usd"] == pytest.approx(0.004)
+    assert despacho["cierre"]["estado"] == "procedencia_rechazada"
+    assert despacho["rc"] == 0
+    assert despacho["estado"] == "ok"
+
+
+def test_despachar_en_clon_sin_salida_es_sin_respuesta(tmp_path):
+    clon = tmp_path / "clon"
+    clon.mkdir()
+    ruta_inexistente = clon / "logs" / "deleg_nada.out.json"
+
+    def ejecutar(cmd, **kwargs):
+        lanzamiento = {"completado": False, "salida": str(ruta_inexistente), "clave": "nada"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    despacho = runner.despachar_en_clon(
+        clon,
+        "programador",
+        "pregunta",
+        30,
+        python="py",
+        ejecutar=ejecutar,
+        monitor=lambda *a, **k: {"completado": True, "estado": "completado"},
+        terminar=lambda _clon: None,
+    )
+    assert despacho["texto"] == ""
+    assert despacho["estado"] == "sin_respuesta"
+    assert despacho["costo_usd"] == 0.0
+
+
+def test_despachar_en_clon_timeout_termina_el_hijo_del_clon(tmp_path):
+    clon = tmp_path / "clon"
+    clon.mkdir()
+
+    def ejecutar(cmd, **kwargs):
+        out = _escribir_salida(clon, done=False, run_result=False, tag="t1")
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "t1"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    tiempos = iter([0.0, 0.0, 100.0, 100.0, 100.0])
+    terminados = []
+    despacho = runner.despachar_en_clon(
+        clon,
+        "programador",
+        "pregunta",
+        5,
+        python="py",
+        ejecutar=ejecutar,
+        monitor=lambda *a, **k: {"completado": False, "estado": "en_curso"},
+        terminar=terminados.append,
+        reloj=lambda: next(tiempos),
+    )
+    assert despacho["estado"] == "timeout"
+    assert despacho["rc"] is None
+    assert terminados == [clon]
+
+
+class _Reloj:
+    """Reloj simulado: cada lectura avanza `paso` y se cuentan las lecturas (nunca duerme)."""
+
+    def __init__(self, paso=2.0):
+        self.paso = paso
+        self.t = 0.0
+        self.llamadas = 0
+
+    def __call__(self):
+        self.llamadas += 1
+        ahora = self.t
+        self.t += self.paso
+        return ahora
+
+
+def test_done_con_procedencia_rechazada_no_espera_al_limite_y_llega_al_juez(tmp_path):
+    """(a) El monitor nunca dice `completado`, pero el `done` ya esta: no hay falso timeout."""
+    reloj = _Reloj()
+    sondeos = []
+    terminados = []
+    juzgados = []
+
+    def ejecutar(cmd, **kwargs):
+        out = _escribir_salida(kwargs["cwd"], done=False, run_result=False, tag="a1")
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "a1"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    def monitor(ruta, *, max_espera, intervalo, clave):
+        sondeos.append(ruta)
+        _escribir_salida(
+            Path(ruta).parent.parent,
+            done=True,
+            texto="respuesta capturada",
+            costo=0.00045,
+            tag="a1",
+        )
+        return {"completado": False, "estado": "procedencia_rechazada"}
+
+    def despachar(clon, rol, consulta, timeout_s):
+        return runner.despachar_en_clon(
+            clon,
+            rol,
+            consulta,
+            timeout_s,
+            python="py",
+            ejecutar=ejecutar,
+            monitor=monitor,
+            terminar=terminados.append,
+            intervalo=2.0,
+            reloj=reloj,
+        )
+
+    def juzgar(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
+        juzgados.append((caso["id"], respuesta))
+        return {
+            "estado": "ok",
+            "puntaje": 10.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "responde",
+            "costo_usd": 0.0,
+            "crudo": None,
+        }
+
+    raiz = tmp_path / "principal"
+    raiz.mkdir()
+
+    def preparar(destino):
+        destino = Path(destino)
+        destino.mkdir(parents=True, exist_ok=True)
+        return destino
+
+    resultado = runner.ejecutar_tareas(
+        _casos(1),
+        CONFIG,
+        api_key="clave-falsa",
+        despachar=despachar,
+        juzgar=juzgar,
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        git_status_fn=lambda _ruta: "",
+        raiz=raiz,
+        dir_clones=tmp_path / "clones",
+        stamp="prueba",
+        imprimir=lambda *_: None,
+    )
+    caso = resultado["casos"][0]
+    assert caso["estado"] == "ok"
+    assert caso["puntaje"] == pytest.approx(10.0)
+    assert juzgados == [("T01", "respuesta capturada")]
+    assert caso["cierre"]["estado"] == "procedencia_rechazada"
+    assert caso["costo_agente_usd"] == pytest.approx(0.00045)
+    assert sondeos and terminados == []
+    # El reloj no avanzo mas de un intervalo: inicio + limite + un unico sondeo.
+    assert reloj.llamadas <= 3
+
+
+def test_sin_done_hasta_el_limite_es_timeout(tmp_path):
+    """(b) Sin `done` hasta el limite: timeout real, se termina el hijo y no hay texto."""
+    clon = tmp_path / "clon"
+    clon.mkdir()
+    reloj = _Reloj(paso=2.5)
+    sondeos = []
+    terminados = []
+
+    def ejecutar(cmd, **kwargs):
+        out = _escribir_salida(clon, done=False, run_result=False, tag="b1")
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "b1"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    def monitor(ruta, *, max_espera, intervalo, clave):
+        sondeos.append(ruta)
+        return {"completado": False, "estado": "en_curso"}
+
+    despacho = runner.despachar_en_clon(
+        clon,
+        "programador",
+        "pregunta",
+        5,
+        python="py",
+        ejecutar=ejecutar,
+        monitor=monitor,
+        terminar=terminados.append,
+        intervalo=2.0,
+        reloj=reloj,
+    )
+    assert despacho["estado"] == "timeout"
+    assert despacho["rc"] is None
+    assert despacho["texto"] == ""
+    assert sondeos
+    assert terminados == [clon]
+
+
+def test_done_que_aparece_justo_en_el_limite_no_es_timeout(tmp_path):
+    """(c) El `done` aparece en el ultimo sondeo, con el reloj ya en el limite: no es timeout."""
+    clon = tmp_path / "clon"
+    clon.mkdir()
+    reloj = _Reloj(paso=2.0)
+    terminados = []
+
+    def ejecutar(cmd, **kwargs):
+        out = _escribir_salida(clon, done=False, run_result=False, tag="c1")
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "c1"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    def monitor(ruta, *, max_espera, intervalo, clave):
+        _escribir_salida(clon, done=True, texto="llego al limite", costo=0.002, tag="c1")
+        return {"completado": False, "estado": "en_curso"}
+
+    despacho = runner.despachar_en_clon(
+        clon,
+        "programador",
+        "pregunta",
+        4,
+        python="py",
+        ejecutar=ejecutar,
+        monitor=monitor,
+        terminar=terminados.append,
+        intervalo=2.0,
+        reloj=reloj,
+    )
+    # limite = 2.0 (2.a lectura) + 4 = 6.0; el sondeo que encuentra el `done` arranca en 4.0 y su
+    # intervalo (2.0) lo deja justo en el limite: el caso no es timeout.
+    limite = 2.0 + 4
+    assert reloj.t + reloj.paso >= limite
+    assert despacho["estado"] == "ok"
+    assert despacho["texto"] == "llego al limite"
+    assert despacho["costo_usd"] == pytest.approx(0.002)
+    assert despacho["cierre"]["estado"] == "procedencia_rechazada"
+    assert terminados == []
+
+
+def test_done_que_aparece_tras_el_limite_no_es_timeout(tmp_path):
+    """Carrera: el limite se cumple y el `done` aterriza justo despues: se captura, no es timeout."""
+    clon = tmp_path / "clon"
+    clon.mkdir()
+    estado = {"t": 0.0, "llamadas": 0}
+    terminados = []
+
+    def reloj():
+        estado["llamadas"] += 1
+        if estado["llamadas"] == 3:
+            _escribir_salida(clon, done=True, texto="done de ultima hora", costo=0.003, tag="d1")
+            estado["t"] = 100.0
+        return estado["t"]
+
+    def ejecutar(cmd, **kwargs):
+        out = _escribir_salida(clon, done=False, run_result=False, tag="d1")
+        lanzamiento = {"completado": False, "salida": str(out), "clave": "d1"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(lanzamiento), stderr="")
+
+    despacho = runner.despachar_en_clon(
+        clon,
+        "programador",
+        "pregunta",
+        5,
+        python="py",
+        ejecutar=ejecutar,
+        monitor=lambda *a, **k: {"completado": False, "estado": "en_curso"},
+        terminar=terminados.append,
+        intervalo=2.0,
+        reloj=reloj,
+    )
+    assert despacho["estado"] == "ok"
+    assert despacho["texto"] == "done de ultima hora"
+    assert despacho["costo_usd"] == pytest.approx(0.003)
+    assert terminados == []
+
+
+
+def test_respuesta_vacia_es_sin_respuesta_sin_juez_ni_puntaje(tmp_path):
+    deps = _deps(tmp_path, textos=["   "], costos=[0.002])
+    resultado = _correr(tmp_path, deps, casos=_casos(1))
+    caso = resultado["casos"][0]
+    assert caso["estado"] == "sin_respuesta"
+    assert caso["puntaje"] is None
+    assert deps[0]["juzgar"] == []
+    assert resultado["sin_respuesta"] == 1
+    assert resultado["puntaje_medio"] is None
+    assert resultado["costo_agentes_usd"] == pytest.approx(0.002)
+
+
+def test_timeout_no_llama_al_juez_ni_puntua(tmp_path):
+    deps = _deps(tmp_path, estado="timeout", rc=None, costos=[0.002])
+    resultado = _correr(tmp_path, deps, casos=_casos(1))
+    caso = resultado["casos"][0]
+    assert caso["estado"] == "timeout"
+    assert caso["puntaje"] is None
+    assert deps[0]["juzgar"] == []
+    assert resultado["timeout"] == 1
+    assert resultado["costo_agentes_usd"] == pytest.approx(0.002)
+
+
+def test_puntaje_medio_excluye_sin_respuesta_y_la_cuenta_aparte(tmp_path):
+    deps = _deps(tmp_path, textos=["", "respuesta"], costos=[0.001, 0.001])
+    resultado = _correr(tmp_path, deps, casos=_casos(2))
+    estados = [c["estado"] for c in resultado["casos"]]
+    assert estados == ["sin_respuesta", "ok"]
+    assert deps[0]["juzgar"] == ["T02"]
+    assert resultado["puntaje_medio"] == pytest.approx(7.0)
+    assert resultado["sin_respuesta"] == 1
+
+
+def test_costo_del_agente_se_acumula_y_detiene_antes_del_siguiente(tmp_path):
+    config = {**CONFIG, "costo_estimado_caso_usd": 0.01}
+    deps = _deps(tmp_path, textos=["", ""], costos=[0.03, 0.03])
+    resultado = _correr(tmp_path, deps, casos=_casos(3), config=config)
+    estados = [c["estado"] for c in resultado["casos"]]
+    assert estados == ["sin_respuesta", "sin_respuesta", "omitido_por_tope"]
+    assert resultado["detenido_por_tope"] is True
+    assert resultado["costo_agentes_usd"] == pytest.approx(0.06)
+    assert len(deps[0]["despachar"]) == 2
+
+
+def test_principal_intacto_y_clon_borrado_con_excepcion(tmp_path):
+    deps = _deps(tmp_path, despachar_error=True)
+    resultado = _correr(tmp_path, deps, casos=_casos(1))
+    assert resultado["principal_modificado"] is False
+    assert len(deps[0]["borrar"]) == 1
+    assert not deps[0]["borrar"][0].exists()
+
+
+
+def test_json_del_lanzamiento_ignora_logs_con_llaves_y_usa_el_json_final():
+    lanzamiento = {"completado": False, "salida": "C:/clon/logs/deleg_x.out.json", "clave": "x"}
+    salida = (
+        "2026-12-14 - Delegacion - INFO - EJECUCION INICIADA: lanzar_agente_rol | "
+        "Kwargs: {'detach': True}\n" + json.dumps(lanzamiento, indent=2)
+    )
+    datos = runner._json_del_lanzamiento(salida)
+    assert datos["salida"] == "C:/clon/logs/deleg_x.out.json"
+    assert datos["clave"] == "x"
+    assert runner._json_del_lanzamiento("sin json") == {}
+

@@ -21,4 +21,7 @@ resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se m
 - `19_gates_seguridad.md` — Bitácora — Encargo 19 (S2.15): compuertas de seguridad (audit_secrets con exit 1, CI en semana2, allowlist en clientes, `--force`)
 - `20_indice_documentos.md` — Bitácora — Encargo 20 (S2.16): índice de documentos (fichas, `gen_indice_docs --check` en CI y push, auditoría movida a docs/auditorias)
 - `21_documentacion_vigente.md` — Bitácora — Encargo 21 (S2.17): documentación vigente (protocolos operativos reales, estado S2.11-S2.17, documentos superados y sin `H:\` ni herramientas inexistentes)
+- `22_banco_evaluacion_juez.md` — Bitácora — Encargo 22 (S2.18): banco de evaluación con juez (ruteo determinista 17/20, juez Haiku sobre clon desechable y tope de costo)
+- `22b_banco_evaluacion_captura.md` — Bitácora — Encargo 22b (S2.18b): captura de la salida del despacho (`--detach`/`--monitor`), estados `sin_respuesta` y `timeout` sin juez ni puntaje falso
+- `22c_banco_evaluacion_falso_timeout.md` — Bitácora — Encargo 22c (S2.18c): la vigilancia se ancla en el `done` del archivo, no en `completado`; `procedencia_rechazada` ya no produce un falso timeout
 
