@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 51 documentos con ficha, 30 excluidos de la ficha.
+Total: 52 documentos con ficha, 30 excluidos de la ficha.
 
 ## Vigente
 
@@ -77,6 +77,7 @@ Total: 51 documentos con ficha, 30 excluidos de la ficha.
 | [docs/bitacora_cline/27_sesion_raiz_y_topes_por_rol.md](docs/bitacora_cline/27_sesion_raiz_y_topes_por_rol.md) | Encargo 27 (S2.22): sesion raiz y topes por rol | Lanzador oficial de la sesion raiz (topologia A) con sesion=raiz en meta/cierre/ledger, monitor de espera larga hasta 1200 s, topes por rol y procedencia no_verificado_por_corte. |
 | [docs/bitacora_cline/28_bloque_d_gobernanza.md](docs/bitacora_cline/28_bloque_d_gobernanza.md) | Bloque D: gobernanza viva y procedencia rechazada | Cierra el Bloque D (H-7/H-9/H-10): estado y backlog vivos, procedencia rechazada como fallo duro con alerta local, log_execution sin valores crudos y puntero cruzado de reglas. |
 | [docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md](docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md) | Esperas baratas, push desacoplado, FinOps y log sin ruido | S2.24 (encargo 29): monitor compacto de una linea, push desacoplado con archivo de estado, FinOps por sesion, log sin ruido y R21-R23/T06-T08 del banco (23/23 de ruteo). |
+| [docs/bitacora_cline/30_bloque_e1_delegacion.md](docs/bitacora_cline/30_bloque_e1_delegacion.md) | E1a: partir delegacion.py en roles_repo, ledger y eventos | S2.25 (encargo 30b): refactor puro de delegacion.py (1747 -> 1376 lineas) en roles_repo, ledger y eventos, con pytest 604 passed, 1 skipped antes y despues. |
 
 ### auditoria
 

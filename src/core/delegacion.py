@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -13,27 +12,113 @@ from pathlib import Path
 from src.core import presupuesto
 from src.core.auditoria import log_execution
 from src.core.consola import habilitar_utf8
+from src.core.eventos import (
+    _TIPOS_EVENTO_DONE,
+    _extras_de_tope,
+    _iterar_eventos_jsonl,
+    _ruta_hermana,
+    _tag_desde_ruta,
+    buscar_evento_done,
+    buscar_modelo_despacho,
+    buscar_run_result,
+    extraer_metricas,
+)
 from src.core.gate_modelos import (
-    extraer_modelo_agent_event,
-    extraer_modelo_run_result,
     procedencia_por_corte,
     registrar_procedencia,
     verificar_procedencia,
     verificar_procedencia_evento,
 )
+from src.core.ledger import (
+    _ENV_LEDGER,
+    _ENV_LOGS_DIR,
+    _LEDGER_DEFAULT,
+    ESTADOS_COMPLETADOS,
+    ESTADOS_NO_BLOQUEANTES,
+    IDEMPOTENCIA_EN_VUELO_SEGUNDOS,
+    IDEMPOTENCIA_TTL_SEGUNDOS,
+    RC_PROCEDENCIA_RECHAZADA,
+    anotar_despacho,
+    clave_idempotencia,
+    despacho_reciente,
+    registrar_alerta_procedencia,
+    ruta_alertas,
+    ruta_ledger,
+    ruta_logs_delegacion,
+)
 from src.core.logging_config import get_logger
+from src.core.roles_repo import (
+    _CONFIG_ROLES,
+    _GUARDRAIL_TERMINAL,
+    _ROLES_OPERATIVOS,
+    _SKILLS_DIR,
+    RolDesconocidoError,
+    _bloque_skills,
+    _con_nombre_operativo,
+    _ruta_cline_cli,
+    cargar_alias_legados,
+    cargar_config_roles,
+    cargar_roles_operativos,
+    cargar_system_prompt,
+    construir_comando,
+    nombre_operativo,
+    normalizar_rol,
+    resolver_modelo_rol,
+    skills_de_rol,
+)
+
+# E1a: la fachada sigue exponiendo TODO lo que exponia antes (sesion_raiz, evals, presupuesto y los
+# tests importan estos nombres de `src.core.delegacion`). E1b los reducira a lo que de verdad se use.
+# El orden es el que exige RUF022 (alfabetico): no lo agrupes por modulo, se rompe el linter.
+__all__ = [
+    "ESTADOS_COMPLETADOS",
+    "ESTADOS_NO_BLOQUEANTES",
+    "IDEMPOTENCIA_EN_VUELO_SEGUNDOS",
+    "IDEMPOTENCIA_TTL_SEGUNDOS",
+    "RC_PROCEDENCIA_RECHAZADA",
+    "_CONFIG_ROLES",
+    "_ENV_LEDGER",
+    "_ENV_LOGS_DIR",
+    "_GUARDRAIL_TERMINAL",
+    "_LEDGER_DEFAULT",
+    "_ROLES_OPERATIVOS",
+    "_SKILLS_DIR",
+    "_TIPOS_EVENTO_DONE",
+    "RolDesconocidoError",
+    "_bloque_skills",
+    "_con_nombre_operativo",
+    "_extras_de_tope",
+    "_iterar_eventos_jsonl",
+    "_ruta_cline_cli",
+    "_ruta_hermana",
+    "_tag_desde_ruta",
+    "anotar_despacho",
+    "buscar_evento_done",
+    "buscar_modelo_despacho",
+    "buscar_run_result",
+    "cargar_alias_legados",
+    "cargar_config_roles",
+    "cargar_roles_operativos",
+    "cargar_system_prompt",
+    "clave_idempotencia",
+    "construir_comando",
+    "despacho_reciente",
+    "extraer_metricas",
+    "nombre_operativo",
+    "normalizar_rol",
+    "registrar_alerta_procedencia",
+    "resolver_modelo_rol",
+    "ruta_alertas",
+    "ruta_ledger",
+    "ruta_logs_delegacion",
+    "skills_de_rol",
+]
 
 logger = get_logger("Delegacion")
 
 # Raiz del proyecto (delegacion.py esta en src/core/)
 _ROOT = Path(__file__).resolve().parents[2]
-# Registro de modelos por rol (espejo de la seccion "MODELO REQUERIDO" de cada SKILL.md)
-_CONFIG_ROLES = Path(__file__).resolve().parent / "config_roles_modelos.json"
-# Roles definitivos (claves = SSOT) + skills de .cline/skills/ por rol y alias de ids legados.
-# Archivo NO sellado; el SSOT sigue siendo config_roles_modelos.json.
-_ROLES_OPERATIVOS = Path(__file__).resolve().parent / "roles_operativos.json"
-# Directorio de skills (system prompt de cada rol)
-_SKILLS_DIR = _ROOT / "src" / "skills"
+
 
 # --- Cortacircuito de delegacion (anti-"tormenta de spawns") ---
 # El orquestador raiz despacha en profundidad 0; el hijo recibe la profundidad
@@ -41,20 +126,6 @@ _SKILLS_DIR = _ROOT / "src" / "skills"
 # MAX_DEPTH, se BLOQUEA (fail-closed): el arbol de despacho no crece sin cota.
 _ENV_PROFUNDIDAD = "ECOSISTEMA_DELEGATION_DEPTH"
 MAX_DEPTH = 1
-
-# Directiva inyectada SIEMPRE en el system prompt del hijo: lo convierte en hoja
-# TERMINAL del arbol de despacho (no re-delega), neutralizando la regla de
-# enrutamiento de `.clinerules` que solo aplica al orquestador de nivel raiz.
-_GUARDRAIL_TERMINAL = (
-    "\n\n## CORTACIRCUITO DE DELEGACION (inyectado por el orquestador)\n"
-    "- Eres un agente TERMINAL (hoja del arbol de despacho). TIENES PROHIBIDO delegar "
-    "a otros roles.\n"
-    "- IGNORA cualquier regla de enrutamiento de `.clinerules` que te ordene delegar: "
-    "esa regla aplica SOLO al orquestador de nivel raiz.\n"
-    "- Ejecuta tu tarea directamente y termina.\n"
-    "- Trabaja siempre dentro del directorio de trabajo indicado en la tarea; no hagas cd "
-    "a otra carpeta ni inventes rutas absolutas.\n"
-)
 
 
 class DelegacionBloqueadaError(RuntimeError):
@@ -82,305 +153,6 @@ def entorno_hijo(profundidad: int | None = None) -> dict:
         "PYTHONUTF8": "1",
         "PYTHONIOENCODING": "utf-8",
     }
-
-
-# --- Idempotencia de despacho (anti-duplicados) ---
-# Misma consulta al mismo rol dentro de la ventana TTL no se vuelve a despachar.
-# El cortacircuito limita la PROFUNDIDAD; esto limita los DUPLICADOS del nivel raiz.
-# Ledger append-only (jsonl) en logs/.
-_ENV_LEDGER = "ECOSISTEMA_DELEGATION_LEDGER"
-_LEDGER_DEFAULT = _ROOT / "logs" / "delegacion_idempotencia.jsonl"
-IDEMPOTENCIA_TTL_SEGUNDOS = 300
-# Ventana corta de "en vuelo": un despacho lanzado en segundo plano (estado="lanzado")
-# bloquea duplicados solo mientras corre. Asi un despacho INTERRUMPIDO no envenena el
-# ledger 300s (fallo observado: "timeout del shell + despacho omitido").
-IDEMPOTENCIA_EN_VUELO_SEGUNDOS = 90
-
-# Estados de cierre que cuentan como despacho COMPLETADO (y por tanto anotado en el ledger):
-# procedencia verificada (MATCH) o exito sin fuente de modelo (UNKNOWN -> no verificado).
-ESTADOS_COMPLETADOS = ("completado", "completado_no_verificado")
-
-# Estados que se anotan en el ledger pero NO bloquean la idempotencia: un rechazo de procedencia
-# NO es un exito (no se marca completado), pero tampoco debe impedir reintentar el despacho de
-# inmediato: la linea queda como rastro de auditoria y el reintento vuelve a lanzarse.
-ESTADOS_NO_BLOQUEANTES = ("procedencia_rechazada",)
-
-# Codigo de salida propio del rechazo de procedencia (H-7): es un FALLO DURO, no un aviso.
-# 3 = despacho omitido por idempotencia, 4 = bloqueado por presupuesto, 5 = procedencia rechazada.
-RC_PROCEDENCIA_RECHAZADA = 5
-
-# Directorio de salida de despachos en segundo plano (override por env para tests).
-_ENV_LOGS_DIR = "ECOSISTEMA_DELEGATION_LOGS_DIR"
-
-
-def ruta_logs_delegacion() -> Path:
-    """Directorio donde el modo detach deja la salida del hijo (override por env)."""
-    return Path(os.environ.get(_ENV_LOGS_DIR, str(_ROOT / "logs")))
-
-
-def ruta_alertas() -> Path:
-    """Archivo de alertas LOCALES de despachos (`alertas_despachos.jsonl`).
-
-    Vive en el mismo directorio que las salidas de los despachos, asi que el override
-    `ECOSISTEMA_DELEGATION_LOGS_DIR` que ya usan las pruebas lo mantiene hermetico.
-    """
-    return ruta_logs_delegacion() / "alertas_despachos.jsonl"
-
-
-def ruta_ledger() -> Path:
-    """Ruta del ledger de idempotencia (override por env para tests/entornos)."""
-    return Path(os.environ.get(_ENV_LEDGER, str(_LEDGER_DEFAULT)))
-
-
-def clave_idempotencia(agent_id: str, task: str) -> str:
-    """Clave estable de despacho: misma (rol, tarea) => misma clave."""
-    return hashlib.sha256(f"{agent_id}\x00{task}".encode()).hexdigest()
-
-
-def despacho_reciente(clave: str, panel: Path, ahora: float | None = None) -> bool:
-    """True si `clave` ya se COMPLETO (o esta en vuelo) dentro de su ventana.
-
-    Un despacho solo bloquea a los duplicados cuando consta COMPLETADO (TTL normal).
-    Un despacho en vuelo (estado="lanzado", p.ej. un hijo en segundo plano) bloquea
-    solo durante la ventana corta de re-entrada. Asi un despacho INTERRUMPIDO no
-    envenena el ledger: permite reintentar (corrige "timeout + despacho omitido").
-
-    Manda el ULTIMO registro de la clave (el estado VIGENTE): sin eso, la linea "lanzado"
-    del lanzamiento original seguiria bloqueando 90 s aunque despues se hubiera anotado un
-    rechazo, y el reintento inmediato que exige H-7 quedaria frenado.
-    Los estados de `ESTADOS_NO_BLOQUEANTES` (procedencia rechazada) se anotan pero NO
-    bloquean: no son un exito, solo un rastro para la auditoria.
-    """
-    if not panel.exists():
-        return False
-    ahora = time.time() if ahora is None else ahora
-    ultimo = None
-    try:
-        with open(panel, encoding="utf-8") as f:
-            for linea in f:
-                try:
-                    registro = json.loads(linea)
-                except json.JSONDecodeError:
-                    continue
-                if registro.get("clave") == clave:
-                    ultimo = registro
-    except OSError:
-        return False
-    if ultimo is None or ultimo.get("estado") in ESTADOS_NO_BLOQUEANTES:
-        return False
-    try:
-        edad = ahora - float(ultimo.get("ts", 0))
-    except (TypeError, ValueError):
-        return False
-    if ultimo.get("estado") == "lanzado":
-        return edad < IDEMPOTENCIA_EN_VUELO_SEGUNDOS
-    return edad < IDEMPOTENCIA_TTL_SEGUNDOS
-
-
-def anotar_despacho(
-    clave: str, panel: Path, ahora: float | None = None, estado: str = "completado", extra: dict | None = None
-) -> None:
-    """Registra la clave en el ledger append-only (con su estado).
-
-    estado="completado": despacho que termino con exito (bloquea duplicados por TTL).
-    estado="lanzado": despacho en segundo plano aun en vuelo (bloqueo corto).
-    `extra`: campos adicionales (p.ej. metricas de uso/costo y procedencia al cerrar un despacho).
-    """
-    ahora = time.time() if ahora is None else ahora
-    panel.parent.mkdir(parents=True, exist_ok=True)
-    registro = {"clave": clave, "ts": ahora, "estado": estado}
-    if extra:
-        registro.update({k: v for k, v in extra.items() if k not in registro})
-    with open(panel, "a", encoding="utf-8") as f:
-        f.write(json.dumps(registro, ensure_ascii=False) + "\n")
-
-
-def registrar_alerta_procedencia(cierre) -> Path | None:
-    """Deja UNA linea de alerta LOCAL por cada procedencia rechazada (H-7).
-
-    Antes, un MISMATCH solo producia un `logger.error`: el hijo ya habia gastado tokens y
-    escrito archivos y nadie se enteraba. La alerta es **local** (un JSONL append en
-    `ruta_alertas()`): nada de red, Telegram ni correo.
-
-    Nunca tumba el cierre: si la escritura falla (permisos, ruta imposible, disco lleno),
-    se avisa con `logger.warning` y se devuelve `None`.
-    """
-    ruta = None
-    try:
-        ruta = ruta_alertas()
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        cierre = cierre or {}
-        registro = {
-            "ts": time.time(),
-            "tipo": "procedencia_rechazada",
-            "estado": cierre.get("estado"),
-            "agent_id": cierre.get("agent_id"),
-            "clave": cierre.get("clave"),
-            "procedencia": cierre.get("procedencia"),
-            "modelo_declarado": cierre.get("modelo_declarado"),
-            "modelo_cline": cierre.get("modelo_cline"),
-            "provider_cline": cierre.get("provider_cline"),
-            "costo_usd": cierre.get("costo_usd", cierre.get("totalCost")),
-            "verificado": False,
-        }
-        with open(ruta, "a", encoding="utf-8") as f:
-            f.write(json.dumps(registro, ensure_ascii=False) + "\n")
-        return ruta
-    except OSError as exc:
-        logger.warning(f"No se pudo registrar la alerta de procedencia en {ruta}: {exc}")
-        return None
-
-
-def _ruta_cline_cli():
-    """Localiza cline-cli.exe sin hardcodear el usuario ni la ruta absoluta.
-
-    Orden: 1) LOCALAPPDATA\\Cline\\cline-cli.exe  2) PATH.
-    """
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        candidato = Path(local) / "Cline" / "cline-cli.exe"
-        if candidato.exists():
-            return str(candidato)
-    return "cline-cli"
-
-
-def cargar_config_roles():
-    """Carga el registro de modelos por rol desde config_roles_modelos.json."""
-    with open(_CONFIG_ROLES, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def cargar_roles_operativos() -> dict:
-    """Carga el mapa de roles definitivos (clave = id del SSOT + skills) desde roles_operativos.json.
-
-    Este archivo NO es el SSOT: declara que skills de `.cline/skills/` puede cargar cada rol bajo
-    demanda. Sus claves son exactamente las de config_roles_modelos.json.
-    """
-    with open(_ROLES_OPERATIVOS, "r", encoding="utf-8") as f:
-        return json.load(f).get("roles", {})
-
-
-def cargar_alias_legados() -> dict:
-    """Mapa {id legado -> id nuevo} para bitacoras, docs historicos y el ledger de idempotencia."""
-    with open(_ROLES_OPERATIVOS, "r", encoding="utf-8") as f:
-        return json.load(f).get("alias_legados", {})
-
-
-def normalizar_rol(agent_id):
-    """Devuelve el id del SSOT de un rol: id nuevo -> igual; alias legado -> id nuevo.
-
-    Un id desconocido se devuelve igual a proposito: `resolver_modelo_rol` lanza
-    `RolDesconocidoError` (fail-closed, sin fallback silencioso).
-    """
-    if not isinstance(agent_id, str):
-        return agent_id
-    if agent_id in cargar_roles_operativos():
-        return agent_id
-    return cargar_alias_legados().get(agent_id, agent_id)
-
-
-def nombre_operativo(agent_id):
-    """Nombre definitivo del rol (acepta alias legado o id nuevo); None si no esta registrado."""
-    roles = cargar_roles_operativos()
-    if agent_id in roles:
-        return agent_id
-    nuevo = cargar_alias_legados().get(agent_id)
-    return nuevo if nuevo in roles else None
-
-
-def skills_de_rol(agent_id) -> list:
-    """Skills de `.cline/skills/` que el rol puede cargar bajo demanda (acepta alias o id nuevo).
-
-    Lista vacia si el rol no esta en roles_operativos.json o no declara skills.
-    """
-    entrada = cargar_roles_operativos().get(normalizar_rol(agent_id))
-    if entrada is None:
-        return []
-    return list(entrada.get("skills", []))
-
-
-def _bloque_skills(agent_id) -> str:
-    """Bloque FIJO de skills disponibles para el rol (mismo texto siempre: no rompe la cache)."""
-    skills = skills_de_rol(agent_id)
-    if not skills:
-        return ""
-    lineas = [
-        "\n\n## SKILLS DISPONIBLES (bajo demanda)",
-        *[f"- {nombre}: Get-Content -Encoding UTF8 .cline\\skills\\{nombre}\\SKILL.md" for nombre in skills],
-        "Léela solo antes de tocar esa tecnología.",
-    ]
-    return "\n".join(lineas)
-
-
-def _con_nombre_operativo(resultado, agent_id):
-    """Agrega 'nombre_operativo' al dict de salida cuando el rol tiene alias aprobado."""
-    alias = nombre_operativo(agent_id)
-    if alias is not None and isinstance(resultado, dict):
-        return {**resultado, "nombre_operativo": alias}
-    return resultado
-
-
-class RolDesconocidoError(ValueError):
-    """El id del rol no esta en config_roles_modelos.json (fail-closed, sin fallback)."""
-
-
-def resolver_modelo_rol(agent_id):
-    """Devuelve (provider, model, prioridad) para un rol registrado.
-
-    Un rol no registrado lanza RolDesconocidoError: antes caia en silencio al tier "max",
-    lo que ocultaba errores de tipeo y alias viejos (ver Semana 2, S2.2).
-    """
-    config = cargar_config_roles()
-    rol = config.get("roles", {}).get(agent_id)
-    if rol is None:
-        raise RolDesconocidoError(
-            f"Rol '{agent_id}' no registrado en config_roles_modelos.json "
-            f"(registrados: {sorted(config.get('roles', {}))})"
-        )
-    return rol["provider"], rol["model"], rol.get("prioridad", "mid")
-
-
-def cargar_system_prompt(agent_id):
-    """Carga el SKILL.md del rol para usarlo como system prompt del agente generado."""
-    skill = _SKILLS_DIR / agent_id / "SKILL.md"
-    if not skill.exists():
-        raise FileNotFoundError(f"No existe SKILL.md para el rol '{agent_id}': {skill}")
-    return skill.read_text(encoding="utf-8")
-
-
-def construir_comando(agent_id, task, timeout=0, json_output=True, yolo=True):
-    """Construye la lista de argumentos para cline-cli.exe forzando el modelo del rol.
-
-    yolo=True  -> modo autonomo (auto-aprueba un set limitado de herramientas). Necesario
-                  para subagentes que deben ejecutar herramientas sin intervencion humana.
-    yolo=False -> modo act (requiere aprobacion). Mas seguro, pero bloquea agentes autonomos.
-
-    No incluye secretos: el CLI usa su propia autenticacion (cline auth). Cumple la
-    regla de seguridad del ecosistema (cero secretos en codigo).
-    """
-    # Acepta el id nuevo ('programador') o un alias legado ('rol-aula'); normaliza al id del SSOT.
-    agent_id = normalizar_rol(agent_id)
-    provider, model, prioridad = resolver_modelo_rol(agent_id)
-    # Bloque de skills ANTES del cortacircuito (texto fijo: apto para la cache del prompt).
-    system_prompt = cargar_system_prompt(agent_id) + _bloque_skills(agent_id) + _GUARDRAIL_TERMINAL
-
-    cmd = [
-        _ruta_cline_cli(),
-        "--provider", provider,
-        "--model", model,
-        "--system", system_prompt,
-        "--cwd", str(_ROOT),
-    ]
-    if yolo:
-        cmd.append("-y")  # modo autonomo (set limitado de herramientas auto-aprobadas)
-    else:
-        cmd += ["--auto-approve", "false"]  # modo act: requiere aprobacion
-    if json_output:
-        cmd.append("--json")
-    if timeout:
-        cmd += ["--timeout", str(timeout)]
-    cmd.append(task)
-    return cmd, provider, model, prioridad
 
 
 def _leer_si_existe(ruta, limite: int = 20000) -> str:
@@ -634,7 +406,7 @@ def _despachar_en_segundo_plano(
 # (Start-Sleep + tail/Get-Content): el guard anti-bucle del arnes los corta y pide intervencion
 # del usuario. Este modo hace la espera DENTRO de Python (una sola invocacion) y sale EN CUANTO
 # aparece el evento `done` del hijo.
-_TIPOS_EVENTO_DONE = ("done",)
+
 # Espera maxima de UNA llamada al monitor (encargo 27). El sondeo ocurre DENTRO de Python, asi que
 # una espera larga no necesita comandos de shell repetidos (que el arnes corta a las 5 llamadas
 # identicas). Medido en el encargo 27: la herramienta de comandos del orquestador corta a 30 s, por
@@ -660,148 +432,6 @@ def _max_espera_valida(valor):
             f"--max-espera: {segundos:g} s fuera de rango (0..{MAX_ESPERA_MONITOR} s)"
         )
     return segundos
-
-
-def _iterar_eventos_jsonl(ruta):
-    """Genera los objetos JSON ya parseados del archivo de salida JSONL del hijo (tolerante).
-
-    Ignora lineas vacias o corruptas: la salida del hijo se escribe de forma incremental, por
-    lo que la ultima linea puede estar a medias mientras el proceso sigue vivo.
-    """
-    try:
-        with open(ruta, encoding="utf-8", errors="replace") as f:
-            for linea in f:
-                linea = linea.strip()
-                if not linea:
-                    continue
-                try:
-                    yield json.loads(linea)
-                except json.JSONDecodeError:
-                    continue
-    except OSError:
-        return
-
-
-def buscar_evento_done(ruta_salida):
-    """Devuelve el evento que marca el FIN del hijo si ya esta en la salida, o None.
-
-    El hijo (`cline-cli --json`) emite eventos JSONL; el cierre llega como:
-      - {"type": "agent_event", "event": {"type": "done", ...}}   (evento explicito del agente)
-      - {"type": "run_result", "finishReason": "completed", ...}  (cierre del proceso, respaldo)
-    Se prioriza el evento `done`; si solo esta el `run_result`, se usa como respaldo.
-    """
-    done = None
-    run_result = None
-    for obj in _iterar_eventos_jsonl(ruta_salida):
-        if not isinstance(obj, dict):
-            continue
-        evento = obj.get("event")
-        if isinstance(evento, dict) and evento.get("type") in _TIPOS_EVENTO_DONE:
-            done = evento
-        if obj.get("type") == "run_result":
-            run_result = obj
-    crudo = done if done is not None else run_result
-    if crudo is None:
-        return None
-    return {
-        "tipo": "done" if done is not None else "run_result",
-        "reason": crudo.get("reason") or crudo.get("finishReason"),
-        "texto": crudo.get("text") or "",
-        "iteraciones": crudo.get("iterations"),
-        "uso": crudo.get("usage"),
-        "crudo": crudo,
-    }
-
-
-def buscar_run_result(ruta_salida):
-    """Ultimo evento `run_result` (cierre del proceso hijo) del JSONL, o None si aun no esta."""
-    ultimo = None
-    for obj in _iterar_eventos_jsonl(ruta_salida):
-        if isinstance(obj, dict) and obj.get("type") == "run_result":
-            ultimo = obj
-    return ultimo
-
-
-def buscar_modelo_despacho(ruta_salida):
-    """Modelo que Cline registro en la salida del despacho: `((model.id, model.provider), origen)`.
-
-    Orden de busqueda (el mas fiable primero):
-      1. el ULTIMO `run_result` que traiga `model` (origen `"run_result"`; forma actual 14-dic);
-      2. si no hay, el PRIMER `agent_event` con `model` (origen `"agent_event"`; salidas antiguas).
-
-    None si ninguna fuente trae el modelo (=> procedencia UNKNOWN, nunca se asume MATCH).
-    Tolerante a lineas corruptas del JSONL.
-    """
-    run_result = None
-    for obj in _iterar_eventos_jsonl(ruta_salida):
-        if isinstance(obj, dict) and obj.get("type") == "run_result" and obj.get("model") is not None:
-            run_result = obj  # se queda con el ULTIMO run_result que traiga modelo
-    hallado = extraer_modelo_run_result(run_result) if run_result is not None else None
-    if hallado is not None:
-        return hallado, "run_result"
-    for obj in _iterar_eventos_jsonl(ruta_salida):
-        hallado = extraer_modelo_agent_event(obj)
-        if hallado is not None:
-            return hallado, "agent_event"
-    return None
-
-
-def extraer_metricas(run_result) -> dict:
-    """Metricas de uso/costo del `run_result` para el ledger (alimenta el tope de costo y la cache).
-
-    Claves: inputTokens, cacheReadTokens, outputTokens, totalCost, iterations, durationMs,
-    tasaCache (= cacheReadTokens / inputTokens, 4 decimales; None si no se puede calcular).
-    Lo que no venga en el run_result queda en None (no se inventa).
-    """
-    rr = run_result if isinstance(run_result, dict) else {}
-    uso = rr.get("usage") if isinstance(rr.get("usage"), dict) else {}
-    entrada = uso.get("inputTokens")
-    cache = uso.get("cacheReadTokens")
-    tasa = None
-    if isinstance(entrada, (int, float)) and isinstance(cache, (int, float)) and entrada > 0:
-        tasa = round(cache / entrada, 4)
-    return {
-        "inputTokens": entrada,
-        "cacheReadTokens": cache,
-        "outputTokens": uso.get("outputTokens"),
-        "totalCost": uso.get("totalCost"),
-        "iterations": rr.get("iterations"),
-        "durationMs": rr.get("durationMs"),
-        "tasaCache": tasa,
-    }
-
-
-def _tag_desde_ruta(ruta):
-    """Extrae el tag del nombre de salida de un despacho --detach (`deleg_<tag>.out.json`).
-
-    Es el prefijo (12 hex) de la clave de idempotencia del despacho; permite reportar una
-    `clave` identificable aunque el monitor solo reciba la RUTA_SALIDA.
-    """
-    nombre = Path(ruta).name
-    prefijo, sufijo = "deleg_", ".out.json"
-    if nombre.startswith(prefijo) and nombre.endswith(sufijo):
-        return nombre[len(prefijo):-len(sufijo)] or None
-    return None
-
-
-def _ruta_hermana(ruta_salida, sufijo):
-    """`deleg_<tag>.out.json` -> `deleg_<tag>.<sufijo>.json` (meta / cierre); None si no es de despacho."""
-    tag = _tag_desde_ruta(ruta_salida)
-    if tag is None:
-        return None
-    return Path(ruta_salida).with_name(f"deleg_{tag}.{sufijo}.json")
-
-
-def _extras_de_tope(meta) -> dict:
-    """Campos de tope/flujo/sesion que acompanan a las lineas del ledger y al cierre (si los hay)."""
-    extra = {}
-    if meta.get("flujo") is not None:
-        extra["flujo"] = meta["flujo"]
-    if meta.get("tope_usd") is not None:
-        extra["tope_usd"] = meta["tope_usd"]
-    if meta.get("sesion") is not None:
-        extra["sesion"] = meta["sesion"]
-    return extra
 
 
 def _procedencia_del_cierre(ruta_salida, meta):
@@ -1744,4 +1374,3 @@ def _main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(_main())
-

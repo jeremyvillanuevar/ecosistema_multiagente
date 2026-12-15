@@ -1487,8 +1487,10 @@ def test_h7_la_via_sincrona_sale_con_5_y_el_caso_bueno_sigue_saliendo_con_0(monk
 def test_h7_registrar_alerta_no_tumba_el_cierre_si_no_puede_escribir(monkeypatch, tmp_path):
     # `no` es un ARCHIVO: no se puede crear `no/existe/` dentro, asi que la escritura falla.
     (tmp_path / "no").write_text("estoy en medio", encoding="utf-8")
+    # E1a: `registrar_alerta_procedencia` vive en `src.core.ledger` y resuelve `ruta_alertas` en SU
+    # modulo; parchear la fachada `delegacion` ya no surtiria efecto.
     monkeypatch.setattr(
-        delegacion, "ruta_alertas", lambda: tmp_path / "no" / "existe" / "alertas.jsonl"
+        "src.core.ledger.ruta_alertas", lambda: tmp_path / "no" / "existe" / "alertas.jsonl"
     )
     assert delegacion.registrar_alerta_procedencia({"estado": "procedencia_rechazada"}) is None
 
