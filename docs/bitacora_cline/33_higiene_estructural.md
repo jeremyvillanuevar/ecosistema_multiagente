@@ -272,5 +272,17 @@ Los dos runbooks citaban `tests/` como carpeta del repo (drift del propio E4) y 
 `src/`, con la nota de la convención en el de redespliegue. Sin PR, sin tocar el SSOT y sin cambios de
 código: el relanzamiento es **solo documental**.
 
+### 8.7 Incidente de autoría en el commit de cierre (transparencia)
+
+El commit `4ad3b85` (cierre 33d) salió con el autor del `git config` **local** del repo
+(`Ecosistema Multiagente <ecosistema@multiagente.local>`) en lugar del autor fijo
+`Cline (agente IA de Jeremy Villanueva) <noreply@local>`: la sesión raíz 2 no heredó el override que sí
+usaron 33b/33c y los encargos anteriores. El commit ya estaba subido a `origin/semana2` cuando se
+detectó, y corregirlo exigiría reescribir historia publicada (`--force`), **prohibido** por las reglas
+duras; por eso se deja tal cual, documentado aquí, y este commit de corrección va con el autor fijo
+vía `git -c user.name=... -c user.email=...` (verificado con `git log --format='%an <%ae>'`).
+Sin efecto sobre el contenido: los cinco archivos son idénticos a los revisados en §8.6.
+
+
 
 
