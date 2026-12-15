@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "_comentario": "Dataset del banco de evaluacion (S2.18). R01-R20 salen de la tabla §4.1 de docs/auditorias/2026-12-14_auditoria_integral.md con el rol CORRECTO como esperado (el banco mide; no arregla). T01-T05 son tareas de solo lectura y baratas; su orden es el de --tareas N.",
+  "_comentario": "Dataset del banco de evaluacion (S2.18; ampliado en S2.24). R01-R20 salen de la tabla §4.1 de docs/auditorias/2026-12-14_auditoria_integral.md con el rol CORRECTO como esperado (el banco mide; no arregla); R21-R23 son los tres casos de ruteo aprobados por Nexo (S2.24). T01-T08 son tareas de solo lectura y baratas; su orden es el de --tareas N.",
   "casos": [
     {
       "id": "R01",
@@ -125,6 +125,24 @@
       "rol_esperado": "documentador"
     },
     {
+      "id": "R21",
+      "tipo": "ruteo",
+      "consulta": "El despacho terminó con un modelo distinto del declarado: ¿cuenta como completado o es un fallo duro?",
+      "rol_esperado": "arquitecto-ecosistema"
+    },
+    {
+      "id": "R22",
+      "tipo": "ruteo",
+      "consulta": "¿Dónde vive el backlog y el estado actual del proyecto?",
+      "rol_esperado": "documentador"
+    },
+    {
+      "id": "R23",
+      "tipo": "ruteo",
+      "consulta": "Si una función decorada con log_execution recibe un token, ¿qué queda escrito en el log?",
+      "rol_esperado": "programador"
+    },
+    {
       "id": "T01",
       "tipo": "tarea",
       "consulta": "¿Qué valida la función audit_secrets de src/systems/radar/audit_secrets.py y con qué código de salida termina cuando encuentra un posible secreto? Cita el código. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
@@ -189,6 +207,45 @@
         "Aclara que lo que no viene en el run_result queda en None (no se inventa) y que el costo real lo reporta el proveedor."
       ],
       "respuesta_referencia": "cerrar_despacho() (src/core/delegacion.py) lee el último run_result del JSONL del hijo y extraer_metricas() toma usage.totalCost (además de inputTokens, cacheReadTokens, outputTokens, iterations, durationMs y tasaCache = cache/input); si el despacho es válido, anotar_despacho() escribe la línea con estado «completado» y esas métricas en logs/delegacion_idempotencia.jsonl. Lo que no venga en el run_result queda en None: no se inventa; el costo real lo reporta el proveedor (usage.cost / totalCost)."
+    },
+    {
+      "id": "T06",
+      "tipo": "tarea",
+      "consulta": "Si un despacho cierra con un modelo distinto del declarado, ¿cuenta como completado? Explica el estado del cierre, el código de salida y el rastro que deja, leyendo src/core/delegacion.py. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "arquitecto-ecosistema",
+      "criterios": [
+        "Dice que el cierre queda como procedencia_rechazada y NO como completado (completado = False): es un fallo duro, no un aviso.",
+        "Dice que la CLI sale con el código 5 (RC_PROCEDENCIA_RECHAZADA), también en --monitor.",
+        "Dice que la línea del ledger se anota con verificado: false y que NO bloquea la idempotencia (ESTADOS_NO_BLOQUEANTES), así que el reintento puede lanzarse de inmediato.",
+        "Menciona la alerta local alertas_despachos.jsonl que escribe registrar_alerta_procedencia con el modelo declarado y el real."
+      ],
+      "respuesta_referencia": "No cuenta como completado: cerrar_despacho() compara el modelo real (run_result.model o, en salidas antiguas, un agent_event) con el del SSOT y, si hay MISMATCH (o ROL_DESCONOCIDO), deja estado «procedencia_rechazada» con verificado: false y el resultado trae completado = False. Es un fallo duro: la CLI devuelve RC_PROCEDENCIA_RECHAZADA = 5 (también en --monitor) en vez del rc del hijo. La línea del ledger queda como rastro pero pertenece a ESTADOS_NO_BLOQUEANTES, así que no bloquea la idempotencia y el reintento se lanza de inmediato; además registrar_alerta_procedencia() deja una línea local en logs/alertas_despachos.jsonl con modelo_declarado, modelo_cline y costo."
+    },
+    {
+      "id": "T07",
+      "tipo": "tarea",
+      "consulta": "¿Dónde vive el estado de los pendientes y el estado actual del proyecto? Cita los archivos y el papel de cada uno. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "documentador",
+      "criterios": [
+        "Dice que el backlog vivo único es BACKLOG.md (bloques A-E, pendientes abiertos y brechas conocidas del circuito).",
+        "Dice que el roadmap ya cerrado y el estado del proyecto están en shared/ESTADO_PROYECTO.md.",
+        "Menciona docs/auditorias/2026-12-14_auditoria_integral.md como detalle histórico de los hallazgos.",
+        "Dice que una fila no se marca cerrada sin archivo de bitácora en el repositorio (docs/bitacora_cline/)."
+      ],
+      "respuesta_referencia": "Según BACKLOG.md §«Cómo se usa»: el backlog vivo es BACKLOG.md (único sitio de los pendientes: bloques A-E, pendientes abiertos con su hallazgo y brechas conocidas del circuito); el roadmap ya cerrado está en shared/ESTADO_PROYECTO.md; el detalle histórico (hallazgos, gravedad y contexto) en docs/auditorias/2026-12-14_auditoria_integral.md; y cada fila se escribe «ID · qué · estado · evidencia»: si no hay archivo de bitácora en el repositorio (docs/bitacora_cline/), la fila no se marca como cerrada."
+    },
+    {
+      "id": "T08",
+      "tipo": "tarea",
+      "consulta": "Si una función decorada con log_execution recibe un token, ¿qué queda escrito en el log? Cita el código de src/core/auditoria.py. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "rol_esperado": "programador",
+      "criterios": [
+        "Dice que log_execution registra solo nombres y tipos de los argumentos (por ejemplo token=str), nunca el valor.",
+        "Menciona _resumen_llamada y su formato Args: <nombre>=<tipo> | Kwargs: <nombre>=<tipo>.",
+        "Dice que los *args/**kwargs se resumen como n=<cantidad>.",
+        "Dice que el mensaje de la excepción pasa por qa_verificador.redactar_linea antes de registrarse (y que el stacktrace sí se registra)."
+      ],
+      "respuesta_referencia": "log_execution (src/core/auditoria.py) escribe «EJECUCION INICIADA: <func> | Args: token=str | Kwargs: ...»: _resumen_llamada() toma los nombres de inspect.signature y pone type(valor).__name__, nunca el valor; si la función recibe *args/**kwargs los resume como n=<cantidad> (y si inspect falla, Args: n=N). En el error, el mensaje pasa por qa_verificador.redactar_linea antes de registrarse y se registra también el STACKTRACE; el token nunca aparece en el log."
     }
   ]
 }

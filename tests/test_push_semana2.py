@@ -5,8 +5,10 @@ Sin red: la guarda solo se ejecuta en repos temporales donde aborta antes de sub
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -162,3 +164,114 @@ def test_el_indice_se_verifica_antes_de_pytest_y_del_push():
     ]
     posiciones = [texto.index(c) for c in orden]
     assert posiciones == sorted(posiciones), posiciones
+
+
+# --- S2.24 (encargo 29): push desacoplado con archivo de estado -------------------------------
+
+
+def test_el_modo_desacoplado_y_el_de_estado_existen_sin_argumentos_libres():
+    texto = _texto()
+    assert "[switch]$Desacoplado" in texto
+    assert "[switch]$Estado" in texto
+    assert "[switch]$Trabajador" in texto  # proceso de segundo plano (uso interno)
+    assert "logs\\push_semana2.estado.json" in texto
+    # El archivo de estado lleva las cuatro claves pedidas.
+    for clave in ("fase = ", "rc = ", "mensaje = ", "ts = "):
+        assert clave in texto, clave
+    # Se relanza a si mismo: no hay un segundo script.
+    assert "$PSCommandPath" in texto
+    assert "Start-Process" in texto
+    # Sigue sin aceptar argumentos libres ni rama por parametro.
+    assert "$args.Count -gt 0" in texto
+    assert "$RamaEsperada = 'semana2'" in texto
+
+
+def test_el_desacoplado_conserva_las_compuertas_en_el_mismo_orden():
+    # El trabajador recorre las mismas compuertas en el mismo orden que el modo normal.
+    texto = _texto()
+    orden = [
+        "& git branch --show-current",
+        "& $py -m src.systems.radar.audit_secrets",
+        "& $py -m src.core.gen_indice_docs --check",
+        "& $py -m pytest -q",
+        "& $py -m ruff check .",
+        "& git status --porcelain --untracked-files=no",
+        "& git push origin semana2",
+    ]
+    posiciones = [texto.index(c) for c in orden]
+    assert posiciones == sorted(posiciones), posiciones
+
+
+def _estado_de(repo: Path) -> Path:
+    return repo / "logs" / "push_semana2.estado.json"
+
+
+def _ejecutar_script(shell: str, repo: Path, *banderas: str):
+    return subprocess.run(
+        [
+            shell, "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-File", str(repo / "scripts" / "push_semana2.ps1"), *banderas,
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=90,
+    )
+
+
+def test_estado_sin_archivo_no_falla_y_lo_dice(tmp_path):
+    entorno = _repo_temporal(tmp_path)
+    if entorno is None:
+        pytest.skip("no hay git ni PowerShell disponibles en esta maquina")
+    repo, _git, shell = entorno
+    shutil.copyfile(SCRIPT, repo / "scripts" / "push_semana2.ps1")
+
+    proc = _ejecutar_script(shell, repo, "-Estado")
+
+    assert proc.returncode == 0, proc.stdout
+    assert "No hay estado de push" in proc.stdout
+
+
+def test_desacoplado_devuelve_el_estado_al_instante_y_el_trabajador_aborta_sin_subir(tmp_path):
+    """Sin push real: el repo temporal esta en otra rama, asi que la compuerta 2 aborta."""
+    entorno = _repo_temporal(tmp_path)
+    if entorno is None:
+        pytest.skip("no hay git ni PowerShell disponibles en esta maquina")
+    repo, git, shell = entorno
+    rama = subprocess.run(
+        [git, "branch", "--show-current"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    if rama == "semana2":
+        pytest.skip("la rama por defecto de git ya es semana2 en esta maquina")
+    shutil.copyfile(SCRIPT, repo / "scripts" / "push_semana2.ps1")
+
+    proc = _ejecutar_script(shell, repo, "-Desacoplado")
+
+    assert proc.returncode == 0, proc.stdout
+    estado = _estado_de(repo)
+    assert str(estado) in proc.stdout, proc.stdout  # devuelve la ruta del archivo de estado
+    # El trabajador corre aparte: el estado acaba en "abortado" (rama != semana2) y no se sube nada.
+    datos = None
+    limite = time.time() + 60
+    while time.time() < limite:
+        if estado.exists():
+            try:
+                datos = json.loads(estado.read_text(encoding="utf-8-sig"))
+            except json.JSONDecodeError:
+                datos = None
+            if datos and datos.get("fase") in ("abortado", "fin"):
+                break
+        time.sleep(0.25)
+    assert datos is not None, "el trabajador desacoplado no escribio su estado"
+    assert datos["fase"] == "abortado"
+    assert datos["rc"] == 1
+    assert "semana2" in datos["mensaje"]
+    assert set(datos) >= {"fase", "rc", "mensaje", "ts"}
+
+    # -Estado solo imprime ese JSON.
+    consulta = _ejecutar_script(shell, repo, "-Estado")
+    assert consulta.returncode == 0, consulta.stdout
+    assert json.loads(consulta.stdout.strip())["fase"] == "abortado"

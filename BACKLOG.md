@@ -1,7 +1,7 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-14
+fecha: 2026-12-15
 tema: Backlog vivo del ecosistema (pendientes y bloques)
 resumen: Backlog vivo unico: estado real de los bloques A-E de la auditoria, pendientes abiertos con su hallazgo y brechas conocidas del circuito.
 ---
@@ -39,9 +39,19 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 
 | Brecha | Dato medido |
 | :--- | :--- |
-| Corte de ~30 s del shell de Cline | Ningún comando de shell puede durar más: pytest completo, los despachos y **`scripts\push_semana2.ps1`** (que corre pytest dentro) van con `Start-Process` / `--detach` + `--monitor` (medido en el encargo 27: `time.sleep(75)` se cortó a los 30 s; en el 28c el push se cortó a los 30 s y hubo que relanzarlo desacoplado con `Start-Process`) |
+| Corte de ~30 s del shell de Cline | **Sin ajuste oficial** (issue abierto github.com/cline/cline#13246 y #10549: `createShellTool`/`createShellExecutor` usan 30 000 ms y parchear el bundle NO se hace). El corte es **por llamada**, no por comando (encargo 29: dos comandos de 18 s en una misma llamada se cortaron a los 30 s). Mitigado por el monitor compacto (`--monitor --compacto --max-espera 25`, una línea JSON) y el push desacoplado (`scripts\push_semana2.ps1 -Desacoplado` + `-Estado`); pytest se lanza con `Start-Process` y se lee solo el resumen final (`docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md`) |
 | Topes de iteración escritos en el prompt no obedecidos | El modelo no respeta frases del tipo «~25 iteraciones»; el freno real es `max_iteraciones_por_despacho` (encargo 26) |
 | Retención sin purga de grupos sin cierre | La rotación de logs del encargo 25 no borra los grupos `deleg_*` que nunca escribieron `cierre`: quedan huérfanos |
+
+## Cerrado en S2.24 (encargo 29)
+
+| Ítem | Evidencia |
+| :--- | :--- |
+| Esperas baratas: `--monitor --compacto` (una línea JSON con estado, completado, iteraciones, costo, segundos, cierre y procedencia) | `src/core/delegacion.py`, `src/core/test_delegacion.py`, `docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md` |
+| Push usable desde Cline: `-Desacoplado` relanza el mismo script y devuelve `logs/push_semana2.estado.json`; `-Estado` lo imprime | `scripts/push_semana2.ps1`, `tests/test_push_semana2.py` |
+| Ruido del log de rotación (dos AVISOS por lanzamiento con `WinError 32`) | `src/core/logging_config.py`, `tests/test_logging.py` |
+| FinOps por sesión: bloque «Por sesión» (`raiz` / `despacho` / `finops_log`) en tabla y `--json` | `src/core/presupuesto.py`, `src/core/test_presupuesto.py` |
+| Banco de evaluación: R21-R23 de ruteo y T06-T08 de tarea (23/23) | `src/systems/evals/casos.json`, `src/systems/evals/test_ruteo.py`, `tests/test_enrutamiento_real.py` |
 
 ## Heredado de las fases 1–3 (antes de la auditoría)
 

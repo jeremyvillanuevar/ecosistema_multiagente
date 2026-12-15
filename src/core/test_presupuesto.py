@@ -372,6 +372,38 @@ def _ledger_demo(tmp_path):
     return ledger
 
 
+def _ledger_con_sesiones(tmp_path):
+    """Ledger con una linea de la sesion raiz y dos despachos (una sin modelo_cline)."""
+    ledger = tmp_path / "ledger_sesiones.jsonl"
+    ledger.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "clave": "r", "ts": _TS_LIMA_14, "estado": "completado", "sesion": "raiz",
+                        "agent_id": "arquitecto-ecosistema", "modelo_cline": "cohere/x", "totalCost": 0.04,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "clave": "p", "ts": _TS_LIMA_14, "estado": "completado",
+                        "agent_id": "programador", "modelo_cline": "cohere/x", "totalCost": 0.02,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "clave": "d", "ts": _TS_LIMA_14, "estado": "completado_no_verificado",
+                        "agent_id": "documentador", "modelo_declarado": "gemini/y", "totalCost": 0.01,
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return ledger
+
+
 def test_reporte_concilia_las_dos_fuentes_con_totales(tmp_path):
     ledger = _ledger_demo(tmp_path)
     db = tmp_path / "ecosistema.db"
@@ -398,7 +430,9 @@ def test_reporte_concilia_las_dos_fuentes_con_totales(tmp_path):
     }
     assert datos["totales"]["por_modelo"] == {"cohere/x": 0.05, "gemini/y": 0.01, "gpt-4o": 0.05}
     assert datos["totales"]["general"] == pytest.approx(0.11)
-    assert set(datos["filas"][0]) == {"fecha_lima", "fuente", "sistema", "rol", "modelo", "costo_usd"}
+    assert set(datos["filas"][0]) == {"fecha_lima", "fuente", "sistema", "sesion", "rol", "modelo", "costo_usd"}
+    # Las lineas del ledger sin `sesion: "raiz"` son despachos; finops_log es su propio grupo.
+    assert datos["totales"]["por_sesion"] == {"despacho": 0.03, "finops_log": 0.08}
 
 
 def test_reporte_filtra_por_fechas_y_sobrevive_sin_base(tmp_path):
@@ -686,6 +720,31 @@ def test_reporte_sin_archivo_de_alertas_no_falla_y_lo_dice(tmp_path):
     for clave in ("filas", "totales", "db", "sin_costo_registrado"):
         assert clave in datos
     assert "no hay archivo" in presupuesto.formatear_reporte(datos)
+
+
+def test_reporte_separa_raiz_despacho_y_finops_log(tmp_path):
+    """Encargo 29: el bloque «Por sesion» separa la raiz, los despachos y finops_log."""
+    ledger = _ledger_con_sesiones(tmp_path)
+    db = tmp_path / "ecosistema.db"
+    _crear_db(db, [("2026-12-14T10:00:00-05:00", "radar", "curador", "cohere/x", 0.03)])
+
+    datos = reporte(ledger, db)
+
+    assert datos["totales"]["por_sesion"] == {"despacho": 0.03, "finops_log": 0.03, "raiz": 0.04}
+    assert {f["sesion"] for f in datos["filas"]} == {"raiz", "despacho", "finops_log"}
+    # Los totales de siempre no cambian de forma ni de valor.
+    assert datos["totales"]["por_fuente"] == {"agentes": 0.07, "finops_log": 0.03}
+    assert datos["totales"]["general"] == pytest.approx(0.10)
+    tabla = presupuesto.formatear_reporte(datos)
+    assert "Por sesion (raiz | despacho | finops_log)" in tabla
+    assert "raiz" in tabla and "despacho" in tabla
+
+
+def test_cli_reporte_json_incluye_el_bloque_por_sesion(tmp_path, capsys):
+    ledger = _ledger_con_sesiones(tmp_path)
+    assert presupuesto._main(["reporte", "--ledger", str(ledger), "--db", str(tmp_path / "no.db"), "--json"]) == 0
+    datos = json.loads(capsys.readouterr().out)
+    assert datos["totales"]["por_sesion"] == {"despacho": 0.03, "raiz": 0.04}
 
 
 def test_formatear_reporte_menciona_las_alertas_locales(tmp_path):
