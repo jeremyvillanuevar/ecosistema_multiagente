@@ -166,8 +166,9 @@ def test_idempotencia_omite_despacho_repetido(monkeypatch, tmp_path):
     panel = tmp_path / "ledger.jsonl"
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     primero = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert primero.get("omitido") is not True
@@ -197,8 +198,9 @@ def test_idempotencia_expira_por_ttl(monkeypatch, tmp_path):
         json.dumps({"clave": clave_idempotencia("consulta-genealogia", "consulta"), "ts": 0.0}) + "\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert resultado.get("omitido") is not True  # TTL expirado => se vuelve a despachar
@@ -214,15 +216,16 @@ def test_idempotencia_no_envenena_tras_despacho_fallido(monkeypatch, tmp_path):
     panel = tmp_path / "ledger.jsonl"
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
 
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=1))
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=1))
     fallo = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert fallo["returncode"] == 1
     assert not panel.exists()  # un despacho fallido no se registra
 
     # El reintento NO se omite (no hay entrada "completado").
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
     reintento = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False)
     assert reintento.get("omitido") is not True
     assert panel.exists()  # ahora si: exito => registrado (dedupe)
@@ -251,8 +254,9 @@ def test_lanzar_agente_rol_detach_completado(monkeypatch, tmp_path):
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol("consulta-genealogia", "consulta detach", dry_run=False, detach=True, espera=5)
     assert resultado["detached"] is True
@@ -275,8 +279,9 @@ def test_lanzar_agente_rol_detach_sigue_en_segundo_plano(monkeypatch, tmp_path):
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
 
     resultado = lanzar_agente_rol("consulta-genealogia", "consulta larga", dry_run=False, detach=True, espera=1)
     assert resultado["detached"] is True
@@ -309,14 +314,15 @@ def test_forzar_despacha_aunque_el_ledger_marque_reciente(monkeypatch, tmp_path)
     panel = tmp_path / "ledger.jsonl"
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
     _ledger_reciente(panel)
 
     def no_consultar(*a, **k):
         raise AssertionError("con forzar=True no debe consultarse despacho_reciente")
 
-    monkeypatch.setattr("src.core.delegacion.despacho_reciente", no_consultar)
+    monkeypatch.setattr("src.core.runner.despacho_reciente", no_consultar)
 
     resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=False, forzar=True)
     assert resultado.get("omitido") is not True
@@ -563,8 +569,9 @@ def _lanzar_detach_vencido(monkeypatch, tmp_path):
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
     res = lanzar_agente_rol("consulta-genealogia", "tarea larga N4", dry_run=False, detach=True, espera=1)
     assert res["completado"] is False
     return panel, Path(res["salida"]), res["clave"]
@@ -820,8 +827,9 @@ def test_alias_e_id_del_ssot_comparten_la_clave_de_idempotencia(monkeypatch, tmp
     panel = tmp_path / "ledger.jsonl"
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol("rol-aula", "misma tarea", dry_run=False)
     assert resultado["agent_id"] == "programador"
@@ -945,7 +953,8 @@ def _preparar_tope(monkeypatch, tmp_path):
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
     return panel
 
 
@@ -956,7 +965,7 @@ def _no_lanzar(*_a, **_k):
 def test_flujo_agotado_bloquea_el_despacho_sin_lanzar_nada(monkeypatch, tmp_path):
     panel = _preparar_tope(monkeypatch, tmp_path)
     _ledger_con_gasto(panel, "flujo-1", 0.20)  # ya gasto el tope del flujo (0.20)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _no_lanzar)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", _no_lanzar)
 
     resultado = lanzar_agente_rol(
         "consulta-genealogia", "consulta", dry_run=False, detach=True, flujo="flujo-1"
@@ -970,7 +979,7 @@ def test_flujo_agotado_bloquea_el_despacho_sin_lanzar_nada(monkeypatch, tmp_path
 def test_main_devuelve_4_cuando_el_flujo_agoto_el_presupuesto(monkeypatch, tmp_path, capsys):
     panel = _preparar_tope(monkeypatch, tmp_path)
     _ledger_con_gasto(panel, "flujo-1", 0.20)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", _no_lanzar)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", _no_lanzar)
 
     rc = delegacion._main(["--agent", "programador", "--task", "x", "--flujo", "flujo-1"])
     capturado = capsys.readouterr()
@@ -983,7 +992,7 @@ def test_tope_efectivo_del_despacho_es_el_saldo_del_flujo(monkeypatch, tmp_path)
     panel = _preparar_tope(monkeypatch, tmp_path)
     # Flujo con 0.20 de tope y 0.10 ya gastado => saldo 0.10, menor que el tope del rol (0.12).
     _ledger_con_gasto(panel, "flujo-1", 0.10)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol(
         "programador", "consulta", dry_run=False, detach=True, espera=1, flujo="flujo-1"
@@ -996,7 +1005,7 @@ def test_tope_efectivo_del_despacho_es_el_saldo_del_flujo(monkeypatch, tmp_path)
 
 def test_la_linea_lanzada_guarda_el_flujo_y_el_tope(monkeypatch, tmp_path):
     panel = _preparar_tope(monkeypatch, tmp_path)
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(expira=True))
 
     lanzar_agente_rol(
         "consulta-genealogia", "consulta", dry_run=False, detach=True, espera=0.2,
@@ -1099,7 +1108,7 @@ class _PopenHuerfano:
 def test_sincrono_vencido_detiene_el_arbol_y_no_anota_completado(monkeypatch, tmp_path, caplog):
     panel = _preparar_tope(monkeypatch, tmp_path)
     proc = _PopenHuerfano()
-    monkeypatch.setattr("src.core.delegacion.subprocess.Popen", lambda *a, **k: proc)
+    monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: proc)
     detenidos = []
 
     def detener(pid):
@@ -1250,7 +1259,7 @@ def test_flujo_agotado_no_llama_al_despacho(monkeypatch, tmp_path):
     _ledger_con_gasto(panel, "f", 0.20)  # config: tope del flujo 0.20 => agotado
 
     monkeypatch.setattr(
-        "src.core.delegacion._despachar_en_segundo_plano",
+        "src.core.runner._despachar_en_segundo_plano",
         lambda *_a, **_k: pytest.fail("el flujo agoto su tope: no debe lanzarse nada"),
     )
 
@@ -1270,7 +1279,7 @@ def test_tope_flujo_por_parametro_desbloquea_y_usa_el_saldo(monkeypatch, tmp_pat
         llamadas["kwargs"] = kwargs
         return {"completado": True, "estado": "completado"}
 
-    monkeypatch.setattr("src.core.delegacion._despachar_en_segundo_plano", falso)
+    monkeypatch.setattr("src.core.runner._despachar_en_segundo_plano", falso)
 
     resultado = lanzar_agente_rol("programador", "x", flujo="f", detach=True, tope_flujo_usd=0.10)
 
@@ -1291,7 +1300,8 @@ def _restaurar_procedencia_real(monkeypatch, tmp_path):
 
     provenance = tmp_path / "prov.jsonl"
     monkeypatch.setattr("src.core.gate_modelos._LOG_PROCEDENCIA", provenance)
-    monkeypatch.setattr("src.core.delegacion.registrar_procedencia", gate_modelos.registrar_procedencia)
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", gate_modelos.registrar_procedencia)
+    monkeypatch.setattr("src.core.runner.registrar_procedencia", gate_modelos.registrar_procedencia)
     return provenance
 
 
@@ -1487,8 +1497,10 @@ def test_h7_la_via_sincrona_sale_con_5_y_el_caso_bueno_sigue_saliendo_con_0(monk
 def test_h7_registrar_alerta_no_tumba_el_cierre_si_no_puede_escribir(monkeypatch, tmp_path):
     # `no` es un ARCHIVO: no se puede crear `no/existe/` dentro, asi que la escritura falla.
     (tmp_path / "no").write_text("estoy en medio", encoding="utf-8")
+    # E1a: `registrar_alerta_procedencia` vive en `src.core.ledger` y resuelve `ruta_alertas` en SU
+    # modulo; parchear la fachada `delegacion` ya no surtiria efecto.
     monkeypatch.setattr(
-        delegacion, "ruta_alertas", lambda: tmp_path / "no" / "existe" / "alertas.jsonl"
+        "src.core.ledger.ruta_alertas", lambda: tmp_path / "no" / "existe" / "alertas.jsonl"
     )
     assert delegacion.registrar_alerta_procedencia({"estado": "procedencia_rechazada"}) is None
 
@@ -1589,6 +1601,87 @@ def test_monitor_compacto_usa_el_costo_del_cierre_si_el_hijo_no_emite_usage(monk
     assert resumen["estado"] == "detenido_por_tope"
     assert resumen["completado"] is False
     assert resumen["costo_usd"] == pytest.approx(0.06)
+
+
+# --- E1b: la fachada CLI y los modulos de responsabilidad unica ------------------------------
+
+# Nombres que el ecosistema importa de `src.core.delegacion` (sesion_raiz, evals, presupuesto y
+# las pruebas). Si la fachada deja de exponer uno, el despacho se rompe en tiempo de import.
+_NOMBRES_DE_LA_FACHADA = (
+    "lanzar_agente_rol",
+    "cerrar_despacho",
+    "monitorizar_salida",
+    "monitorizar_compacto",
+    "construir_comando",
+    "resolver_modelo_rol",
+    "normalizar_rol",
+    "clave_idempotencia",
+    "despacho_reciente",
+    "anotar_despacho",
+    "extraer_metricas",
+    "buscar_evento_done",
+    "buscar_run_result",
+    "profundidad_actual",
+    "entorno_hijo",
+    "MAX_DEPTH",
+    "DelegacionBloqueadaError",
+    "RolDesconocidoError",
+    "RC_PROCEDENCIA_RECHAZADA",
+    "ruta_ledger",
+    "ruta_logs_delegacion",
+    "ruta_alertas",
+    "_despachar_en_segundo_plano",
+    "_main",
+    "_ROOT",
+)
+
+
+def test_la_fachada_expone_lo_que_usan_los_consumidores():
+    from src.core import cierre, monitor, runner
+
+    faltantes = [nombre for nombre in _NOMBRES_DE_LA_FACHADA if not hasattr(delegacion, nombre)]
+    assert faltantes == []
+    # El mismo objeto, no una copia: la fachada no puede divergir del modulo que lo define.
+    assert delegacion.lanzar_agente_rol is runner.lanzar_agente_rol
+    assert delegacion.cerrar_despacho is cierre.cerrar_despacho
+    assert delegacion.monitorizar_salida is monitor.monitorizar_salida
+
+
+def test_ningun_modulo_del_despacho_supera_500_lineas():
+    base = Path(__file__).parent
+    for nombre in (
+        "delegacion",
+        "roles_repo",
+        "ledger",
+        "eventos",
+        "cortacircuito",
+        "cierre",
+        "monitor",
+        "runner",
+    ):
+        lineas = len((base / f"{nombre}.py").read_text(encoding="utf-8").splitlines())
+        assert lineas < 500, f"{nombre}.py tiene {lineas} lineas"
+
+
+def test_la_cli_de_la_fachada_sigue_siendo_la_misma(capsys):
+    rc = delegacion._main(["--dry-run", "--agent", "programador", "--task", "x"])
+    salida = json.loads(capsys.readouterr().out)
+
+    assert rc == 0
+    for campo in ("agent_id", "provider", "model", "dry_run"):
+        assert campo in salida
+    assert salida["dry_run"] is True
+    with pytest.raises(SystemExit):
+        delegacion._main(["--help"])
+
+
+def test_los_modulos_del_despacho_cargan_sin_ciclos_de_import():
+    import importlib
+
+    # Orden inverso al del grafo (runner primero): un ciclo que el import normal esconde
+    # (porque el modulo ya esta en sys.modules) aparece al pedirlo en este orden.
+    for nombre in ("runner", "monitor", "cierre", "cortacircuito"):
+        assert importlib.import_module(f"src.core.{nombre}") is not None
 
 
 

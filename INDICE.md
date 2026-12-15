@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 51 documentos con ficha, 30 excluidos de la ficha.
+Total: 52 documentos con ficha, 30 excluidos de la ficha.
 
 ## Vigente
 
@@ -26,7 +26,7 @@ Total: 51 documentos con ficha, 30 excluidos de la ficha.
 | [BACKLOG.md](BACKLOG.md) | Backlog vivo del ecosistema (pendientes y bloques) | Backlog vivo unico: estado real de los bloques A-E de la auditoria, pendientes abiertos con su hallazgo y brechas conocidas del circuito. |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
-| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.24 y bloques A-E de la auditoria con su evidencia. |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.25 y bloques A-E de la auditoria con su evidencia. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
 | [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
@@ -77,6 +77,7 @@ Total: 51 documentos con ficha, 30 excluidos de la ficha.
 | [docs/bitacora_cline/27_sesion_raiz_y_topes_por_rol.md](docs/bitacora_cline/27_sesion_raiz_y_topes_por_rol.md) | Encargo 27 (S2.22): sesion raiz y topes por rol | Lanzador oficial de la sesion raiz (topologia A) con sesion=raiz en meta/cierre/ledger, monitor de espera larga hasta 1200 s, topes por rol y procedencia no_verificado_por_corte. |
 | [docs/bitacora_cline/28_bloque_d_gobernanza.md](docs/bitacora_cline/28_bloque_d_gobernanza.md) | Bloque D: gobernanza viva y procedencia rechazada | Cierra el Bloque D (H-7/H-9/H-10): estado y backlog vivos, procedencia rechazada como fallo duro con alerta local, log_execution sin valores crudos y puntero cruzado de reglas. |
 | [docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md](docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md) | Esperas baratas, push desacoplado, FinOps y log sin ruido | S2.24 (encargo 29): monitor compacto de una linea, push desacoplado con archivo de estado, FinOps por sesion, log sin ruido y R21-R23/T06-T08 del banco (23/23 de ruteo). |
+| [docs/bitacora_cline/30_bloque_e1_delegacion.md](docs/bitacora_cline/30_bloque_e1_delegacion.md) | "E1: partir delegacion.py en modulos con fachada CLI" | "S2.25 (encargos 30b, 30c y 30d): refactor puro de delegacion.py (1747 -> 466 lineas) en siete modulos con fachada CLI; 604 -> 608 pruebas; revision del arquitecto y cierre en 30d." |
 
 ### auditoria
 
