@@ -3,7 +3,7 @@ tipo: referencia
 estado: vigente
 fecha: 2026-12-16
 tema: Estado del proyecto
-resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.38 (F3 evals por modelo y comparador listos; corrida real pendiente) y bloques A-E cerrados.
+resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.39 (backlog_revision solo propuestas, propuesta MENORES y propuesta HEREDADOS) y bloques A-E cerrados.
 
 ---
 
@@ -27,7 +27,7 @@ resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.38 (F3 evals por m
 | Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 | MVP (etapa anterior a S2.11) | Finalizado | 8 despachos del 6-dic (anteriores al primer cierre S2.x) archivados en su etapa real (`docs/archivo_despachos.md#mvp`) | Corridas: 8 · US$1.0898 · ver docs/archivo_despachos.md#mvp |
 
-### Semana 2 (S2.11 – S2.38)
+### Semana 2 (S2.11 – S2.39)
 
 
 | Tarea | Estado | Evidencia | Corridas |
@@ -62,6 +62,7 @@ resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.38 (F3 evals por m
 | S2.36 F5-F6: por_rol 8/8 y lector de precios del SSOT | En curso (por_rol 8/8 y lector hechos; falta editar y sellar el SSOT vía arquitecto-ecosistema) | `src/core/config_presupuesto.json` (`por_rol` con los 8 roles + `_otros` y paridad en `test_presupuesto.py`), `src/core/precios_ssot.py` (`cargar_precios`, `precio_modelo`, `costo_estimado`, `--listar`, `--check`), pruebas con dobles y bitácora (`docs/bitacora_cline/36r_f5_f6_por_rol_precios.md`) | Corridas: 1 · US$0.0019 · ver docs/archivo_despachos.md#s2-36 |
 | S2.37 F2-BARRERA: hook PreToolUse de Cline | En curso (hook implementado; falta prueba real en clon) | Hook `.cline/hooks/PreToolUse.py` + lógica stdlib `src/core/barrera_comandos.py` (4 reglas, redacción JSONL, fail-closed, `--autoprueba`), 130 pruebas con dobles y bitácora (`docs/bitacora_cline/36t_f2_barrera_hook.md`) | Corridas: 0 · US$0.0000 |
 | S2.38 F3: evals por modelo y comparador | En curso (evals por modelo listas; comparación real pendiente) | `--ids`, `--modelo-rol` (solo en clon, excluye `consulta-genealogia`), `--etiqueta`, `modelo_evaluado`/`cierre_estado`/`procedencia_veredicto` en `src/systems/evals/ejecutar_evals.py`, `src/systems/evals/comparar_modelos.py`, pruebas y bitácora (`docs/bitacora_cline/36u_f3_evals_modelo_rol.md`) | Corridas: 6 · US$0.0121 · ver docs/archivo_despachos.md#s2-38 |
+| S2.39 Backlog autocorregible (solo propuestas), diagnóstico MENORES y propuesta HEREDADOS | Finalizado (revisión manual sin agenda; propuestas MENORES/HEREDADOS pendientes de Jeremy) | `src/core/backlog_revision.py` (stdlib, `--dry-run`, redacción), `src/core/test_backlog_revision.py`, `docs/propuesta_menores.md`, `BACKLOG.md` y bitácora (`docs/bitacora_cline/36v_backlog_autocorregible_menores_heredados.md`) | Corridas: 0 · US$0.0000 |
 
 ## Bloques A–E de la auditoría del 14-dic
 
