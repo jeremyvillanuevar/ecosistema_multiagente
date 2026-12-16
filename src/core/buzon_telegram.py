@@ -85,6 +85,8 @@ MARCA_TRUNCADO = "…[truncado]"
 # Techo por defecto de UNA parte enviada (el valor real vive en `config_buzon.json`).
 # Telegram rechaza los mensajes de mas de 4096 caracteres: 3900 deja aire para la numeracion.
 MAX_LARGO_DEFECTO = 3900
+# Limite duro de Telegram por mensaje: ninguna parte puede pasar de aqui, ni con un tope mayor.
+LIMITE_TELEGRAM = 4096
 
 # Partes maximas de una respuesta completa (configurable en `max_partes_respuesta`).
 MAX_PARTES_DEFECTO = 5
@@ -370,11 +372,26 @@ def _enviar_real(texto):  # pragma: no cover - solo se usa con red real
 def _punto_de_corte(texto, presupuesto) -> int:
     """Indice donde cortar `texto` sin pasar de `presupuesto` (salto de linea > espacio > duro)."""
     ventana = texto[:presupuesto]
-    for separador in ("\n", " "):
-        posicion = ventana.rfind(separador)
-        if posicion > 0:
-            return posicion + 1  # el separador se queda al final de la parte
+    # Un salto de linea muy temprano daria partes casi vacias (gastan `max_partes_respuesta`):
+    # solo se corta ahi si aprovecha al menos la mitad del presupuesto.
+    posicion = ventana.rfind("\n")
+    if posicion > 0 and posicion >= presupuesto // 2:
+        return posicion + 1  # el separador se queda al final de la parte
+    posicion = ventana.rfind(" ")
+    if posicion > 0:
+        return posicion + 1
     return presupuesto
+
+
+def _entero_positivo(valor, defecto) -> int:
+    """Entero positivo de `valor`; `defecto` si es None, no numerico o no positivo."""
+    if valor is None or isinstance(valor, bool):
+        return int(defecto)
+    try:
+        numero = int(valor)
+    except (TypeError, ValueError, OverflowError):
+        return int(defecto)
+    return numero if numero > 0 else int(defecto)
 
 
 def partir_texto(texto, maximo=None, partes_maximas=None) -> list:
@@ -391,12 +408,14 @@ def partir_texto(texto, maximo=None, partes_maximas=None) -> list:
       termina con la marca de truncado (`…[truncado]`), que cuenta dentro del limite.
     - Texto vacio => lista vacia (no hay nada que enviar).
     """
-    maximo = largo_parte_maximo() if maximo is None else int(maximo)
-    partes_maximas = max_partes() if partes_maximas is None else int(partes_maximas)
-    maximo = max(200, int(maximo))
-    partes_maximas = max(1, int(partes_maximas))
+    maximo = _entero_positivo(maximo, largo_parte_maximo())
+    partes_maximas = _entero_positivo(partes_maximas, max_partes())
     reserva = len(f"{partes_maximas}/{partes_maximas} ")
-    presupuesto = max(1, maximo - reserva)
+    # Se respeta el tope pedido (acotado al limite de Telegram); solo se garantiza el espacio
+    # minimo para la numeracion y la marca de truncado.
+    minimo = reserva + len(MARCA_TRUNCADO) + 1
+    maximo = max(minimo, min(maximo, LIMITE_TELEGRAM))
+    presupuesto = maximo - reserva
     resto = ("" if texto is None else str(texto)).strip()
     if not resto:
         return []
@@ -448,14 +467,16 @@ def enviar_completo(texto, enviar_fn=None, maximo=None, partes_maximas=None) -> 
     if not partes:
         return False
     aceptadas = 0
-    for parte in partes:
+    for indice, parte in enumerate(partes, 1):
         try:
             if enviar_fn(parte):
                 aceptadas += 1
             else:
-                logger.warning(f"Telegram: parte {aceptadas + 1}/{len(partes)} no aceptada")
+                logger.warning(f"Telegram: parte {indice}/{len(partes)} no aceptada")
         except Exception as exc:  # noqa: BLE001  un aviso fallido no puede tumbar el buzon
-            logger.warning(f"Telegram: fallo al enviar una parte ({type(exc).__name__})")
+            logger.warning(
+                f"Telegram: fallo al enviar la parte {indice}/{len(partes)} ({type(exc).__name__})"
+            )
     return aceptadas == len(partes)
 
 

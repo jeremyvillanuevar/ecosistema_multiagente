@@ -368,6 +368,87 @@ def test_enviar_completo_parte_y_redacta_el_secreto_del_medio():
     assert "token=***" in "".join(enviar.textos)
 
 
+def test_un_salto_de_linea_temprano_no_produce_partes_casi_vacias():
+    """Hallazgo (b): un `\n` al inicio no debe cortar; se corta en el ultimo espacio."""
+    texto = "hola\n" + "palabra " * 100  # el unico salto esta en la posicion 4
+
+    partes = buzon_telegram.partir_texto(texto, maximo=200, partes_maximas=9)
+
+    assert _reconstruir(partes) == texto.strip()
+    assert all(len(parte) <= 200 for parte in partes)
+    # La primera parte aprovecha la ventana: no es el trozo de 5 caracteres "hola\n".
+    assert len(partes[0].partition(" ")[2]) > 100
+
+
+def test_el_salto_de_linea_en_la_segunda_mitad_si_corta():
+    texto = "a" * 150 + "\n" + "b" * 400
+
+    partes = buzon_telegram.partir_texto(texto, maximo=200, partes_maximas=9)
+
+    assert partes[0].partition(" ")[2] == "a" * 150 + "\n"
+    assert _reconstruir(partes) == texto
+
+
+def test_sin_espacios_ni_saltos_utiles_corta_duro_en_el_presupuesto():
+    texto = "z" * 1000
+
+    partes = buzon_telegram.partir_texto(texto, maximo=200, partes_maximas=9)
+
+    assert all(len(parte) == 200 for parte in partes[:-1])
+    assert _reconstruir(partes) == texto
+
+
+def test_un_tope_explicito_menor_a_200_no_se_eleva():
+    partes = buzon_telegram.partir_texto("x " * 200, maximo=60, partes_maximas=9)
+
+    assert len(partes) > 1
+    assert all(len(parte) <= 60 for parte in partes)
+
+
+def test_un_tope_mayor_a_4096_se_acota_al_limite_de_telegram():
+    partes = buzon_telegram.partir_texto("y" * 20000, maximo=10000, partes_maximas=9)
+
+    assert len(partes) > 1
+    assert all(len(parte) <= buzon_telegram.LIMITE_TELEGRAM for parte in partes)
+
+
+def test_el_tope_diminuto_conserva_espacio_para_numeracion_y_marca():
+    partes = buzon_telegram.partir_texto("w" * 500, maximo=1, partes_maximas=2)
+
+    assert len(partes) == 2
+    assert partes[-1].endswith(buzon_telegram.MARCA_TRUNCADO)
+    assert all(len(parte) > len("1/2 ") for parte in partes)
+
+
+@pytest.mark.parametrize("invalido", ["abc", 0, -5, {}, True])
+def test_un_tope_invalido_usa_el_default(invalido):
+    partes = buzon_telegram.partir_texto("q" * 5000, maximo=invalido, partes_maximas=9)
+
+    assert len(partes) == 2  # 3900 de default => 2 partes
+    assert all(len(parte) <= buzon_telegram.MAX_LARGO_DEFECTO for parte in partes)
+    assert max(len(parte) for parte in partes) > 1000
+
+
+def test_enviar_completo_registra_el_indice_real_de_la_parte_rechazada(caplog):
+    llamadas = []
+
+    def enviar(texto):
+        llamadas.append(texto)
+        return len(llamadas) != 2  # solo la parte 2 se rechaza (la 1 y la 3 si)
+
+    texto = "k" * 450
+
+    with caplog.at_level(logging.WARNING):
+        resultado = buzon_telegram.enviar_completo(
+            texto, enviar_fn=enviar, maximo=200, partes_maximas=9
+        )
+
+    assert resultado is False
+    assert len(llamadas) >= 3
+    assert f"parte 2/{len(llamadas)} no aceptada" in caplog.text
+    assert "parte 3/" not in caplog.text
+
+
 def test_enviar_completo_con_texto_corto_manda_un_solo_mensaje():
     enviar = EnviarFalso()
 

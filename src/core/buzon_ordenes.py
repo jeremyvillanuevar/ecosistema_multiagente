@@ -158,7 +158,8 @@ def _lista(valor, defecto) -> list:
         valor = [valor]
     if not isinstance(valor, (list, tuple)):
         return list(defecto)
-    limpios = [str(item).strip() for item in valor if str(item).strip()]
+    # Solo cadenas: `str(None)`/`str(False)` serian textos "validos" y relajarian la regla.
+    limpios = [item.strip() for item in valor if isinstance(item, str) and item.strip()]
     return limpios if limpios else list(defecto)
 
 
@@ -370,11 +371,23 @@ def _respuesta_fallback(decision) -> str:
     )
 
 
-def _marcar_fallback(texto, rol, por_fallback) -> str:
-    """Encabeza la respuesta con la marca de fallback cuando la orden se atendio por respaldo."""
+def _marcar_fallback(texto, rol, por_fallback, maximo=0) -> str:
+    """Encabeza la respuesta con la marca de fallback cuando la orden se atendio por respaldo.
+
+    Con `maximo` > 0 el resultado (marca incluida) nunca supera ese techo: se acorta el TEXTO,
+    no la marca.
+    """
     if not por_fallback:
         return texto
     marca = PREFIJO_FALLBACK.format(rol=rol)
+    if not texto:
+        return marca[:maximo] if maximo > 0 else marca
+    maximo = int(maximo or 0)
+    if maximo > 0 and len(marca) + 1 + len(texto) > maximo:
+        disponible = maximo - len(marca) - 1
+        if disponible <= 0:
+            return marca[:maximo]
+        texto = _texto_respuesta(texto, disponible)
     return f"{marca} {texto}" if texto else marca
 
 
@@ -504,7 +517,10 @@ def _procesar_orden(
             buzon_cola.BLOQUEADA,
             detalle=DETALLE_FALLBACK if por_fallback else DETALLE_ROL_NO_DESPACHABLE,
             respuesta=_marcar_fallback(
-                _respuesta_rol_no_despachable(rol, decision, por_fallback), rol, por_fallback
+                _respuesta_rol_no_despachable(rol, decision, por_fallback),
+                rol,
+                por_fallback,
+                config["max_largo_respuesta_guardada"],
             ),
             ahora=ahora,
         )
@@ -589,7 +605,12 @@ def _procesar_orden(
             orden_id,
             buzon_cola.CERRADA,
             detalle=DETALLE_FALLBACK_ASIGNADO if por_fallback else None,
-            respuesta=_marcar_fallback(_respuesta_orden(rol, texto, config), rol, por_fallback),
+            respuesta=_marcar_fallback(
+                _respuesta_orden(rol, texto, config),
+                rol,
+                por_fallback,
+                config["max_largo_respuesta_guardada"],
+            ),
             costo_usd=costo,
             pid=pid,
             salida=salida,
@@ -605,6 +626,7 @@ def _procesar_orden(
                 f"Despacho detenido por {estado_monitor.replace('detenido_por_', '')}.",
                 rol,
                 por_fallback,
+                config["max_largo_respuesta_guardada"],
             ),
             costo_usd=costo,
             pid=pid,
@@ -620,7 +642,10 @@ def _procesar_orden(
             buzon_cola.ERROR,
             detalle=estado_monitor,
             respuesta=_marcar_fallback(
-                _respuesta_fallo(rol, monitor, config), rol, por_fallback
+                _respuesta_fallo(rol, monitor, config),
+                rol,
+                por_fallback,
+                config["max_largo_respuesta_guardada"],
             ),
             costo_usd=costo,
             pid=pid,
@@ -633,7 +658,10 @@ def _procesar_orden(
         buzon_cola.ERROR,
         detalle=DETALLE_SIN_CIERRE,
         respuesta=_marcar_fallback(
-            "La orden sigue en curso; el cierre real queda en el ledger.", rol, por_fallback
+            "La orden sigue en curso; el cierre real queda en el ledger.",
+            rol,
+            por_fallback,
+            config["max_largo_respuesta_guardada"],
         ),
         costo_usd=costo,
         pid=pid,
