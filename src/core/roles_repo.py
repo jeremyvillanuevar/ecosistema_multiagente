@@ -67,22 +67,6 @@ def cargar_config_roles():
         return json.load(f)
 
 
-def catalogo_tiers() -> dict:
-    """Devuelve el catalogo de tiers de compatibilidad del guardrail LLM, leido del SSOT.
-
-    El SSOT (`config_roles_modelos.json`) es el UNICO registro canonico de modelos: los tiers
-    son un catalogo de COMPATIBILIDAD de `RouterLLM.call(tier=...)`, no la prioridad de un rol
-    (la `prioridad` es una etiqueta declarativa que no selecciona el modelo).
-
-    Lo consume `src/core/guardrails_llm.py` como artefacto derivado (`CONFIG_MODELOS`); hasta
-    S2.26 vivia duplicado en `config_modelos.json`, que ya no existe.
-
-    Fail-closed: si el SSOT no declara `_tiers`, devuelve `{}` y `RouterLLM.call(tier=...)`
-    lanza `ValueError("Tier ... no configurado.")`; nunca se cae a un modelo por defecto.
-    """
-    return dict(cargar_config_roles().get("_tiers", {}))
-
-
 def cargar_roles_operativos() -> dict:
     """Carga el mapa de roles definitivos (clave = id del SSOT + skills) desde roles_operativos.json.
 

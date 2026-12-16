@@ -959,7 +959,6 @@ def _crear_clon_falso_ssot(clon: Path, *, con_provider: bool = True) -> tuple[Pa
     if con_provider:
         prog["provider"] = "openrouter"
     ssot = {
-        "_tiers": {"mid": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"}},
         "roles": {
             "programador": prog,
             "documentador": {
@@ -1147,7 +1146,6 @@ def test_hook_modelo_rol_reescribe_solo_rol_allowlist_y_es_idempotente(tmp_path)
     assert datos_ssot["roles"]["programador"]["prioridad"] == "mid"
     assert datos_ssot["roles"]["documentador"]["model"] == "@preset/ejecutor-cohere-fp8"
     assert datos_ssot["roles"]["consulta-genealogia"]["model"] == "deepseek/deepseek-v4.1-flash"
-    assert datos_ssot["_tiers"]["mid"]["model"] == "deepseek/deepseek-v4.1-flash"
 
     datos_allow = json.loads(allow_1)
     assert datos_allow["modelos"][modelo] == "openrouter"

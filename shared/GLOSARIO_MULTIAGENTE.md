@@ -29,9 +29,9 @@ derivados (ver §A). Aquí: `REGISTRO_ROLES.md` se GENERA con `python -m src.cor
   de FinOps en `grafo_genealogia.py`.
 - **Version skew:** componentes en versiones distintas. Aquí: la línea `- **Modelo:**` del
   `SKILL.md` de un rol frente a `config_roles_modelos.json`; el *drift* lo detecta
-  `src/core/test_paridad_roles_modelos.py`. Los tiers de compatibilidad del guardrail viven en el
-  bloque `_tiers` del **mismo** SSOT (no en un archivo aparte), y la allowlist
-  (`config_guardrails_llm.json`) y los precios del radar se comprueban **por paridad**.
+  `src/core/test_paridad_roles_modelos.py`. La allowlist (`config_guardrails_llm.json`), los
+  precios del SSOT (`_precios_modelos`) y los del radar se comprueban **por paridad**; el bloque
+  muerto `_tiers` se retiró en S2.41 (`RouterLLM.call` exige `model` explícito).
 
 ## B. Gobernanza de modelos / enrutamiento
 - **Model pinning / routing:** fijar provider+model por rol. Aquí: `roles_repo.py` (la fachada

@@ -8,16 +8,10 @@ import requests
 from dotenv import load_dotenv
 
 from src.core.gate_modelos import modelo_coincide
-from src.core.roles_repo import catalogo_tiers
 
 load_dotenv()
 
 logger = logging.getLogger("GuardrailsLLM")
-
-# Catalogo de tiers (compatibilidad hacia atras: call(..., tier=...)).
-# ARTEFACTO DERIVADO del SSOT (src/core/config_roles_modelos.json, bloque `_tiers`):
-# este modulo ya NO lee config_modelos.json (eliminado en S2.26) ni declara modelos propios.
-CONFIG_MODELOS = catalogo_tiers()
 
 # Allowlist fail-closed del guardrail (SSOT de modelos invocables).
 _guardrails_path = Path(__file__).parent / "config_guardrails_llm.json"
@@ -45,19 +39,13 @@ class RouterLLM:
     def call(
         self,
         messages: list[dict[str, str]],
-        tier: str = "low",
+        model: str,
         temperature: float = 0.0,
-        model: str | None = None,
         timeout: int = 60,
     ) -> dict[str, Any]:
-        # Resolucion del modelo: explicito (model) o por tier (compat).
-        if model is None:
-            config = CONFIG_MODELOS.get(tier)
-            if not config:
-                raise ValueError(f"Tier {tier} no configurado.")
-            model = config["model"]
-
         # Validacion fail-closed ANTES de cualquier peticion de red.
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError("El parametro 'model' es obligatorio y debe ser un string no vacio.")
         exigir_modelo_permitido(model)
         if timeout < TIMEOUT_MINIMO:
             raise ValueError(f"Timeout muy bajo: {timeout}s (minimo {TIMEOUT_MINIMO}s)")
@@ -144,8 +132,8 @@ def llamar_llm_seguro(messages: list[dict[str, str]], model: str, timeout: int =
 
     Sirve para cualquier proveedor de la allowlist: OpenRouter, DeepSeek y Bionic
     (el nombre anterior, `llamar_bionic_seguro`, mentia: no era solo Bionic).
-    HONRA `model` y `timeout` (antes se ignoraban: la version previa forzaba
-    tier="low") y aplica la allowlist de modelos. Lanza ValueError si el modelo
+    HONRA `model` y `timeout` (exige `model` explicito, sin tier ni modelo por defecto)
+    y aplica la allowlist de modelos. Lanza ValueError si el modelo falta, no es valido,
     no esta permitido o el timeout es demasiado bajo. Sin degradacion silenciosa.
     """
     router = RouterLLM()

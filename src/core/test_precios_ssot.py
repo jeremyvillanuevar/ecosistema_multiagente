@@ -12,13 +12,8 @@ from src.core import precios_ssot
 
 
 def _ssot_base() -> dict:
-    """Doble minimo del SSOT con los tres modelos actuales en roles y _tiers."""
+    """Doble minimo del SSOT con los tres modelos actuales en roles."""
     return {
-        "_tiers": {
-            "low": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"},
-            "mid": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"},
-            "max": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"},
-        },
         "roles": {
             "despachador": {"provider": "openrouter", "model": "@preset/ejecutor-cohere-fp8"},
             "consulta-genealogia": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"},
@@ -135,11 +130,11 @@ def test_validacion_rechaza_precio_negativo_o_booleano(tmp_path, monkeypatch, ca
     assert ">= 0" in capsys.readouterr().out
 
 
-def test_validacion_rechaza_modelo_usado_sin_precio_en_rol_o_tier(tmp_path, monkeypatch):
+def test_validacion_rechaza_modelo_usado_sin_precio_en_rol(tmp_path, monkeypatch):
     ssot = _ssot_base()
     ssot["_precios_modelos"] = _precios_validos()
     del ssot["_precios_modelos"]["deepseek-flash"]
-    ssot["_tiers"]["max"] = {"provider": "openrouter", "model": "openai/gpt-4o-mini"}
+    ssot["roles"]["rol-extra"] = {"provider": "openrouter", "model": "openai/gpt-4o-mini"}
     ruta = _escribir_ssot(tmp_path, ssot)
     monkeypatch.setattr(precios_ssot, "RUTA_SSOT", ruta)
 
