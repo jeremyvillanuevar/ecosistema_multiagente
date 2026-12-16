@@ -123,3 +123,4 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 ## S2.32 Buzón: fallback al arquitecto, respuestas completas y roles no despachables (NAYF-31)
 
 - 2026-12-15 23:19 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.060234 · tokens no registrados · no registrado <!-- clave=71b9757383b3053ec5d7d42b88aec368d2d5b0a5be350b89a52e952abcbce0a8 costo=0.060233630 -->
+- 2026-12-15 23:26 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.007342 · tokens 1011360/8301 · [omitido: contenido genealogico] <!-- clave=21bd3ceadc9d6bc6cdb60d39a9d850e65c19d88ace536984e245a09a9b1cb335 costo=0.007342220 -->
