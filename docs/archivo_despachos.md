@@ -132,3 +132,14 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 
 - 2026-12-16 00:19 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.000552 · tokens 24249/943 · Submission recorded (verified): Consulta de solo lectura respondida citando el código de `src/systems/radar/audit_secrets.py`. Pre-flight cumplido: leí `shared/ontologia_ecosistema.md` y `shared/REGI… <!-- clave=636b85a6445c8fc67c8bbc7c13f2caaf089ef6306ed8704ff3d4390be5b7a29d costo=0.000551555 -->
 - 2026-12-16 00:21 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.000640 · tokens 43772/1172 · Submission recorded (verified): Consulta de solo lectura respondida con evidencia del código. Pre-flight: leídos `shared/ontologia_ecosistema.md` y `shared/REGISTRO_ROLES.md`; confirmado directorio d… <!-- clave=e6765c9378e0b9495f4694ce3036002503d4c239c8c9a4e5b50380080f041f7e costo=0.000639980 -->
+
+<a id="s2-34"></a>
+## S2.34 F1: aviso Telegram por MISMATCH y log aislado
+
+<a id="s2-35"></a>
+## S2.35 ITER-RAIZ: monitor desacoplado y cierre parcial
+
+<a id="s2-36"></a>
+## S2.36 F5-F6: por_rol 8/8 y lector de precios del SSOT
+
+- 2026-12-16 03:00 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.001893 · tokens 160790/3028 · Submission recorded (verified): Ejecuté el encargo 36s (S2.36) como arquitecto-ecosistema despachado en C:\Proyectos\Ecosistema_Multiagente, rama semana2 (verificada). 1) Leí src/core/precios_ssot.py… <!-- clave=2aca7294bc13c1ad5f5ff8dbafc3637ea064f4ff159ee11a9aeaf3cfca204be1 costo=0.001892530 -->
