@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 69 documentos con ficha, 32 excluidos de la ficha.
+Total: 71 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -27,7 +27,7 @@ Total: 69 documentos con ficha, 32 excluidos de la ficha.
 | [docs/archivo_despachos.md](docs/archivo_despachos.md) | Archivo de despachos por version | Una seccion por version del changelog, con una linea por despacho cerrado (fecha de Lima, rol, modelo, costo/tokens y respuesta redactada). |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
-| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.34 (aviso Telegram por MISMATCH y log aislado en pytest) y bloques A-E cerrados. |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.35 (monitor desacoplado, cierre parcial y propuesta skill pendiente) y bloques A-E cerrados. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_BUZON_ORDENES.md](shared/RUNBOOK_BUZON_ORDENES.md) | Runbook: buzon residente de ordenes (Telegram y consola) | Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico. |
 | [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
@@ -57,6 +57,7 @@ Total: 69 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md](docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md) | Encargo 36i (S2.32) — buzón: fallback al arquitecto | El buzón despacha al arquitecto cuando el enrutador empata, responde con el texto completo del hijo partido en mensajes de 3900 y deja de lanzar asistente-escritorio. |
 | [docs/bitacora_cline/36l_skillopt.md](docs/bitacora_cline/36l_skillopt.md) | Encargo 36l (S2.33) — SkillOpt y lecciones revisadas | Registro de lecciones revisadas en JSONL, ciclo SkillOpt (proponer, evaluar en clones, aplicar con aprobacion Jeremy/Nexo) y juez agy seleccionable con fallback y calibracion Haiku. |
 | [docs/bitacora_cline/36p_f1_mismatch_aviso.md](docs/bitacora_cline/36p_f1_mismatch_aviso.md) | Encargo 36p (S2.34) — F1, aviso MISMATCH por Telegram | Aviso fail-soft a Telegram ante procedencia_rechazada (sin secretos ni genealogia), corte en via sincrona y monitor compacto, aislamiento de logs en pytest y evidencia de pruebas. |
+| [docs/bitacora_cline/36q_iter_raiz.md](docs/bitacora_cline/36q_iter_raiz.md) | ITER-RAIZ monitor desacoplado y cierre parcial | Monitor --desacoplado/--estado en logs/deleg_<tag>.monitor.json, bloque parcial en cierres cortados (sin texto en consulta-genealogia), propuesta de skill y pruebas con dobles. |
 
 ### auditoria
 
@@ -69,6 +70,7 @@ Total: 69 documentos con ficha, 32 excluidos de la ficha.
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
+| [docs/propuestas_skills/36q_arquitecto_esperas.md](docs/propuestas_skills/36q_arquitecto_esperas.md) | Propuesta skill arquitecto-ecosistema (esperas y lectura) | Propuesta (NO aplicada) para SKILL.md de arquitecto-ecosistema: monitor desacoplado/--estado, evitar relecturas, pytest con Start-Process y anotar avance antes de esperar. |
 | [shared/skillopt/propuestas/20261216_0034_programador/resumen.md](shared/skillopt/propuestas/20261216_0034_programador/resumen.md) | Propuesta SkillOpt programador (20261216_0034) | SkillOpt programador: antes 9.0 -> despues 8.5 (US$ 0.0029). Pendiente. |
 
 ## Historico

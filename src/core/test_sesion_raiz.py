@@ -315,3 +315,72 @@ def test_cli_de_la_raiz_sigue_saliendo_con_0_cuando_el_cierre_es_bueno(monkeypat
         },
     )
     assert sesion_raiz._main(["--rol", "arquitecto-ecosistema", "--task", "x"]) == 0
+
+
+# --- Bloque ITER-RAIZ en el prompt de tarea (S2.35, solo arquitecto-ecosistema) --------------
+
+
+def test_arquitecto_raiz_recibe_bloque_iter_raiz_con_n_efectivo_y_conserva_tarea_task(capsys):
+    tarea_orig = "Diseña e implementa la fase siguiente."
+    rc = sesion_raiz._main(["--rol", "arquitecto-ecosistema", "--task", tarea_orig, "--dry-run"])
+    datos = json.loads(capsys.readouterr().out)
+    cmd = datos["comando"]
+    prompt_tarea = cmd[-1]
+    system = cmd[cmd.index("--system") + 1]
+
+    assert rc == 0
+    assert prompt_tarea.startswith(tarea_orig)
+    assert "[S2.35 ITER-RAIZ] Tienes un maximo de 100 iteraciones." in prompt_tarea
+    assert "Si te acercas a 90 iteraciones" in prompt_tarea
+    assert "--desacoplado" in prompt_tarea
+    assert "--estado" in prompt_tarea
+    assert "[S2.35 ITER-RAIZ]" not in system
+
+
+def test_arquitecto_raiz_task_file_y_max_iteraciones_personalizado(tmp_path, capsys):
+    encargo = tmp_path / "encargo_36q.md"
+    encargo.write_text("# Encargo\n", encoding="utf-8")
+    rc = sesion_raiz._main(
+        [
+            "--rol", "arquitecto-ecosistema",
+            "--task-file", str(encargo),
+            "--max-iteraciones", "40",
+            "--dry-run",
+        ]
+    )
+    datos = json.loads(capsys.readouterr().out)
+    prompt_tarea = datos["comando"][-1]
+
+    assert rc == 0
+    assert prompt_tarea.startswith("Lee y ejecuta exactamente las instrucciones de ")
+    assert str(encargo.resolve()) in prompt_tarea
+    assert "[S2.35 ITER-RAIZ] Tienes un maximo de 40 iteraciones." in prompt_tarea
+    assert "Si te acercas a 30 iteraciones" in prompt_tarea
+    assert "--desacoplado" in prompt_tarea
+
+
+def test_otro_rol_raiz_no_recibe_bloque_iter_raiz(tmp_path, capsys):
+    tarea_orig = "Implementa el modulo X."
+    rc1 = sesion_raiz._main(["--rol", "programador", "--task", tarea_orig, "--dry-run"])
+    datos1 = json.loads(capsys.readouterr().out)
+    assert rc1 == 0
+    assert datos1["comando"][-1] == tarea_orig
+    assert "[S2.35 ITER-RAIZ]" not in datos1["comando"][-1]
+
+    encargo = tmp_path / "encargo_prog.md"
+    encargo.write_text("# Encargo\n", encoding="utf-8")
+    rc2 = sesion_raiz._main(["--rol", "programador", "--task-file", str(encargo), "--dry-run"])
+    datos2 = json.loads(capsys.readouterr().out)
+    assert rc2 == 0
+    assert "[S2.35 ITER-RAIZ]" not in datos2["comando"][-1]
+
+
+def test_arquitecto_raiz_sin_limite_iteraciones_mantiene_bloque_valido():
+    res = lanzar_sesion_raiz(
+        "arquitecto-ecosistema", "tarea sin limite", max_iteraciones=0, dry_run=True
+    )
+    prompt_tarea = res["comando"][-1]
+    assert res["max_iteraciones"] is None
+    assert prompt_tarea.startswith("tarea sin limite")
+    assert "[S2.35 ITER-RAIZ]" in prompt_tarea
+    assert "--desacoplado" in prompt_tarea

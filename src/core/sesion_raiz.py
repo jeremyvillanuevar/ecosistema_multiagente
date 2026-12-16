@@ -70,6 +70,43 @@ def system_prompt_raiz(agent_id) -> str:
     return delegacion.cargar_system_prompt(rol) + delegacion._bloque_skills(rol)
 
 
+ROL_ARQUITECTO = "arquitecto-ecosistema"
+
+
+def _bloque_iter_raiz(limite_iter: int | None) -> str:
+    """Bloque breve y fijo agregado al prompt de tarea para `arquitecto-ecosistema` raiz."""
+    if limite_iter is not None:
+        cabecera = f"[S2.35 ITER-RAIZ] Tienes un maximo de {limite_iter} iteraciones."
+        cierre_parcial = (
+            f"Si te acercas a {limite_iter - 10} iteraciones"
+            if limite_iter > 10
+            else f"Si te acercas a {limite_iter} iteraciones"
+        )
+    else:
+        cabecera = "[S2.35 ITER-RAIZ] Sesion sin limite fijo de iteraciones."
+        cierre_parcial = "Antes de cerrar o si la sesion se alarga"
+    return (
+        f"{cabecera} Cada llamada a --monitor cuenta como una iteracion aunque el hijo siga en curso. "
+        'Para esperar a un hijo despachado con --detach: lanza UNA vez & .venv\\Scripts\\python.exe '
+        '-m src.core.delegacion --monitor "<salida>" --compacto --desacoplado --espera-total 1500 '
+        "(vuelve enseguida) y mientras tanto avanza trabajo util; consulta con "
+        '& .venv\\Scripts\\python.exe -m src.core.delegacion --monitor "<salida>" --estado '
+        r"o Get-Content logs\deleg_<tag>.monitor.json. No repitas --monitor bloqueante en bucle. "
+        "No releas archivos ya leidos. Lanza pytest con Start-Process y lee solo el resumen final. "
+        f"{cierre_parcial}, deja por escrito un resultado parcial util (hecho, pendiente, siguiente paso) "
+        "antes de seguir."
+    )
+
+
+def _tarea_raiz_con_instrucciones(rol: str, task: str, limite_iter: int | None) -> str:
+    """Agrega el bloque ITER-RAIZ al final de la tarea solo cuando el rol es `arquitecto-ecosistema`."""
+    if rol != ROL_ARQUITECTO:
+        return task
+    bloque = _bloque_iter_raiz(limite_iter)
+    base = (task or "").rstrip()
+    return f"{base}\n\n{bloque}" if base else bloque
+
+
 def construir_comando_raiz(agent_id, task, timeout=TIMEOUT_DEFAULT, json_output=True):
     """(cmd, provider, model, prioridad) de la raiz, con `--model` explicito del SSOT.
 
@@ -132,13 +169,15 @@ def lanzar_sesion_raiz(
             "Solo el orquestador de nivel raiz puede abrir una sesion raiz."
         )
 
-    cmd, provider, model, prioridad = construir_comando_raiz(rol, task, timeout)
-    cmd = llaves_proposito.aplicar_a_comando(cmd, proposito)
     tope_efectivo = presupuesto.tope_por_despacho(rol) if tope_usd is None else float(tope_usd)
     tope_flujo = presupuesto.tope_por_flujo() if tope_flujo_usd is None else float(tope_flujo_usd)
     limite_iter = presupuesto.max_iteraciones(rol) if max_iteraciones is None else int(max_iteraciones)
     if limite_iter <= 0:
         limite_iter = None
+    task_efectiva = _tarea_raiz_con_instrucciones(rol, task, limite_iter)
+
+    cmd, provider, model, prioridad = construir_comando_raiz(rol, task_efectiva, timeout)
+    cmd = llaves_proposito.aplicar_a_comando(cmd, proposito)
 
     base = {
         "agent_id": rol,
@@ -176,7 +215,7 @@ def lanzar_sesion_raiz(
             }
         tope_efectivo = min(tope_efectivo, saldo)
 
-    clave = delegacion.clave_idempotencia(rol, task)
+    clave = delegacion.clave_idempotencia(rol, task_efectiva)
     # Entorno del proposito ANTES de lanzar: si la llave falta, fail-closed sin proceso.
     env_raiz = llaves_proposito.entorno_con_proposito(entorno_raiz(), proposito)
     env_vigilante = None

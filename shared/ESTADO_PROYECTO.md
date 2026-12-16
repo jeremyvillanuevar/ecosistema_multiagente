@@ -3,7 +3,7 @@ tipo: referencia
 estado: vigente
 fecha: 2026-12-16
 tema: Estado del proyecto
-resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.34 (aviso Telegram por MISMATCH y log aislado en pytest) y bloques A-E cerrados.
+resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.35 (monitor desacoplado, cierre parcial y propuesta skill pendiente) y bloques A-E cerrados.
 
 ---
 
@@ -27,7 +27,7 @@ resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.34 (aviso Telegram
 | Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 | MVP (etapa anterior a S2.11) | Finalizado | 8 despachos del 6-dic (anteriores al primer cierre S2.x) archivados en su etapa real (`docs/archivo_despachos.md#mvp`) | Corridas: 8 · US$1.0898 · ver docs/archivo_despachos.md#mvp |
 
-### Semana 2 (S2.11 – S2.34)
+### Semana 2 (S2.11 – S2.35)
 
 
 | Tarea | Estado | Evidencia | Corridas |
@@ -58,6 +58,7 @@ resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.34 (aviso Telegram
 | S2.32 Buzón: fallback al arquitecto, respuestas completas y roles no despachables (NAYF-31) | Finalizado | Una orden sin rol seguro ya no se bloquea: se despacha al `rol_fallback` del SSOT y la respuesta empieza con `[asignada por fallback al arquitecto-ecosistema]` (`detalle = fallback_asignado`, sin columna nueva); la respuesta es el texto COMPLETO del `out.json` del hijo (no el recorte de 1200 del monitor) y se envía por Telegram partida en mensajes de ≤ 3900 caracteres, máximo 5 partes (`max_largo_parte`, `max_partes_respuesta`), con redacción previa y la regla de genealogía intacta; `roles_no_despachables` deja fuera `asistente-escritorio` mientras falle su auth DeepSeek; y el ruteo ignora el ruido conversacional («disculpa», «consulta», «puedes», «favor»), que causaba el empate `consulta`/`consumo` (`src/core/buzon_ordenes.py`, `src/core/buzon_telegram.py`, `src/core/enrutador.py`, `src/core/monitor.py`, `shared/RUNBOOK_BUZON_ORDENES.md`, `docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md`) | Corridas: 4 · US$0.0697 · ver docs/archivo_despachos.md#s2-32 |
 | S2.33 SkillOpt, lecciones revisadas y juez agy seleccionable | En curso (implementado; falta primera propuesta aprobada) | Registro `shared/lecciones_revisadas.jsonl` (`importar`/`agregar`/`listar`/`revisar` solo Jeremy o Nexo, sin genealogía); ciclo SkillOpt (`proponer` con `agy` sin tocar `MODELO REQUERIDO`, evaluación antes/después en clones con `hook_clon` y tope US$ 0.10, `aplicar` solo con `--aprobado-por Jeremy | Corridas: 2 · US$0.0012 · ver docs/archivo_despachos.md#s2-33 | Corridas: 0 · US$0.0000 · ver docs/archivo_despachos.md#s2-33 |
 | S2.34 F1: aviso Telegram por MISMATCH y log aislado | Finalizado | Aviso fail-soft a Telegram en `procedencia_rechazada` (`ECOSISTEMA_AVISO_MISMATCH`, campo `aviso_telegram` en alerta local, sin secretos ni genealogía), corte duro en vía síncrona y monitor compacto, aislamiento de `logs/ecosistema.log` en `pytest` y verificación de `consulta-genealogia` (1120 MATCH, 0 MISMATCH reales) (`docs/bitacora_cline/36p_f1_mismatch_aviso.md`) | Corridas: 0 · US$0.0000 · ver docs/archivo_despachos.md#s2-34 |
+| S2.35 ITER-RAIZ: monitor desacoplado y cierre parcial | En curso (cierre parcial y monitor desacoplado hechos; propuesta de skill pendiente de aprobación de Nexo) | `--monitor --compacto --desacoplado` / `--estado` con `deleg_<tag>.monitor.json` atómico (`src/core/monitor_desacoplado.py`), bloque `parcial` en `detenido_por_iteraciones`/`detenido_por_tope` (`cierre.py`, `eventos.py`, `monitor.py`, `buzon_ordenes.py`, sin texto en `consulta-genealogia`), propuesta `docs/propuestas_skills/36q_arquitecto_esperas.md` sin aplicar y bitácora (`docs/bitacora_cline/36q_iter_raiz.md`) | Corridas: 0 · US$0.0000 · ver docs/archivo_despachos.md#s2-35 |
 
 ## Bloques A–E de la auditoría del 14-dic
 

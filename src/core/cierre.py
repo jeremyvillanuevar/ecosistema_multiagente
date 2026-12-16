@@ -32,6 +32,7 @@ from src.core.eventos import (
     buscar_modelo_despacho,
     buscar_run_result,
     extraer_metricas,
+    extraer_resumen_parcial,
 )
 from src.core.gate_modelos import (
     procedencia_por_corte,
@@ -190,45 +191,16 @@ def _procedencia_del_cierre(ruta_salida, meta):
     return verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
 
 
-def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
-    """Cierre de un despacho DETENIDO por tope: estado `detenido_por_tope` y costo real.
+def _permite_texto_parcial(agent_id: str | None) -> bool:
+    """True salvo para `consulta-genealogia` (nunca se copia texto del hijo)."""
+    rol = str(agent_id or "").strip().lower()
+    return rol not in ("consulta-genealogia", "rol-genealogista")
 
-    Se anota en el ledger aunque NO haya `run_result` (el hijo fue matado a mitad): el costo
-    sale de los eventos `usage` ya emitidos (`costo_acumulado`), con el del marcador como respaldo.
-    La logica de procedencia de la tarea 24 no cambia: se calcula igual, solo cambia el estado.
-    """
-    try:
-        marcador = json.loads(ruta_tope.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        marcador = {}
-    costo = presupuesto.costo_acumulado(ruta_salida)
-    if costo <= 0:
-        costo = float(marcador.get("costo_usd") or 0.0)
-    proc = _procedencia_del_cierre(ruta_salida, meta)
-    registrar_procedencia(proc)
-    metricas = extraer_metricas(buscar_run_result(ruta_salida))
-    metricas["totalCost"] = round(float(costo), 9)
-    extras = _extras_de_tope(meta)
-    cierre = {
-        "estado": "detenido_por_tope",
-        "agent_id": meta["agent_id"],
-        "clave": meta["clave"],
-        **extras,
-        "costo_usd": round(float(costo), 9),
-        "modelo_declarado": proc.modelo_declarado,
-        "modelo_cline": proc.modelo_real or None,
-        "provider_cline": proc.provider_real,
-        "procedencia": proc.veredicto,
-        "origen_procedencia": proc.origen,
-        "verificado": False,
-        **metricas,
-    }
-    logger.warning(
-        f"Despacho '{meta['agent_id']}' DETENIDO por tope: US$ {costo:.6f} "
-        f"(tope {marcador.get('tope_usd', meta.get('tope_usd'))})"
-    )
+
+def _finalizar_cierre_detenido(ruta_salida, meta, ruta_cierre, estado, cierre, metricas):
+    """Persiste el cierre detenido en el ledger, finops_log, `.cierre.json` y archivo de despachos."""
     anotar_despacho(
-        meta["clave"], Path(meta["panel"]), estado="detenido_por_tope",
+        meta["clave"], Path(meta["panel"]), estado=estado,
         extra={**cierre, "verificado": False},
     )
     _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
@@ -237,14 +209,51 @@ def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
     return cierre
 
 
-def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
-    """Cierre de un despacho DETENIDO por iteraciones: estado `detenido_por_iteraciones`.
+def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
+    """Cierre de un despacho DETENIDO por tope: estado `detenido_por_tope` y costo real."""
+    try:
+        marcador = json.loads(ruta_tope.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        marcador = {}
+    costo = presupuesto.costo_acumulado(ruta_salida)
+    if costo <= 0:
+        costo = float(marcador.get("costo_usd") or 0.0)
+    iteraciones = presupuesto.iteraciones_acumuladas(ruta_salida)
+    proc = _procedencia_del_cierre(ruta_salida, meta)
+    registrar_procedencia(proc)
+    metricas = extraer_metricas(buscar_run_result(ruta_salida))
+    metricas["totalCost"] = round(float(costo), 9)
+    parcial = extraer_resumen_parcial(
+        ruta_salida,
+        iteraciones=iteraciones,
+        incluir_texto=_permite_texto_parcial(meta.get("agent_id")),
+    )
+    cierre = {
+        "estado": "detenido_por_tope",
+        "agent_id": meta["agent_id"],
+        "clave": meta["clave"],
+        **_extras_de_tope(meta),
+        "costo_usd": round(float(costo), 9),
+        "modelo_declarado": proc.modelo_declarado,
+        "modelo_cline": proc.modelo_real or None,
+        "provider_cline": proc.provider_real,
+        "procedencia": proc.veredicto,
+        "origen_procedencia": proc.origen,
+        "verificado": False,
+        **metricas,
+        "parcial": parcial,
+    }
+    logger.warning(
+        f"Despacho '{meta['agent_id']}' DETENIDO por tope: US$ {costo:.6f} "
+        f"(tope {marcador.get('tope_usd', meta.get('tope_usd'))})"
+    )
+    return _finalizar_cierre_detenido(
+        ruta_salida, meta, ruta_cierre, "detenido_por_tope", cierre, metricas
+    )
 
-    Gemela de `_cerrar_por_tope`. Se anota en el ledger aunque NO haya `run_result` (el hijo fue
-    matado a mitad): las iteraciones salen del marcador y, si faltaran, de la propia salida
-    (`iteraciones_acumuladas`), y el costo de los eventos `usage` ya emitidos. La logica de
-    procedencia de la tarea 24 no cambia: se calcula igual, solo cambia el estado.
-    """
+
+def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
+    """Cierre de un despacho DETENIDO por iteraciones: estado `detenido_por_iteraciones`."""
     try:
         marcador = json.loads(ruta_iteraciones.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -258,12 +267,16 @@ def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
     registrar_procedencia(proc)
     metricas = extraer_metricas(buscar_run_result(ruta_salida))
     metricas["totalCost"] = round(float(costo), 9)
-    extras = _extras_de_tope(meta)
+    parcial = extraer_resumen_parcial(
+        ruta_salida,
+        iteraciones=int(iteraciones),
+        incluir_texto=_permite_texto_parcial(meta.get("agent_id")),
+    )
     cierre = {
         "estado": "detenido_por_iteraciones",
         "agent_id": meta["agent_id"],
         "clave": meta["clave"],
-        **extras,
+        **_extras_de_tope(meta),
         "iteraciones": int(iteraciones),
         "max_iteraciones": maximo,
         "costo_usd": round(float(costo), 9),
@@ -274,19 +287,15 @@ def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
         "origen_procedencia": proc.origen,
         "verificado": False,
         **metricas,
+        "parcial": parcial,
     }
     logger.warning(
         f"Despacho '{meta['agent_id']}' DETENIDO por iteraciones: {cierre['iteraciones']} "
         f"(maximo {maximo})"
     )
-    anotar_despacho(
-        meta["clave"], Path(meta["panel"]), estado="detenido_por_iteraciones",
-        extra={**cierre, "verificado": False},
+    return _finalizar_cierre_detenido(
+        ruta_salida, meta, ruta_cierre, "detenido_por_iteraciones", cierre, metricas
     )
-    _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
-    ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
-    _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
-    return cierre
 
 
 def cerrar_despacho(

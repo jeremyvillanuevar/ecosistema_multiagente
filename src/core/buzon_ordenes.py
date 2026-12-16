@@ -43,6 +43,7 @@ from src.core.cortacircuito import (
     profundidad_actual,
 )
 from src.core.enrutador import METODO_FALLBACK, enrutar
+from src.core.eventos import formatear_parcial
 from src.core.logging_config import get_logger
 from src.core.monitor import monitorizar_compacto, texto_final
 from src.core.qa_verificador import redactar_linea
@@ -412,6 +413,34 @@ def _respuesta_orden(rol, texto, config) -> str:
     return _texto_respuesta(texto, config["max_largo_respuesta_guardada"])
 
 
+def _respuesta_detenido(rol, estado_monitor, monitor, config) -> str:
+    """Respuesta legible para despachos detenidos por iteraciones o tope, sin texto de genealogia."""
+    motivo = "iteraciones" if estado_monitor == "detenido_por_iteraciones" else "tope"
+    parcial = monitor.get("parcial")
+    if rol == ROL_SIN_CONTENIDO:
+        iters = parcial.get("iteraciones") if isinstance(parcial, dict) else None
+        datos_seguros = {"iteraciones": iters} if isinstance(iters, int) else None
+        return formatear_parcial(
+            estado_monitor,
+            datos_seguros,
+            incluir_texto=False,
+            max_largo=config["max_largo_respuesta_guardada"],
+        )
+    if isinstance(parcial, dict):
+        return formatear_parcial(
+            estado_monitor,
+            parcial,
+            incluir_texto=True,
+            max_largo=config["max_largo_respuesta_guardada"],
+        )
+    resp = str(monitor.get("respuesta") or "").strip()
+    if resp:
+        if "INCOMPLETO:" not in resp:
+            resp = f"INCOMPLETO: cortado por {motivo}\n{resp}"
+        return _texto_respuesta(resp, config["max_largo_respuesta_guardada"])
+    return f"INCOMPLETO: cortado por {motivo}."
+
+
 def _respuesta_fallo(rol, monitor, config) -> str:
     """Respuesta de una orden cuyo despacho FALLO: la causa REAL, redactada y truncada.
 
@@ -636,7 +665,7 @@ def _procesar_orden(
             buzon_cola.ERROR,
             detalle=estado_monitor,
             respuesta=_marcar_fallback(
-                f"Despacho detenido por {estado_monitor.replace('detenido_por_', '')}.",
+                _respuesta_detenido(rol, estado_monitor, monitor, config),
                 rol,
                 por_fallback,
                 config["max_largo_respuesta_guardada"],
