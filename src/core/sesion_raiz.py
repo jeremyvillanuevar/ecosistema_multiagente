@@ -302,10 +302,15 @@ def _main(argv=None):
     # Procedencia rechazada (H-7): fallo duro con el MISMO codigo que la delegacion (se importa
     # la constante, no se duplica el numero).
     cierre = resultado.get("cierre") or {}
-    if cierre.get("estado") == "procedencia_rechazada":
+    if (
+        cierre.get("estado") == "procedencia_rechazada"
+        or resultado.get("estado") == "procedencia_rechazada"
+    ):
         print(
             "AVISO: procedencia rechazada "
-            f"(rol={cierre.get('agent_id')}, clave={cierre.get('clave')}): {cierre.get('procedencia')}",
+            f"(rol={cierre.get('agent_id') or resultado.get('agent_id')}, "
+            f"clave={cierre.get('clave') or resultado.get('clave')}): "
+            f"{cierre.get('procedencia') or 'MISMATCH'}",
             file=sys.stderr,
         )
         return delegacion.RC_PROCEDENCIA_RECHAZADA

@@ -10,10 +10,31 @@ from src.core.consola import habilitar_utf8
 # (StreamHandler) como en el archivo. hardening centralizado (Windows).
 habilitar_utf8()
 
-# Configurar ruta de logs
-LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
+# Configurar ruta de logs (override por env para aislar pruebas/entornos)
+_ROOT = Path(__file__).resolve().parents[2]
+_LOG_DIR_DEFAULT = _ROOT / "logs"
+_ENV_LOG_DIR = "ECOSISTEMA_LOG_DIR"
+_ENV_LOG_FILE = "ECOSISTEMA_LOG_FILE"
+
+
+def _resolver_ruta_log() -> tuple[Path, Path]:
+    """Devuelve `(carpeta, archivo)` del log usando entorno si existe, o `logs/ecosistema.log`."""
+    archivo_env = (os.environ.get(_ENV_LOG_FILE) or "").strip()
+    if archivo_env:
+        archivo = Path(archivo_env)
+        return archivo.parent, archivo
+    dir_env = (os.environ.get(_ENV_LOG_DIR) or "").strip()
+    carpeta = Path(dir_env) if dir_env else _LOG_DIR_DEFAULT
+    return carpeta, carpeta / "ecosistema.log"
+
+
+LOG_DIR, LOG_FILE = _resolver_ruta_log()
 LOG_DIR.mkdir(parents=True, exist_ok=True)
-LOG_FILE = LOG_DIR / "ecosistema.log"
+
+
+def ruta_log() -> Path:
+    """Ruta efectiva del log de la aplicacion (`ECOSISTEMA_LOG_FILE` > `ECOSISTEMA_LOG_DIR` > default)."""
+    return _resolver_ruta_log()[1]
 
 # --- Rotacion (auditoria 14-dic, H-12) ------------------------------------------------------
 # Antes: `logging.FileHandler` SIN rotacion => `logs/ecosistema.log` crecia sin cota (3,4 MB y
@@ -100,7 +121,8 @@ class RotacionSegura(logging.handlers.RotatingFileHandler):
 
 def crear_handler_archivo(ruta=None) -> logging.Handler:
     """Handler de archivo con rotacion acotada (UTF-8 explicito: el default de Windows es cp1252)."""
-    destino = Path(ruta) if ruta is not None else LOG_FILE
+    destino = Path(ruta) if ruta is not None else ruta_log()
+    destino.parent.mkdir(parents=True, exist_ok=True)
     return RotacionSegura(destino, maxBytes=max_bytes(), backupCount=backups(), encoding="utf-8")
 
 

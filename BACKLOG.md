@@ -1,7 +1,7 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-15
+fecha: 2026-12-16
 tema: Backlog vivo del ecosistema (pendientes y bloques)
 resumen: Backlog vivo unico: estado real de los bloques A-E de la auditoria, pendientes abiertos con su hallazgo y brechas conocidas del circuito.
 ---
@@ -49,8 +49,8 @@ prioritarios); la fuente de cada fila es `docs/auditorias/2026-12-16_auditoria_p
 | ID | Qué | Estado | Evidencia / hallazgo |
 | :--- | :--- | :--- | :--- |
 | SKILLOPT (b) | SkillOpt, con el registro de lecciones revisadas como entrada: las lecciones de `lecciones_purga` y los puntajes del banco/juez alimentan propuestas de cambio a los `SKILL.md`; los cambios a skills los aprueban solo Jeremy o Nexo; evals y juez con la llave `pruebas-juez` | **en curso (implementado; falta la primera propuesta aprobada)** | `src/systems/skillopt/`, `src/systems/evals/`, `shared/lecciones_revisadas.jsonl`, `shared/RUNBOOK_SKILLOPT.md`, `docs/bitacora_cline/36l_skillopt.md` |
-| SEC-HOOKS | Revisión de secretos en `~/.cline/data/logs/hooks.jsonl`: el log guarda en claro entradas y salidas completas de cada herramienta (17 856 líneas medidas) | **abierto — lo hace Nexo** | F2 de la auditoría del 16-dic: cualquier secreto que pase por un comando queda escrito en el perfil del usuario |
-| F1 | Verificabilidad del modelo cobrado: un MISMATCH (el rol declaró `@preset/ejecutor-cohere-fp8` y Cline cobró `anthropic/claude-haiku-5.5`, US$ 0.02) debe **cortar y alertar**, no solo registrarse | **abierto** | F1 + P1 de la auditoría; `src/core/gate_modelos.py` no puede probar qué modelo hay detrás de un `@preset` (resolución fuera del repo) |
+| SEC-HOOKS | Revisión de secretos en `~/.cline/data/logs/hooks.jsonl`: el log guarda en claro entradas y salidas completas de cada herramienta (17 856 líneas medidas) | **cerrado** (limpieza aplicada y verificada el 16-dic-2026, PR #23) | F2 de la auditoría del 16-dic: cualquier secreto que pase por un comando queda escrito en el perfil del usuario |
+| F1 | Verificabilidad del modelo cobrado: un MISMATCH (el rol declaró `@preset/ejecutor-cohere-fp8` y Cline cobró `anthropic/claude-haiku-5.5`, US$ 0.02) debe **cortar y alertar**, no solo registrarse | **hecho** (corte ya existente + aviso por Telegram; los bloqueos de genealogía eran de pruebas) | `src/core/cierre.py` · `src/core/ledger.py` · `src/core/monitor.py` · `src/core/runner.py` · `docs/bitacora_cline/36p_f1_mismatch_aviso.md`; en `logs/model_provenance.jsonl` `consulta-genealogia` tiene 1120 MATCH y 0 MISMATCH reales |
 | ITER-RAIZ | El arquitecto raíz llega a 100 iteraciones: revisar el tope y el patrón de trabajo que las consume | **abierto** | F7/P7 de la auditoría: el gasto lo manda iteraciones × salida, no el precio del token |
 | F5-F6 | Presupuesto `por_rol` para los 8 roles (hoy 2 de 8; el resto hereda `_otros` 0.05/60) y precios por modelo en el SSOT (el `_comentario` los promete y no existen) | **abierto** | F5, F6, P4 y P6 de la auditoría; exige cambio del SSOT (despacho autorizado + sello) |
 | F2-BARRERA | Barrera **previa** a la ejecución de comandos: la CLI no tiene allowlist, `--auto-approve` es `true` por defecto y no hay hook `PreToolUse` (verificar primero los hooks oficiales de Cline) | **abierto** | F2 y P5 de la auditoría: hoy la única barrera son reglas en prosa |
@@ -95,6 +95,7 @@ comprobado en el repositorio (no se borran: un backlog vivo que pierde pendiente
 
 ## Cerrado recientemente
 
+- S2.34 · F1 · aviso a Telegram cuando un despacho cierra en `procedencia_rechazada` (`MISMATCH` / `ROL_DESCONOCIDO`, fail-soft, idempotente, interruptor `ECOSISTEMA_AVISO_MISMATCH`, sin secretos ni genealogía), corte endurecido en vía síncrona y monitor compacto, aislamiento de `logs/ecosistema.log` en `pytest` y confirmación de que los bloqueos de `consulta-genealogia` venían de pruebas (1120 MATCH y 0 MISMATCH reales) → `docs/bitacora_cline/36p_f1_mismatch_aviso.md`
 - S2.32 · NAYF-31 · buzón de órdenes: una consulta abierta ya no se queda sin atender (fallback al
   arquitecto, marcado en la respuesta), la respuesta enviada por Telegram es el texto **completo**
   del hijo partido en mensajes de ≤ 3900 caracteres, `asistente-escritorio` deja de despacharse

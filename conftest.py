@@ -72,6 +72,15 @@ _TMP_DOCS = Path(tempfile.mkdtemp(prefix="ecosistema_pytest_docs_"))
 os.environ.setdefault("ECOSISTEMA_ARCHIVO_DESPACHOS", str(_TMP_DOCS / "archivo_despachos.md"))
 os.environ.setdefault("ECOSISTEMA_ESTADO_PROYECTO", str(_TMP_DOCS / "ESTADO_PROYECTO.md"))
 
+# Log de la aplicacion REAL (`logs/ecosistema.log`) y avisos Telegram de MISMATCH (S2.34):
+# ninguna prueba debe escribir en `logs/ecosistema.log` real ni enviar Telegram real.
+LOG_REAL = (RAIZ / "logs" / "ecosistema.log").resolve()
+_TMP_LOGS = Path(tempfile.mkdtemp(prefix="ecosistema_pytest_logs_"))
+os.environ.setdefault("ECOSISTEMA_LOG_DIR", str(_TMP_LOGS))
+os.environ.setdefault("ECOSISTEMA_LOG_FILE", str(_TMP_LOGS / "ecosistema.log"))
+os.environ["ECOSISTEMA_AVISO_MISMATCH"] = "0"
+os.environ.setdefault("ECOSISTEMA_BUZON_SIN_DOTENV", "1")
+
 
 def _normalizar(database) -> str:
     """Normaliza el destino de `sqlite3.connect` a texto comparable (`Path` y URI incluidos)."""
@@ -187,3 +196,32 @@ def _limpiar_temporal_docs():
     """Borra el directorio temporal del archivo de despachos al terminar la sesion."""
     yield
     shutil.rmtree(_TMP_DOCS, ignore_errors=True)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def aislar_log_real():
+    """Garantiza que `logging_config` apunte al temporal de sesion y no al `ecosistema.log` real."""
+    from src.core import logging_config
+
+    assert logging_config.ruta_log().resolve() != LOG_REAL, (
+        "logging_config apunta al logs/ecosistema.log REAL dentro de pytest"
+    )
+    yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _limpiar_temporal_logs():
+    """Cierra handlers de archivo en `_TMP_LOGS` y borra el directorio temporal al terminar."""
+    import logging
+
+    yield
+    raiz_tmp = str(_TMP_LOGS.resolve())
+    for logger_obj in list(logging.Logger.manager.loggerDict.values()):
+        if not isinstance(logger_obj, logging.Logger):
+            continue
+        for handler in list(logger_obj.handlers):
+            base = getattr(handler, "baseFilename", None)
+            if base and str(Path(base).resolve()).startswith(raiz_tmp):
+                logger_obj.removeHandler(handler)
+                handler.close()
+    shutil.rmtree(_TMP_LOGS, ignore_errors=True)
