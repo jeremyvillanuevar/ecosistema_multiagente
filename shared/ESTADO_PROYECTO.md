@@ -1,9 +1,9 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-15
+fecha: 2026-12-16
 tema: Estado del proyecto
-resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.32 (buzón de órdenes con Telegram y CLI, fallback al arquitecto) y bloques A-E de la auditoría con evidencia.
+resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.33 (SkillOpt, lecciones revisadas y juez agy seleccionable) y bloques A-E de la auditoría con evidencia.
 
 ---
 
@@ -27,7 +27,7 @@ resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.32 (buzón de órd
 | Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 | MVP (etapa anterior a S2.11) | Finalizado | 8 despachos del 6-dic (anteriores al primer cierre S2.x) archivados en su etapa real (`docs/archivo_despachos.md#mvp`) | Corridas: 8 · US$1.0898 · ver docs/archivo_despachos.md#mvp |
 
-### Semana 2 (S2.11 – S2.32)
+### Semana 2 (S2.11 – S2.33)
 
 
 | Tarea | Estado | Evidencia | Corridas |
@@ -56,6 +56,7 @@ resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.32 (buzón de órd
 | S2.30 Buzón residente de órdenes (Telegram + CLI) | Finalizado salvo la prueba de humo de Telegram (la hace Nexo) | Cola en disco idempotente (`buzon_cola`), CLI `encolar`/`iniciar`/`detener`/`estado`, despacho por `lanzar_agente_rol` con tope por orden (US$ 0,05) y diario (US$ 0,25), lock de PID y fail-closed de profundidad; en la parte 2, long polling `getUpdates` sin puertos ni webhook, allowlist del chat, descarte del backlog, respuestas por el bot (`buzon_telegram`) y autoarranque sin privilegios (`scripts/registrar_buzon_autoarranque.ps1`) (`docs/bitacora_cline/36_buzon_ordenes.md`, `shared/RUNBOOK_BUZON_ORDENES.md`) | Corridas: 11 · US$0.2288 · ver docs/archivo_despachos.md#s2-30 |
 | S2.31 Llaves de OpenRouter por propósito (NAYF-15) | Finalizado | Dos propósitos en `src/core/config_llaves.json` (`diario` = perfil por defecto, sin cambios; `pruebas-juez` = perfil `.cline-perfiles\pruebas-juez` y llave `.cline-keys\pruebas-juez.env`, rutas relativas a `%USERPROFILE%`): `--proposito` / `ECOSISTEMA_PROPOSITO_LLAVE` agregan `--config <perfil>` y ponen la llave solo en el entorno del hijo (fuera `CLINE_PROVIDER_SETTINGS_PATH`/`CLINE_DIR`), fail-closed sin llave (rc 6), el juez y el banco usan la llave de pruebas y FinOps sigue sumando todas las llaves (`src/core/llaves_proposito.py`, `shared/RUNBOOK_LLAVES_POR_PROPOSITO.md`, `docs/bitacora_cline/36g_llaves_por_proposito.md`) | Corridas: 2 · US$0.0636 · ver docs/archivo_despachos.md#s2-31 |
 | S2.32 Buzón: fallback al arquitecto, respuestas completas y roles no despachables (NAYF-31) | Finalizado | Una orden sin rol seguro ya no se bloquea: se despacha al `rol_fallback` del SSOT y la respuesta empieza con `[asignada por fallback al arquitecto-ecosistema]` (`detalle = fallback_asignado`, sin columna nueva); la respuesta es el texto COMPLETO del `out.json` del hijo (no el recorte de 1200 del monitor) y se envía por Telegram partida en mensajes de ≤ 3900 caracteres, máximo 5 partes (`max_largo_parte`, `max_partes_respuesta`), con redacción previa y la regla de genealogía intacta; `roles_no_despachables` deja fuera `asistente-escritorio` mientras falle su auth DeepSeek; y el ruteo ignora el ruido conversacional («disculpa», «consulta», «puedes», «favor»), que causaba el empate `consulta`/`consumo` (`src/core/buzon_ordenes.py`, `src/core/buzon_telegram.py`, `src/core/enrutador.py`, `src/core/monitor.py`, `shared/RUNBOOK_BUZON_ORDENES.md`, `docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md`) | Corridas: 4 · US$0.0697 · ver docs/archivo_despachos.md#s2-32 |
+| S2.33 SkillOpt, lecciones revisadas y juez agy seleccionable | En curso (implementado; falta primera propuesta aprobada) | Registro `shared/lecciones_revisadas.jsonl` (`importar`/`agregar`/`listar`/`revisar` solo Jeremy o Nexo, sin genealogía); ciclo SkillOpt (`proponer` con `agy` sin tocar `MODELO REQUERIDO`, evaluación antes/después en clones con `hook_clon` y tope US$ 0.10, `aplicar` solo con `--aprobado-por Jeremy|Nexo` sin commit, `listar`); y juez `agy` seleccionable en `config_evals.json` (`gemini-4-neon-high`) con fallback a Haiku OpenRouter y calibración determinista (`src/systems/skillopt/`, `src/systems/evals/`, `shared/RUNBOOK_SKILLOPT.md`, `docs/bitacora_cline/36l_skillopt.md`) | Corridas: 0 · US$0.0000 · ver docs/archivo_despachos.md#s2-33 |
 
 ## Bloques A–E de la auditoría del 14-dic
 
@@ -72,4 +73,4 @@ El detalle de los pendientes (el resto de E4, H-14 y H-15) vive en `BACKLOG.md`:
 ## Hitos
 - **MVP en `main` (14-dic-2026):** PR #1 (merge `3c498be`, Bloque A de seguridad) y PR #2 (merge `5ed8cd6`, índice de documentos).
 
-*Última actualización: 2026-12-15.*
+*Última actualización: 2026-12-16.*

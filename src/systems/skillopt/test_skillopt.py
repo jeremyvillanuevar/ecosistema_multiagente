@@ -1,0 +1,387 @@
+"""Pruebas unitarias de SkillOpt (proponer, aplicar, listar) con dobles y tmp_path (sin red)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from src.core import gen_indice_docs
+from src.systems.skillopt import _validacion as val
+from src.systems.skillopt import aplicar, lecciones, listar, proponer
+
+BLOQUE_MODELO_PROG = (
+    "## MODELO REQUERIDO (Directiva de Spawn)\n"
+    "- **Modelo:** `openrouter/@preset/ejecutor-cohere-fp8`\n"
+    "- **Prioridad:** `mid`\n"
+    "- **Justificación:** Desarrollo Python y QA.\n"
+    "- **Regla:** Despachar este rol SIEMPRE por la via que FUERZA el modelo. "
+    "PROHIBIDO `team_run_task`."
+)
+
+SKILL_ACTUAL_PROG = (
+    "# Skill: Aula\n"
+    "**Rol:** `programador`.\n\n"
+    + BLOQUE_MODELO_PROG
+    + "\n\nRol: Ingeniera Python senior.\n\n### Foco\n- Pruebas con pytest.\n"
+)
+
+SKILL_PROPUESTO_VALIDO = (
+    "# Skill: Aula\n"
+    "**Rol:** `programador`.\n\n"
+    + BLOQUE_MODELO_PROG
+    + "\n\nRol: Ingeniera Python senior.\n\n### Foco\n"
+    "- Pruebas con pytest y ruff.\n"
+    "- Citar archivos y lineas exactas en respuestas de solo lectura.\n"
+)
+
+
+def _preparar_entorno_skill(tmp_path):
+    dir_skills = tmp_path / "skills"
+    (dir_skills / "programador").mkdir(parents=True)
+    (dir_skills / "programador" / "SKILL.md").write_text(SKILL_ACTUAL_PROG, encoding="utf-8")
+
+    registro = tmp_path / "lecciones.jsonl"
+    item = lecciones.agregar_leccion(
+        "Citar siempre archivo y codigo de salida.", rol="programador", registro=registro
+    )
+    lecciones.revisar_leccion(item["id"], estado="aprobada", revisor="Jeremy", registro=registro)
+    pendiente = lecciones.agregar_leccion(
+        "Leccion pendiente que no debe entrar.", rol="programador", registro=registro
+    )
+
+    dir_logs = tmp_path / "logs_evals"
+    dir_logs.mkdir()
+    (dir_logs / "resultados_20261215_120000.json").write_text(
+        json.dumps(
+            {
+                "tareas": {
+                    "casos": [
+                        {
+                            "id": "T01",
+                            "rol_esperado": "programador",
+                            "estado": "ok",
+                            "puntaje": 6.0,
+                            "cumple_criterios": [True, False],
+                            "justificacion": "Falto citar codigo de salida.",
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    dir_propuestas = tmp_path / "propuestas"
+    return {
+        "dir_skills": dir_skills,
+        "registro": registro,
+        "dir_logs": dir_logs,
+        "dir_propuestas": dir_propuestas,
+        "aprobada_id": item["id"],
+        "pendiente_id": pendiente["id"],
+    }
+
+
+def _casos_prueba():
+    return [
+        {
+            "id": "T01",
+            "tipo": "tarea",
+            "consulta": "Explica audit_secrets",
+            "rol_esperado": "programador",
+            "criterios": ["c1", "c2"],
+        },
+        {
+            "id": "T08",
+            "tipo": "tarea",
+            "consulta": "Explica log_execution",
+            "rol_esperado": "programador",
+            "criterios": ["c1", "c2"],
+        },
+    ]
+
+
+def _config_evals(tope=0.10):
+    return {
+        "juez": "agy",
+        "modelo_juez_agy": "gemini-4-neon-high",
+        "muestra_calibracion": 0.5,
+        "modelo_juez": "anthropic/claude-haiku-5.5",
+        "max_tokens_juez": 400,
+        "tope_usd": tope,
+        "costo_estimado_caso_usd": 0.015,
+        "timeout_agente_s": 60,
+        "max_caracteres_respuesta": 6000,
+        "dir_clones": "unused",
+    }
+
+
+def test_proponer_con_agy_simulado_evaluacion_y_archivos(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    llamadas_agy = []
+
+    def fake_agy_run(cmd, **kwargs):
+        llamadas_agy.append({"cmd": cmd, "cwd": Path(kwargs["cwd"])})
+        assert "--mode" in cmd and cmd[cmd.index("--mode") + 1] == "plan"
+        assert "--sandbox" in cmd
+        assert "--print-timeout" in cmd and cmd[cmd.index("--print-timeout") + 1] == "10m"
+        assert "--output-format" in cmd and cmd[cmd.index("--output-format") + 1] == "text"
+        # cwd debe ser una carpeta temporal fuera del repo
+        assert Path(kwargs["cwd"]).resolve() != val.RAIZ_REPO.resolve()
+        prompt = cmd[cmd.index("-p") + 1]
+        assert "Citar siempre archivo y codigo de salida." in prompt
+        assert "Leccion pendiente que no debe entrar." not in prompt
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="```markdown\n" + SKILL_PROPUESTO_VALIDO + "```", stderr=""
+        )
+
+    lecturas_skill_en_clon = []
+
+    def preparar(destino):
+        d = Path(destino)
+        skill = d / "src" / "skills" / "programador" / "SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text(SKILL_ACTUAL_PROG, encoding="utf-8")
+        return d
+
+    def despachar(clon, rol, consulta, timeout_s):
+        contenido = (Path(clon) / "src" / "skills" / rol / "SKILL.md").read_text(encoding="utf-8")
+        es_propuesto = "Citar archivos y lineas exactas" in contenido
+        lecturas_skill_en_clon.append((consulta, es_propuesto))
+        return {
+            "rc": 0,
+            "estado": "ok",
+            "texto": "respuesta mejorada" if es_propuesto else "respuesta base",
+            "costo_usd": 0.004,
+            "cierre": {"estado": "completado"},
+            "duracion_s": 1.0,
+        }
+
+    def juzgar_agy(caso, respuesta, *, modelo, max_caracteres):
+        puntaje = 9.0 if "mejorada" in respuesta else 6.0
+        cumple = [True, True] if "mejorada" in respuesta else [True, False]
+        return {
+            "estado": "ok",
+            "puntaje": puntaje,
+            "cumple_criterios": cumple,
+            "justificacion": "evaluado con agy",
+            "costo_usd": 0.0,
+            "error": None,
+            "crudo": None,
+        }
+
+    def juzgar_or(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
+        return {
+            "estado": "ok",
+            "puntaje": 8.0 if "mejorada" in respuesta else 6.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "calibracion haiku",
+            "costo_usd": 0.001,
+            "error": None,
+            "crudo": None,
+        }
+
+    raiz_falsa = tmp_path / "repo_falso"
+    raiz_falsa.mkdir()
+
+    # Inyectar fake obtener_api_key para no tocar archivos de llaves reales durante calibracion
+    from src.systems.evals import juez as juez_mod
+
+    orig_get_key = juez_mod.obtener_api_key
+    juez_mod.obtener_api_key = lambda: "clave-falsa-calibracion"
+    try:
+        res = proponer.proponer_mejora(
+            "programador",
+            tope_usd=0.10,
+            dir_skills=env["dir_skills"],
+            dir_propuestas=env["dir_propuestas"],
+            dir_logs_evals=env["dir_logs"],
+            ruta_registro=env["registro"],
+            casos=_casos_prueba(),
+            config_evals=_config_evals(0.10),
+            ejecutar_agy_fn=fake_agy_run,
+            despachar=despachar,
+            juzgar=juzgar_or,
+            juzgar_agy=juzgar_agy,
+            preparar=preparar,
+            borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+            git_status_fn=lambda _p: "",
+            raiz=raiz_falsa,
+            dir_clones=tmp_path / "clones",
+            imprimir=lambda *_: None,
+        )
+    finally:
+        juez_mod.obtener_api_key = orig_get_key
+
+    assert len(llamadas_agy) == 1
+    # Cada caso corrio dos veces: una sin propuesta y otra con propuesta
+    assert lecturas_skill_en_clon == [
+        ("Explica audit_secrets", False),
+        ("Explica audit_secrets", True),
+        ("Explica log_execution", False),
+        ("Explica log_execution", True),
+    ]
+
+    prop_dir = Path(res["propuesta_dir"])
+    assert (prop_dir / "SKILL.propuesto.md").is_file()
+    diff_txt = (prop_dir / "cambios.diff").read_text(encoding="utf-8")
+    assert "+- Citar archivos y lineas exactas" in diff_txt
+    ev = json.loads((prop_dir / "evaluacion.json").read_text(encoding="utf-8"))
+    assert ev["resumen"]["puntaje_medio_antes"] == 6.0
+    assert ev["resumen"]["puntaje_medio_despues"] == 9.0
+    assert ev["resumen"]["delta_medio"] == 3.0
+    assert ev["resumen"]["calibracion"]["n"] >= 1
+
+    resumen_txt = (prop_dir / "resumen.md").read_text(encoding="utf-8")
+    assert "pendiente de aprobación" in resumen_txt
+    # Ficha YAML valida para gen_indice_docs
+    datos_ficha, err_ficha = gen_indice_docs._parsear_ficha(resumen_txt)
+    assert err_ficha is None and datos_ficha is not None
+    assert gen_indice_docs._validar_ficha(datos_ficha, set()) == []
+    # El SKILL.md real del repo/tmp no se modifico automaticamente
+    assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == SKILL_ACTUAL_PROG
+
+
+def test_proponer_rechaza_si_cambia_modelo_requerido(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    propuesta_invalida = SKILL_PROPUESTO_VALIDO.replace(
+        "openrouter/@preset/ejecutor-cohere-fp8", "anthropic/claude-opus-5.5"
+    )
+    with pytest.raises(val.ErrorPropuesta, match="MODELO REQUERIDO"):
+        proponer.proponer_mejora(
+            "programador",
+            sin_evaluar=True,
+            dir_skills=env["dir_skills"],
+            dir_propuestas=env["dir_propuestas"],
+            dir_logs_evals=env["dir_logs"],
+            ruta_registro=env["registro"],
+            casos=_casos_prueba(),
+            config_evals=_config_evals(),
+            generar_fn=lambda _p, _m: propuesta_invalida,
+        )
+    assert not env["dir_propuestas"].exists() or list(env["dir_propuestas"].iterdir()) == []
+
+
+def test_proponer_respeta_tope_de_costo(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    despachos = []
+
+    def preparar(destino):
+        d = Path(destino)
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def despachar(clon, rol, consulta, timeout_s):
+        despachos.append(consulta)
+        return {"rc": 0, "estado": "ok", "texto": "ok", "costo_usd": 0.025, "duracion_s": 1.0}
+
+    def juzgar_agy(caso, respuesta, *, modelo, max_caracteres):
+        return {"estado": "ok", "puntaje": 7.0, "cumple_criterios": [True, True], "justificacion": "ok", "costo_usd": 0.0}
+
+    res = proponer.proponer_mejora(
+        "programador",
+        tope_usd=0.03,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=_casos_prueba(),
+        config_evals={**_config_evals(0.03), "muestra_calibracion": 0.0},
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+        despachar=despachar,
+        juzgar_agy=juzgar_agy,
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        git_status_fn=lambda _p: "",
+        raiz=tmp_path,
+        dir_clones=tmp_path / "clones",
+        imprimir=lambda *_: None,
+    )
+    # Solo alcanza para el baseline de T01 (0.025); luego 0.025 + 0.015 > 0.03 => se detiene
+    assert len(despachos) == 1
+    assert res["resumen"]["detenido_por_tope"] is True
+
+
+def test_aplicar_exige_aprobado_por_y_valida_modelo_requerido(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    res = proponer.proponer_mejora(
+        "programador",
+        sin_evaluar=True,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=[],
+        config_evals=_config_evals(),
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+    )
+    prop_dir = Path(res["propuesta_dir"])
+
+    # Sin --aprobado-por no hace nada
+    with pytest.raises(val.ErrorPropuesta, match="Jeremy"):
+        aplicar.aplicar_propuesta(prop_dir, aprobado_por=None, dir_skills=env["dir_skills"])
+    assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == SKILL_ACTUAL_PROG
+    assert not (prop_dir / "aprobacion.json").exists()
+
+    # Con revisor no autorizado tampoco hace nada
+    with pytest.raises(val.ErrorPropuesta, match="Jeremy"):
+        aplicar.aplicar_propuesta(prop_dir, aprobado_por="Cline", dir_skills=env["dir_skills"])
+    assert not (prop_dir / "aprobacion.json").exists()
+
+    # Listar muestra pendiente antes de aprobar
+    pendientes = listar.listar_propuestas(dir_propuestas=env["dir_propuestas"], estado="pendiente")
+    assert len(pendientes) == 1 and pendientes[0]["estado"] == "pendiente"
+
+    # Aplicar con Nexo
+    aprob = aplicar.aplicar_propuesta(prop_dir, aprobado_por="Nexo", dir_skills=env["dir_skills"])
+    assert aprob["aprobado_por"] == "Nexo"
+    assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == SKILL_PROPUESTO_VALIDO
+    assert (prop_dir / "aprobacion.json").is_file()
+    assert "aprobada (Nexo," in (prop_dir / "resumen.md").read_text(encoding="utf-8")
+
+    aprobadas = listar.listar_propuestas(dir_propuestas=env["dir_propuestas"], estado="aprobada")
+    assert len(aprobadas) == 1 and aprobadas[0]["aprobado_por"] == "Nexo"
+
+
+def test_aplicar_rechaza_si_propuesta_fue_alterada_en_modelo_requerido(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    res = proponer.proponer_mejora(
+        "programador",
+        sin_evaluar=True,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=[],
+        config_evals=_config_evals(),
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+    )
+    prop_dir = Path(res["propuesta_dir"])
+    (prop_dir / "SKILL.propuesto.md").write_text(
+        SKILL_PROPUESTO_VALIDO.replace("mid", "max"), encoding="utf-8"
+    )
+    with pytest.raises(val.ErrorPropuesta, match="MODELO REQUERIDO"):
+        aplicar.aplicar_propuesta(prop_dir, aprobado_por="Jeremy", dir_skills=env["dir_skills"])
+    assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == SKILL_ACTUAL_PROG
+
+
+def test_cli_aplicar_sin_aprobado_por_no_aplica_nada(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    res = proponer.proponer_mejora(
+        "programador",
+        sin_evaluar=True,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=[],
+        config_evals=_config_evals(),
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+    )
+    prop_dir = Path(res["propuesta_dir"])
+    assert aplicar.main(["--propuesta", str(prop_dir)]) == 1
+    assert not (prop_dir / "aprobacion.json").exists()

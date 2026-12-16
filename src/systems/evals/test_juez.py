@@ -1,6 +1,8 @@
 """Pruebas de la capa 2: mensajes y parseo del juez (sin red, sin Cline)."""
 
 import json
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -9,8 +11,11 @@ from src.systems.evals.juez import (
     JuicioInvalido,
     construir_mensajes,
     juzgar,
+    juzgar_agy,
+    juzgar_seleccionable,
     obtener_api_key,
     parsear_juicio,
+    seleccionar_muestra_calibracion,
 )
 
 # Clave de mentira armada por partes (no es un secreto ni dispara el detector del radar).
@@ -189,4 +194,140 @@ def test_obtener_api_key_falla_si_el_archivo_esta_vacio(tmp_path, monkeypatch):
     _archivo_de_llaves(tmp_path, monkeypatch, contenido="")
     with pytest.raises(LlavePropositoError):
         obtener_api_key()
+
+
+# --- Juez agy seleccionable, fallback a Haiku y calibracion (S2.33) ---
+
+
+def test_juzgar_agy_salida_valida_y_envelope(tmp_path):
+    registro = {}
+
+    def fake_run(cmd, **kwargs):
+        registro["cmd"] = cmd
+        registro["cwd"] = Path(kwargs["cwd"])
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout=json.dumps({"result": json.dumps(VALIDO)}),
+            stderr="",
+        )
+
+    res = juzgar_agy(CASO, "respuesta", modelo="gemini-4-neon-high", ejecutar=fake_run, agy_bin="agy")
+    assert res["estado"] == "ok"
+    assert res["puntaje"] == 8.0
+    assert res["cumple_criterios"] == [True, False, True]
+    assert "--mode" in registro["cmd"] and registro["cmd"][registro["cmd"].index("--mode") + 1] == "plan"
+    assert "--sandbox" in registro["cmd"]
+    assert registro["cmd"][registro["cmd"].index("--print-timeout") + 1] == "5m"
+    assert registro["cmd"][registro["cmd"].index("--output-format") + 1] == "json"
+    schema = json.loads(registro["cmd"][registro["cmd"].index("--json-schema") + 1])
+    assert set(schema["required"]) == {"puntaje", "cumple_criterios", "justificacion"}
+
+
+def test_juzgar_seleccionable_fallback_a_haiku_si_agy_falla():
+    cfg = {
+        "juez": "agy",
+        "modelo_juez_agy": "gemini-4-neon-high",
+        "modelo_juez": "anthropic/claude-haiku-5.5",
+        "max_tokens_juez": 400,
+        "max_caracteres_respuesta": 6000,
+    }
+
+    def agy_invalido(*args, **kwargs):
+        return {
+            "estado": "error_juez",
+            "puntaje": None,
+            "cumple_criterios": [],
+            "justificacion": "",
+            "costo_usd": 0.0,
+            "error": "sin JSON reconocible",
+            "crudo": "basura",
+        }
+
+    def haiku_ok(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
+        assert api_key == CLAVE_FALSA
+        assert modelo == "anthropic/claude-haiku-5.5"
+        return {
+            "estado": "ok",
+            "puntaje": 7.5,
+            "cumple_criterios": [True, True, False],
+            "justificacion": "fallback haiku",
+            "costo_usd": 0.0012,
+            "error": None,
+            "crudo": None,
+        }
+
+    clave, res = juzgar_seleccionable(
+        CASO,
+        "respuesta",
+        cfg,
+        juzgar_agy_fn=agy_invalido,
+        juzgar_openrouter_fn=haiku_ok,
+        obtener_key_fn=lambda: CLAVE_FALSA,
+    )
+    assert clave == CLAVE_FALSA
+    assert res["estado"] == "ok"
+    assert res["puntaje"] == 7.5
+    assert res["juez_usado"] == "openrouter"
+    assert res["modelo_juez_usado"] == "anthropic/claude-haiku-5.5"
+    assert res["fallback_juez"] is True
+    assert "sin JSON" in res["motivo_fallback_juez"]
+
+
+def test_juzgar_seleccionable_calibracion_registra_ambas_notas_y_diferencia():
+    cfg = {
+        "juez": "agy",
+        "modelo_juez_agy": "gemini-4-neon-high",
+        "modelo_juez": "anthropic/claude-haiku-5.5",
+        "max_tokens_juez": 400,
+        "max_caracteres_respuesta": 6000,
+    }
+
+    def agy_ok(*args, **kwargs):
+        return {
+            "estado": "ok",
+            "puntaje": 9.0,
+            "cumple_criterios": [True, True, True],
+            "justificacion": "agy ok",
+            "costo_usd": 0.0,
+            "error": None,
+            "crudo": None,
+        }
+
+    def haiku_ok(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
+        return {
+            "estado": "ok",
+            "puntaje": 7.5,
+            "cumple_criterios": [True, True, False],
+            "justificacion": "haiku ok",
+            "costo_usd": 0.001,
+            "error": None,
+            "crudo": None,
+        }
+
+    _clave, res = juzgar_seleccionable(
+        CASO,
+        "respuesta",
+        cfg,
+        calibrar=True,
+        juzgar_agy_fn=agy_ok,
+        juzgar_openrouter_fn=haiku_ok,
+        obtener_key_fn=lambda: CLAVE_FALSA,
+    )
+    assert res["estado"] == "ok"
+    assert res["juez_usado"] == "agy"
+    assert res["puntaje"] == 9.0
+    assert res["calibracion"]["puntaje_openrouter"] == 7.5
+    assert res["calibracion"]["diferencia"] == pytest.approx(1.5)
+    assert res["costo_usd"] == pytest.approx(0.001)
+
+
+def test_seleccionar_muestra_calibracion_determinista():
+    ids = [f"T{i:02d}" for i in range(1, 11)]
+    m1 = seleccionar_muestra_calibracion(ids, 0.1)
+    m2 = seleccionar_muestra_calibracion(ids, 0.1)
+    assert m1 == m2
+    assert len(m1) == 1
+    assert seleccionar_muestra_calibracion(["T01"], 0.1) == {"T01"}
+    assert seleccionar_muestra_calibracion(ids, 0.0) == set()
 

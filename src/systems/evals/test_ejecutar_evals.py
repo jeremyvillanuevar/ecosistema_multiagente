@@ -654,3 +654,101 @@ def test_solo_ruteo_no_toca_la_llave(monkeypatch):
     monkeypatch.delenv(llaves_proposito.ENV_PROPOSITO, raising=False)
     assert runner.main(["--solo-ruteo"]) == 0
 
+
+# --- Juez agy + calibracion + hook_clon (S2.33) ---
+
+
+def test_ejecutar_tareas_con_juez_agy_y_calibracion(tmp_path):
+    cfg = {
+        **CONFIG,
+        "juez": "agy",
+        "modelo_juez_agy": "gemini-4-neon-high",
+        "muestra_calibracion": 0.1,
+    }
+    deps = _deps(tmp_path, costos=[0.001] * 3)
+    llamadas, preparar, despachar, _juzgar_old, borrar, git_status = deps
+
+    def juzgar_agy_fake(caso, respuesta, *, modelo, max_caracteres):
+        assert modelo == "gemini-4-neon-high"
+        return {
+            "estado": "ok",
+            "puntaje": 8.5,
+            "cumple_criterios": [True, True],
+            "justificacion": "juez agy",
+            "costo_usd": 0.0,
+            "error": None,
+            "crudo": None,
+        }
+
+    def juzgar_or_fake(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
+        llamadas["juzgar"].append(caso["id"])
+        return {
+            "estado": "ok",
+            "puntaje": 7.5,
+            "cumple_criterios": [True, False],
+            "justificacion": "calibracion",
+            "costo_usd": 0.001,
+            "error": None,
+            "crudo": None,
+        }
+
+    raiz = tmp_path / "principal"
+    raiz.mkdir()
+    resultado = runner.ejecutar_tareas(
+        _casos(3),
+        cfg,
+        api_key="clave-falsa",
+        despachar=despachar,
+        juzgar=juzgar_or_fake,
+        juzgar_agy=juzgar_agy_fake,
+        preparar=preparar,
+        borrar=borrar,
+        git_status_fn=git_status,
+        raiz=raiz,
+        dir_clones=tmp_path / "clones",
+        stamp="cal",
+        imprimir=lambda *_: None,
+    )
+    assert resultado["puntaje_medio"] == pytest.approx(8.5)
+    assert all(c["juez_usado"] == "agy" for c in resultado["casos"])
+    # Con 3 casos y muestra_calibracion=0.1, al menos 1 caso se calibra con Haiku
+    assert len(llamadas["juzgar"]) == 1
+    assert resultado["calibracion"]["n"] == 1
+    assert resultado["calibracion"]["diferencia_media_abs"] == pytest.approx(1.0)
+
+
+def test_hook_clon_modifica_sin_disparar_alcance_violado(tmp_path):
+    cfg = {**CONFIG, "juez": "agy", "muestra_calibracion": 0.0}
+    raiz = tmp_path / "principal"
+    raiz.mkdir()
+
+    def preparar(destino):
+        d = Path(destino)
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def hook(clon, _caso):
+        (Path(clon) / "SKILL.md").write_text("nuevo", encoding="utf-8")
+
+    def git_status(ruta):
+        if Path(ruta) == raiz:
+            return ""
+        return " M SKILL.md" if (Path(ruta) / "SKILL.md").exists() else ""
+
+    res = runner.ejecutar_tareas(
+        _casos(1),
+        cfg,
+        despachar=lambda *a: {"rc": 0, "estado": "ok", "texto": "ok", "costo_usd": 0.001, "duracion_s": 1.0},
+        juzgar_agy=lambda *a, **k: {"estado": "ok", "puntaje": 9.0, "cumple_criterios": [True, True], "justificacion": "ok", "costo_usd": 0.0},
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        hook_clon=hook,
+        git_status_fn=git_status,
+        raiz=raiz,
+        dir_clones=tmp_path / "clones",
+        stamp="hook",
+        imprimir=lambda *_: None,
+    )
+    assert res["casos"][0]["estado"] == "ok"
+    assert res["casos"][0]["puntaje"] == pytest.approx(9.0)
+
