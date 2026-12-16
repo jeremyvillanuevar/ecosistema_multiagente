@@ -26,9 +26,11 @@ Estado: **propuesta para decisión de Jeremy**. No se modificó el SSOT (`src/co
 
 ---
 
-## 2. Bloque `_tiers` en el SSOT
+## 2. Bloque `_tiers` en el SSOT (retirado en S2.41)
 
-### Estado real comprobado
+> **Estado actualizado (S2.41, 16-dic-2026):** Jeremy aprobó el retiro de `_tiers`. El bloque muerto fue retirado del SSOT por `arquitecto-ecosistema` despachado (sello `173ae9d7...`) y se eliminaron sus lectores (`roles_repo.catalogo_tiers`, `RouterLLM.call(tier=...)` ahora exige `model` fail-closed, y `precios_ssot._modelos_usados_ssot` lee solo `roles`), con pruebas y documentación alineadas en `docs/bitacora_cline/36x_s241_retiro_tiers.md`.
+
+### Estado real comprobado (diagnóstico previo al retiro)
 - En `src/core/config_roles_modelos.json`, los tres niveles (`low`, `mid`, `max`) apuntan al mismo destino: `openrouter` / `deepseek/deepseek-v4.1-flash`.
 - **Consumidores reales en código (`git grep`):**
   - `src/core/roles_repo.py::catalogo_tiers()`: lee `_tiers` del SSOT (fail-closed: devuelve `{}` si no existe).

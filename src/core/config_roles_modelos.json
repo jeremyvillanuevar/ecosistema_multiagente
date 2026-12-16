@@ -1,5 +1,5 @@
 {
-    "_comentario": "Registro de modelos por rol. Espejo ejecutable de la seccion 'MODELO REQUERIDO' de cada SKILL.md. Si editas el modelo de un rol, actualiza ambos lugares. shared/REGISTRO_ROLES.md se GENERA desde aqui (python -m src.core.gen_registro_roles). SSOT GOBERNADO: toda edicion debe pasar por la via de despacho autorizada (python -m src.core.delegacion --agent arquitecto-ecosistema --task ...) y sellarse (python -m src.core.candado_ssot --sellar); candado: src/core/test_candado_ssot.py. Semantica de 'prioridad' por rol: es una ETIQUETA declarativa (max/mid/low) que espeja la linea '- **Prioridad:**' de su SKILL.md, se verifica por paridad en src/core/test_paridad_roles_modelos.py y se imprime en logs y en el ledger; NO selecciona el modelo (el modelo efectivo de un rol es siempre su campo 'model'). Los tiers de compatibilidad viven en el bloque '_tiers' de este mismo archivo.",
+    "_comentario": "Registro de modelos por rol. Espejo ejecutable de la seccion 'MODELO REQUERIDO' de cada SKILL.md. Si editas el modelo de un rol, actualiza ambos lugares. shared/REGISTRO_ROLES.md se GENERA desde aqui (python -m src.core.gen_registro_roles). SSOT GOBERNADO: toda edicion debe pasar por la via de despacho autorizada (python -m src.core.delegacion --agent arquitecto-ecosistema --task ...) y sellarse (python -m src.core.candado_ssot --sellar); candado: src/core/test_candado_ssot.py. Semantica de 'prioridad' por rol: es una ETIQUETA declarativa (max/mid/low) que espeja la linea '- **Prioridad:**' de su SKILL.md, se verifica por paridad en src/core/test_paridad_roles_modelos.py y se imprime en logs y en el ledger; NO selecciona el modelo (el modelo efectivo de un rol es siempre su campo 'model'). El bloque '_tiers' se retiró en S2.41 (aprobado por Jeremy 16-dic-2026): el modelo efectivo de cada rol es siempre su campo 'model'.",
     "_catalogo_verificado": "OpenRouter dic-2026. Precios por 1M tokens (input/output).",
     "_precios_modelos": {
         "@preset/ejecutor-cohere-fp8": {
@@ -33,12 +33,6 @@
         "ratio_margen": 1.15,
         "rol_fallback": "arquitecto-ecosistema",
         "top_k": 3
-    },
-    "_tiers_comentario": "Catalogo de TIERS de compatibilidad del guardrail LLM (src/core/guardrails_llm.py, RouterLLM.call(tier=...)). NO es la prioridad de un rol: los tres tiers apuntan hoy al mismo modelo por decision vigente y aqui solo se conserva el valor actual (S2.26 no cambia ningun modelo efectivo). Fuente unica: este archivo; config_modelos.json se elimina y ningun otro archivo declara modelos de tier.",
-    "_tiers": {
-        "low": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"},
-        "mid": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"},
-        "max": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"}
     },
     "roles": {
         "despachador": {

@@ -160,4 +160,13 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 <a id="s2-39"></a>
 ## S2.39 Backlog autocorregible (solo propuestas), diagnóstico MENORES y propuesta HEREDADOS
 
+<a id="s2-40"></a>
+## S2.40 Retiro de asistente-escritorio, rechazo SkillOpt y cierre HEREDADOS
+
 - 2026-12-16 15:09 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.001641 · tokens 115515/1993 · Submission recorded (verified): Encargo 36w-b (S2.40) ejecutado en C:\Proyectos\Ecosistema_Multiagente, rama semana2 (verificada con git branch --show-current). 1) Búsqueda de menciones: en src/core/… <!-- clave=db133a4484fd9eb5d1c5069694b48f10f673605a5ecd9d023c50d2d57fdfe06c costo=0.001641255 -->
+
+<a id="s2-41"></a>
+## S2.41 Retiro del bloque muerto _tiers del SSOT
+
+- 2026-12-16 18:28 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.001810 · tokens 132880/2748 · Submission recorded (verified): Encargo 36x-b (S2.41) ejecutado en C:\Proyectos\Ecosistema_Multiagente, rama `semana2` confirmada con git branch --show-current. Cambios (solo 2 archivos, sin commit n… <!-- clave=475cc17e1c2aa929d286031e8897e4c97e2f0e08bfd4d25c5ba609b995af8da4 costo=0.001810150 -->
+- 2026-12-16 18:33 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.002666 · tokens 116016/882 · no registrado <!-- clave=74462490e40a8ce84b99153cd33974b96a3e3f66491c88a2464c88d58341dfb6 costo=0.002665660 -->

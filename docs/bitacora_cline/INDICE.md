@@ -53,4 +53,5 @@ resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se m
 - `36u_f3_evals_modelo_rol.md` — Bitácora — Encargo 36u (S2.38): F3, evals por modelo en clon (`--ids`, `--modelo-rol`, `--etiqueta`) y comparador Markdown (`comparar_modelos.py`) con pruebas herméticas
 - `36v_backlog_autocorregible_menores_heredados.md` — Bitácora — Encargo 36v (S2.39): revisión local de `BACKLOG.md` solo propuestas (`backlog_revision.py`, sin agenda automática), diagnóstico `MENORES` (`docs/propuesta_menores.md`) y propuesta `HEREDADOS`
 - `36w_s240_retiro_asistente_skillopt_heredados.md` — Bitácora — Encargo 36w (S2.40): retiro de `asistente-escritorio` (SSOT sellado por arquitecto despachado y limpieza de `ejecutor_bionic`/configs/tests/docs), rechazo SkillOpt `20261216_0034_programador` y cierre `HEREDADOS`
+- `36x_s241_retiro_tiers.md` — Bitácora — Encargo 36x (S2.41): retiro del bloque muerto `_tiers` del SSOT (sellado por `arquitecto-ecosistema`), retiro de `catalogo_tiers()` y `tier=` en `RouterLLM.call` (exige `model`, fail-closed), `precios_ssot` solo sobre `roles`, pruebas y documentación S2.41
 

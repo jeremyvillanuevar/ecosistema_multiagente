@@ -159,6 +159,7 @@ def test_clinerules_marca_agentes_hoja_como_terminal():
 
 _NOMBRE_MUERTO = "config_" + "modelos.json"
 _CLAVE_MUERTA = "_priori" + "dades"
+_BLOQUE_TIERS_MUERTO = "_ti" + "ers"
 _CONFIG_RADAR = _RAIZ_REPO / "src" / "systems" / "radar" / "config_radar.json"
 
 
@@ -199,17 +200,16 @@ def _lineas_de_codigo(texto: str) -> list:
     ]
 
 
-def test_todo_modelo_del_ssot_y_de_los_tiers_esta_en_la_allowlist():
+def test_todo_modelo_del_ssot_esta_en_la_allowlist():
     """Fail-closed: un modelo declarado fuera de la allowlist se bloquearia en runtime."""
     registro = _registro()
     catalogo = _catalogo_guardrails()
 
     declarados = {f"rol:{rol}": (dato["provider"], dato["model"]) for rol, dato in registro["roles"].items()}
-    declarados.update({f"tier:{tier}": (dato["provider"], dato["model"]) for tier, dato in registro["_tiers"].items()})
 
     faltantes = [f"{origen} -> {model}" for origen, (_prov, model) in declarados.items() if model not in catalogo]
     assert not faltantes, (
-        "Modelos del SSOT (roles y `_tiers`) ausentes de la allowlist config_guardrails_llm.json "
+        "Modelos del SSOT (roles) ausentes de la allowlist config_guardrails_llm.json "
         "(el guardrail los bloquearia fail-closed):\n" + "\n".join(faltantes)
     )
 
@@ -238,24 +238,6 @@ def test_modelo_del_radar_esta_en_la_allowlist_y_tiene_precio():
     for clave in ("input", "output", "cache"):
         assert clave in precios, f"config_radar.json no declara el precio '{clave}'"
         assert precios[clave] > 0, f"Precio '{clave}' del radar no es positivo: {precios[clave]}"
-
-
-
-def test_los_tiers_no_cambiaron_y_el_guardrail_deriva_del_ssot():
-    """Candado de E2: los tiers son los mismos de antes y el guardrail los DERIVA del SSOT."""
-    from src.core import guardrails_llm
-
-    tiers = _registro()["_tiers"]
-    assert {t: (c["provider"], c["model"]) for t, c in tiers.items()} == {
-        "low": ("openrouter", "deepseek/deepseek-v4.1-flash"),
-        "mid": ("openrouter", "deepseek/deepseek-v4.1-flash"),
-        "max": ("openrouter", "deepseek/deepseek-v4.1-flash"),
-    }, f"Los tiers de compatibilidad cambiaron (S2.26 no cambia ningun modelo): {tiers}"
-
-    assert guardrails_llm.CONFIG_MODELOS == tiers, (
-        "guardrails_llm.CONFIG_MODELOS dejo de derivar del SSOT: "
-        f"{guardrails_llm.CONFIG_MODELOS} != {tiers}"
-    )
 
 
 def test_el_mapa_de_modelos_por_rol_no_cambio():
@@ -293,5 +275,8 @@ def test_el_registro_duplicado_ya_no_existe():
 
     assert _CLAVE_MUERTA not in _registro(), (
         f"El bloque muerto '{_CLAVE_MUERTA}' reaparecio en config_roles_modelos.json"
+    )
+    assert _BLOQUE_TIERS_MUERTO not in _registro(), (
+        f"El bloque retirado '{_BLOQUE_TIERS_MUERTO}' reaparecio en config_roles_modelos.json"
     )
 

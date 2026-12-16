@@ -1,9 +1,9 @@
 {
     "_comentario": "Sello de procedencia del SSOT (src/core/config_roles_modelos.json). ARTEFACTO DERIVADO: lo escribe solo la via de despacho autorizada (python -m src.core.delegacion --agent arquitecto-ecosistema --task ...). Candado: src/core/test_candado_ssot.py + python -m src.core.candado_ssot --check.",
-    "hash": "1a2f30f9037f16d872fa929c828d61ea114fcf51d395300330e8dc7e053a1550",
+    "hash": "173ae9d77081e793d59205649c256f15799d2c8a96069e131027d9541ad81485",
     "procedencia": {
         "rol": "arquitecto-ecosistema",
-        "task": "S2.40 encargo 36w-b: retirar rol asistente-escritorio del SSOT (aprobado por Jeremy 16-dic-2026)",
-        "ts": "2026-12-16T20:09:16.920572+00:00"
+        "task": "S2.41 encargo 36x-b: retirar bloque _tiers del SSOT (aprobado por Jeremy 16-dic-2026)",
+        "ts": "2026-12-16T23:27:53.741836+00:00"
     }
 }

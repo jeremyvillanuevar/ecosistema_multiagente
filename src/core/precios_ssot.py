@@ -3,7 +3,7 @@
 Lee el bloque opcional ``_precios_modelos`` de ``src/core/config_roles_modelos.json``.
 Funciona antes de que el SSOT incluya precios (devuelve catalogo vacio y ``--check``
 informa "sin precios en el SSOT" con exit 0) y despues de su sellado (valida que cada
-modelo usado por algun rol o tier tenga tarifa no negativa, fuente, fecha y bandera
+modelo usado por algun rol tenga tarifa no negativa, fuente, fecha y bandera
 ``verificado`` booleana, saliendo con exit 2 ante cualquier invalidez).
 
 Este modulo es informativo y de estimacion: el costo real del ledger y del control de
@@ -62,21 +62,20 @@ def _cargar_ssot(ruta_ssot: Path | str | None = None, ssot: dict | None = None) 
 
 
 def _modelos_usados_ssot(ssot: dict) -> dict[str, set[str]]:
-    """Devuelve {model: {provider, ...}} para todos los roles y tiers del SSOT."""
+    """Devuelve {model: {provider, ...}} para todos los roles del SSOT."""
     usados: dict[str, set[str]] = {}
-    for seccion in ("roles", "_tiers"):
-        bloque = ssot.get(seccion)
-        if not isinstance(bloque, dict):
+    bloque = ssot.get("roles")
+    if not isinstance(bloque, dict):
+        return usados
+    for dato in bloque.values():
+        if not isinstance(dato, dict):
             continue
-        for dato in bloque.values():
-            if not isinstance(dato, dict):
-                continue
-            model = dato.get("model")
-            provider = dato.get("provider")
-            if isinstance(model, str) and model.strip():
-                usados.setdefault(model, set())
-                if isinstance(provider, str) and provider.strip():
-                    usados[model].add(provider)
+        model = dato.get("model")
+        provider = dato.get("provider")
+        if isinstance(model, str) and model.strip():
+            usados.setdefault(model, set())
+            if isinstance(provider, str) and provider.strip():
+                usados[model].add(provider)
     return usados
 
 
