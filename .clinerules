@@ -13,7 +13,7 @@ de cada rol en el SSOT `src/core/config_roles_modelos.json`. Cubrir una intenci�
 agregar una frase de ejemplo al SSOT, nunca una regla aquí. Si la confianza es baja o hay
 empate, el enrutador cae (fail-closed) a `arquitecto-ecosistema`: el orquestador NUNCA responde
 por su cuenta una consulta de dominio (genealogía, investigación, arquitectura, seguridad,
-código, documentación, monitoreo, escritorio). Sólo se responde sin despachar el saludo o
+código, documentación, monitoreo). Sólo se responde sin despachar el saludo o
 la conversación sin tarea.
 
 **Fallback visible:** si la salida de `--auto` trae `"aviso_fallback": true` (`enrutamiento.metodo == "fallback"`), dilo explícitamente a Jeremy en tu respuesta: la consulta no tuvo intención clara, cayó al rol de respaldo y muestra el top-3 del ranking. Nunca lo presentes como un ruteo por intención.
@@ -53,7 +53,7 @@ Al iniciar cualquier sesión, el agente DEBE ejecutar lo siguiente antes de cual
 Nombres definitivos (SSOT, 12-dic-2026) en `src/core/roles_operativos.json`; se usan tal cual
 con `--agent` y son las claves de `src/core/config_roles_modelos.json`:
 `despachador` · `arquitecto-ecosistema` · `programador` · `documentador` ·
-`investigador-ia` · `control-costos` · `consulta-genealogia` · `asistente-escritorio`.
+`investigador-ia` · `control-costos` · `consulta-genealogia`.
 Los ids viejos de la flota anterior siguen aceptándose como alias legados.
 - Usuario menciona "Admin" -> Leer `./src/skills/despachador/SKILL.md` primero.
 - Usuario menciona "Aula" -> Leer `./src/skills/programador/SKILL.md` primero.

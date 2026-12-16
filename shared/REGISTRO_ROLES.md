@@ -9,7 +9,6 @@ Este archivo define los roles disponibles para la delegación de tareas.
 | ID Rol | Descripción | Ubicación |
 | :--- | :--- | :--- |
 | `arquitecto-ecosistema` | Arquitectura, estructura y gobernanza de código, incluida la auditoría de seguridad de agentes. | `./src/skills/arquitecto-ecosistema/` |
-| `asistente-escritorio` | Ejecución de tareas automáticas de escritorio. | `./src/skills/asistente-escritorio/` |
 | `consulta-genealogia` | Gestión de genealogía y fuentes de verdad. | `./src/skills/consulta-genealogia/` |
 | `control-costos` | Monitoreo, seguridad y análisis de datos. | `./src/skills/control-costos/` |
 | `despachador` | Orquestación, QA y gestión de sistema. | `./src/skills/despachador/` |

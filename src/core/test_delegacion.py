@@ -767,11 +767,15 @@ def test_n4_despacho_antiguo_sin_meta_se_comporta_como_antes(tmp_path):
     assert "cierre" not in res
 
 
-def test_asistente_escritorio_se_despacha_con_deepseek_directo():
-    cmd, provider, model, prioridad = construir_comando("asistente-escritorio", "lista el escritorio")
-    assert (provider, model, prioridad) == ("deepseek", "deepseek-flash", "low")
-    assert cmd[cmd.index("--provider") + 1] == "deepseek"
-    assert cmd[cmd.index("--model") + 1] == "deepseek-flash"
+def test_rol_retirado_y_su_alias_no_se_despachan():
+    cmd, provider, model, prioridad = construir_comando("consulta-genealogia", "consulta el arbol")
+    assert (provider, model, prioridad) == ("openrouter", "deepseek/deepseek-v4.1-flash", "mid")
+    assert cmd[cmd.index("--provider") + 1] == "openrouter"
+    assert cmd[cmd.index("--model") + 1] == "deepseek/deepseek-v4.1-flash"
+    with pytest.raises(delegacion.RolDesconocidoError):
+        construir_comando("asistente-escritorio", "lista el escritorio")
+    with pytest.raises(delegacion.RolDesconocidoError):
+        construir_comando("rol-ejecutor", "lista el escritorio")
 
 
 # --- S2.8: nombres operativos, skills por rol, --task-file y despacho omitido ---

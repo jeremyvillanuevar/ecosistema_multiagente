@@ -13,7 +13,7 @@ from src.core import gen_indice_docs
 from src.systems.evals import ejecutar_evals as runner
 from src.systems.evals import juez as juez_mod
 from src.systems.skillopt import _validacion as val
-from src.systems.skillopt import aplicar, lecciones, listar, proponer
+from src.systems.skillopt import aplicar, lecciones, listar, proponer, rechazar
 
 BLOQUE_MODELO_PROG = (
     "## MODELO REQUERIDO (Directiva de Spawn)\n"
@@ -759,4 +759,79 @@ def test_proponer_valida_entradas_antes_de_llamar_agy(tmp_path):
             generar_fn=agy_prohibido,
         )
     assert llamadas == []
+
+
+def test_rechazar_propuesta_y_fail_closed_con_aplicar(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    res = proponer.proponer_mejora(
+        "programador",
+        sin_evaluar=True,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=[],
+        config_evals=_config_evals(),
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+    )
+    prop_dir = Path(res["propuesta_dir"])
+
+    # Exige revisor valido y motivo no vacio
+    with pytest.raises(val.ErrorPropuesta, match="Jeremy"):
+        rechazar.rechazar_propuesta(prop_dir, rechazado_por=None, motivo="regresion")
+    with pytest.raises(val.ErrorPropuesta, match="motivo"):
+        rechazar.rechazar_propuesta(prop_dir, rechazado_por="Jeremy", motivo="   ")
+    assert not (prop_dir / "rechazo.json").exists()
+
+    # Rechazo valido por Jeremy
+    datos_rechazo = rechazar.rechazar_propuesta(
+        prop_dir,
+        rechazado_por="Jeremy",
+        motivo="empeora puntaje 9.0->8.5",
+    )
+    assert datos_rechazo["estado"] == "rechazada"
+    assert datos_rechazo["rechazado_por"] == "Jeremy"
+    assert (prop_dir / "rechazo.json").is_file()
+    resumen_txt = (prop_dir / "resumen.md").read_text(encoding="utf-8")
+    assert "- **Estado:** rechazada (Jeremy," in resumen_txt
+    assert "empeora puntaje 9.0->8.5" in resumen_txt
+    # No modifica SKILL.md
+    assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == SKILL_ACTUAL_PROG
+
+    # listar muestra estado=rechazada y filtra por --estado rechazada
+    rechazadas = listar.listar_propuestas(dir_propuestas=env["dir_propuestas"], estado="rechazada")
+    assert len(rechazadas) == 1
+    assert rechazadas[0]["estado"] == "rechazada"
+    assert rechazadas[0]["rechazado_por"] == "Jeremy"
+    assert listar.listar_propuestas(dir_propuestas=env["dir_propuestas"], estado="pendiente") == []
+    assert "estado=rechazada por Jeremy" in listar._formatear(rechazadas)
+
+    # No se puede aplicar una propuesta ya rechazada ni rechazar dos veces
+    with pytest.raises(val.ErrorPropuesta, match="rechazada previamente"):
+        aplicar.aplicar_propuesta(prop_dir, aprobado_por="Jeremy", dir_skills=env["dir_skills"])
+    with pytest.raises(val.ErrorPropuesta, match="rechazada previamente"):
+        rechazar.rechazar_propuesta(prop_dir, rechazado_por="Nexo", motivo="otro")
+    assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == SKILL_ACTUAL_PROG
+
+
+def test_no_se_puede_rechazar_propuesta_ya_aprobada(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    res = proponer.proponer_mejora(
+        "programador",
+        sin_evaluar=True,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=[],
+        config_evals=_config_evals(),
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+    )
+    prop_dir = Path(res["propuesta_dir"])
+    aplicar.aplicar_propuesta(prop_dir, aprobado_por="Nexo", dir_skills=env["dir_skills"])
+
+    with pytest.raises(val.ErrorPropuesta, match="aprobada previamente"):
+        rechazar.rechazar_propuesta(prop_dir, rechazado_por="Jeremy", motivo="tarde")
+    assert not (prop_dir / "rechazo.json").exists()
+
 

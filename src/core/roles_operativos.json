@@ -7,8 +7,7 @@
     "documentador": {"skills": ["cline-cli"]},
     "investigador-ia": {"skills": ["openrouter", "cline-cli"]},
     "control-costos": {"skills": ["openrouter", "sqlite", "python-pytest-ruff"]},
-    "consulta-genealogia": {"skills": ["sqlite"]},
-    "asistente-escritorio": {"skills": ["bionic-local"]}
+    "consulta-genealogia": {"skills": ["sqlite"]}
   },
   "alias_legados": {
     "rol-admin": "despachador",
@@ -18,7 +17,6 @@
     "rol-escriba": "documentador",
     "rol-investigador": "investigador-ia",
     "rol-vigia": "control-costos",
-    "rol-genealogia": "consulta-genealogia",
-    "rol-ejecutor": "asistente-escritorio"
+    "rol-genealogia": "consulta-genealogia"
   }
 }

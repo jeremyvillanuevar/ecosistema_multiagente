@@ -191,7 +191,7 @@ def _verificar_paridad_por_rol(cfg_presupuesto: dict, cfg_roles: dict) -> None:
 
 
 def test_por_rol_tiene_paridad_exacta_con_los_roles_del_ssot():
-    """F5/P6: por_rol (sin _otros) debe cubrir exactamente los 8 roles del SSOT."""
+    """F5/P6: por_rol (sin _otros) debe cubrir exactamente los 7 roles del SSOT."""
     from src.core.roles_repo import cargar_config_roles
 
     cfg_presupuesto = presupuesto.cargar_config()
@@ -199,7 +199,7 @@ def test_por_rol_tiene_paridad_exacta_con_los_roles_del_ssot():
     _verificar_paridad_por_rol(cfg_presupuesto, cfg_roles)
 
     por_rol = cfg_presupuesto["por_rol"]
-    assert len(por_rol) - 1 == 8
+    assert len(por_rol) - 1 == 7
     for rol, entrada in por_rol.items():
         assert isinstance(entrada, dict), f"{rol} debe ser objeto"
         assert entrada["tope_usd"] > 0

@@ -2,7 +2,7 @@
 
 Uso:
     python -m src.systems.skillopt.listar
-    python -m src.systems.skillopt.listar --estado pendiente|aprobada --json
+    python -m src.systems.skillopt.listar --estado pendiente|aprobada|rechazada --json
 """
 
 from __future__ import annotations
@@ -13,7 +13,11 @@ import sys
 from pathlib import Path
 
 from src.core.consola import habilitar_utf8
-from src.systems.skillopt._validacion import DIR_PROPUESTAS, leer_aprobacion
+from src.systems.skillopt._validacion import (
+    DIR_PROPUESTAS,
+    leer_aprobacion,
+    leer_rechazo,
+)
 
 
 def listar_propuestas(
@@ -37,7 +41,13 @@ def listar_propuestas(
             except (OSError, json.JSONDecodeError):
                 ev = {}
         aprob = leer_aprobacion(carpeta)
-        estado_actual = "aprobada" if aprob else "pendiente"
+        rechazo = leer_rechazo(carpeta) if not aprob else None
+        if aprob:
+            estado_actual = "aprobada"
+        elif rechazo:
+            estado_actual = "rechazada"
+        else:
+            estado_actual = "pendiente"
         if estado is not None and estado_actual != estado:
             continue
         res = ev.get("resumen") or {}
@@ -45,11 +55,14 @@ def listar_propuestas(
             {
                 "nombre": carpeta.name,
                 "ruta": str(carpeta),
-                "rol": ev.get("rol") or (aprob or {}).get("rol"),
+                "rol": ev.get("rol") or (aprob or {}).get("rol") or (rechazo or {}).get("rol"),
                 "fecha": ev.get("fecha"),
                 "estado": estado_actual,
                 "aprobado_por": (aprob or {}).get("aprobado_por"),
                 "fecha_aprobacion": (aprob or {}).get("fecha_aprobacion"),
+                "rechazado_por": (rechazo or {}).get("rechazado_por"),
+                "fecha_rechazo": (rechazo or {}).get("fecha_rechazo"),
+                "motivo_rechazo": (rechazo or {}).get("motivo"),
                 "modelo_agy": ev.get("modelo_agy"),
                 "recomendacion": ev.get("recomendacion"),
                 "puntaje_antes": res.get("puntaje_medio_antes"),
@@ -65,18 +78,20 @@ def _formatear(propuestas: list[dict]) -> str:
         return "(sin propuestas de SkillOpt)"
     lineas = []
     for p in propuestas:
-        aprob = (
-            f" por {p['aprobado_por']} ({p['fecha_aprobacion']})"
-            if p["estado"] == "aprobada"
-            else ""
-        )
+        if p["estado"] == "aprobada":
+            detalle = f" por {p['aprobado_por']} ({p['fecha_aprobacion']})"
+        elif p["estado"] == "rechazada":
+            motivo = f": {p['motivo_rechazo']}" if p.get("motivo_rechazo") else ""
+            detalle = f" por {p['rechazado_por']} ({p['fecha_rechazo']}){motivo}"
+        else:
+            detalle = ""
         notas = (
             f"{p['puntaje_antes']} -> {p['puntaje_despues']}"
             if p["puntaje_antes"] is not None or p["puntaje_despues"] is not None
             else "sin evaluar"
         )
         lineas.append(
-            f"{p['nombre']} | rol={p['rol'] or '?'} | estado={p['estado']}{aprob} | "
+            f"{p['nombre']} | rol={p['rol'] or '?'} | estado={p['estado']}{detalle} | "
             f"puntaje={notas} | US$ {float(p['costo_total_usd'] or 0.0):.4f}"
         )
     return "\n".join(lineas)
@@ -91,7 +106,7 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--estado",
         default=None,
-        choices=("pendiente", "aprobada"),
+        choices=("pendiente", "aprobada", "rechazada"),
         help="Filtrar por estado.",
     )
     parser.add_argument("--dir", default=None, help="Carpeta alternativa de propuestas.")

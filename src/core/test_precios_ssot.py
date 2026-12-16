@@ -22,7 +22,7 @@ def _ssot_base() -> dict:
         "roles": {
             "despachador": {"provider": "openrouter", "model": "@preset/ejecutor-cohere-fp8"},
             "consulta-genealogia": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"},
-            "asistente-escritorio": {"provider": "deepseek", "model": "deepseek-flash"},
+            "rol-deepseek": {"provider": "deepseek", "model": "deepseek-flash"},
         },
     }
 
