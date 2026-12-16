@@ -117,3 +117,4 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 ## S2.31 Llaves de OpenRouter por propósito (NAYF-15)
 
 - 2026-12-15 22:50 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.060408 · tokens no registrados · no registrado <!-- clave=dd9aae2bafd772a0959f4bba71da629f2eaebcb65fdce611dc828cabe44880ac costo=0.060408045 -->
+- 2026-12-15 22:54 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.003173 · tokens 311677/4101 · [omitido: contenido genealogico] <!-- clave=fba3327e14561b4fd6e98b816b970a09eba83ebd7fa5c8c2197a1f976f9b8b3e costo=0.003173315 -->
