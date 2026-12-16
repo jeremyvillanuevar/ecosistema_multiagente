@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 69 documentos con ficha, 32 excluidos de la ficha.
+Total: 71 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -57,6 +57,7 @@ Total: 69 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md](docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md) | Encargo 36i (S2.32) — buzón: fallback al arquitecto | El buzón despacha al arquitecto cuando el enrutador empata, responde con el texto completo del hijo partido en mensajes de 3900 y deja de lanzar asistente-escritorio. |
 | [docs/bitacora_cline/36l_skillopt.md](docs/bitacora_cline/36l_skillopt.md) | Encargo 36l (S2.33) — SkillOpt y lecciones revisadas | Registro de lecciones revisadas en JSONL, ciclo SkillOpt (proponer, evaluar en clones, aplicar con aprobacion Jeremy/Nexo) y juez agy seleccionable con fallback y calibracion Haiku. |
 | [docs/bitacora_cline/36p_f1_mismatch_aviso.md](docs/bitacora_cline/36p_f1_mismatch_aviso.md) | Encargo 36p (S2.34) — F1, aviso MISMATCH por Telegram | Aviso fail-soft a Telegram ante procedencia_rechazada (sin secretos ni genealogia), corte en via sincrona y monitor compacto, aislamiento de logs en pytest y evidencia de pruebas. |
+| [docs/bitacora_cline/36q_iter_raiz.md](docs/bitacora_cline/36q_iter_raiz.md) | ITER-RAIZ monitor desacoplado y cierre parcial | Monitor --desacoplado/--estado en logs/deleg_<tag>.monitor.json, bloque parcial en cierres cortados (sin texto en consulta-genealogia), propuesta de skill y pruebas con dobles. |
 
 ### auditoria
 
@@ -69,6 +70,7 @@ Total: 69 documentos con ficha, 32 excluidos de la ficha.
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
+| [docs/propuestas_skills/36q_arquitecto_esperas.md](docs/propuestas_skills/36q_arquitecto_esperas.md) | Propuesta skill arquitecto-ecosistema (esperas y lectura) | Propuesta (NO aplicada) para SKILL.md de arquitecto-ecosistema: monitor desacoplado/--estado, evitar relecturas, pytest con Start-Process y anotar avance antes de esperar. |
 | [shared/skillopt/propuestas/20261216_0034_programador/resumen.md](shared/skillopt/propuestas/20261216_0034_programador/resumen.md) | Propuesta SkillOpt programador (20261216_0034) | SkillOpt programador: antes 9.0 -> despues 8.5 (US$ 0.0029). Pendiente. |
 
 ## Historico

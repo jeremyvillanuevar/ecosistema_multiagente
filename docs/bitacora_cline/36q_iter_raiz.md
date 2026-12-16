@@ -2,7 +2,7 @@
 tipo: bitacora
 estado: vigente
 fecha: 2026-12-16
-tema: Encargo 36q (S2.35) — ITER-RAIZ, monitor desacoplado y cierre parcial
+tema: ITER-RAIZ monitor desacoplado y cierre parcial
 resumen: Monitor --desacoplado/--estado en logs/deleg_<tag>.monitor.json, bloque parcial en cierres cortados (sin texto en consulta-genealogia), propuesta de skill y pruebas con dobles.
 ---
 
