@@ -21,21 +21,29 @@ from src.systems.skillopt._validacion import (
     ErrorPropuesta,
     leer_aprobacion,
     normalizar_lf,
+    sha256_texto,
     validar_skill_propuesto,
 )
 from src.systems.skillopt.lecciones import REVISORES_VALIDOS, ahora_lima_iso
 
 
-def _resolver_rol_propuesta(propuesta_dir: Path) -> str:
+def _leer_evaluacion(propuesta_dir: Path) -> dict | None:
     ev_path = propuesta_dir / "evaluacion.json"
-    if ev_path.exists():
-        try:
-            datos = json.loads(ev_path.read_text(encoding="utf-8"))
-            rol = datos.get("rol")
-            if rol:
-                return str(rol)
-        except (OSError, json.JSONDecodeError) as exc:
-            raise ErrorPropuesta(f"evaluacion.json ilegible en {propuesta_dir}: {exc}") from exc
+    if not ev_path.exists():
+        return None
+    try:
+        datos = json.loads(ev_path.read_text(encoding="utf-8"))
+        return datos if isinstance(datos, dict) else None
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ErrorPropuesta(f"evaluacion.json ilegible en {propuesta_dir}: {exc}") from exc
+
+
+def _resolver_rol_propuesta(propuesta_dir: Path, evaluacion: dict | None = None) -> str:
+    datos = evaluacion if evaluacion is not None else _leer_evaluacion(propuesta_dir)
+    if datos:
+        rol = datos.get("rol")
+        if rol:
+            return str(rol)
     nombre = propuesta_dir.name
     if "_" in nombre:
         _, _, candidato = nombre.partition("_")
@@ -89,7 +97,8 @@ def aplicar_propuesta(
             f"el {ya_aprobada.get('fecha_aprobacion')}."
         )
 
-    rol = _resolver_rol_propuesta(carpeta)
+    evaluacion = _leer_evaluacion(carpeta)
+    rol = _resolver_rol_propuesta(carpeta, evaluacion)
     rol_norm = roles_repo.normalizar_rol(rol)
     if rol_norm not in roles_repo.cargar_roles_operativos():
         raise ErrorPropuesta(f"Rol desconocido en la propuesta: {rol!r}")
@@ -99,6 +108,15 @@ def aplicar_propuesta(
         raise ErrorPropuesta(f"No existe el SKILL.md actual del rol: {destino}")
 
     skill_actual = normalizar_lf(destino.read_text(encoding="utf-8"))
+    sha_base = (evaluacion or {}).get("sha256_skill_base")
+    if sha_base:
+        sha_vigente = sha256_texto(skill_actual)
+        if sha_vigente != sha_base:
+            raise ErrorPropuesta(
+                f"El SKILL.md vigente de {rol_norm!r} cambio desde que se genero la propuesta "
+                f"(base {sha_base[:12]}, vigente {sha_vigente[:12]}). "
+                "Genera una nueva propuesta antes de aplicar; no se modifico nada."
+            )
     skill_propuesto = normalizar_lf(propuesto_path.read_text(encoding="utf-8"))
 
     errores = validar_skill_propuesto(skill_actual, skill_propuesto, rol_norm)

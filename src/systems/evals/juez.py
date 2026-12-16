@@ -35,8 +35,11 @@ SYSTEM_JUEZ = (
 
 _EXTRA_RAZONAMIENTO_APAGADO = {"reasoning": {"enabled": False}}
 _MARCA_RECORTE = "\n[... respuesta recortada ...]"
+JUEZ_DEFAULT = "agy"
 MODELO_JUEZ_AGY_DEFAULT = "gemini-4-neon-high"
 JUECES_VALIDOS = ("agy", "openrouter")
+MAX_PROMPT_CLI_CHARS = 7000
+_ARCHIVO_PROMPT_AGY = "prompt_agy.txt"
 
 SCHEMA_JUICIO = {
     "type": "object",
@@ -153,6 +156,30 @@ def obtener_api_key(proposito=llaves_proposito.PROPOSITO_PRUEBAS_JUEZ) -> str:
     return llaves_proposito.leer_llave(proposito)
 
 
+def _resultado_error_juez(
+    error: str, *, costo_usd: float = 0.0, crudo: str | None = None
+) -> dict:
+    return {
+        "estado": "error_juez",
+        "puntaje": None,
+        "cumple_criterios": [],
+        "justificacion": "",
+        "costo_usd": costo_usd,
+        "error": error,
+        "crudo": crudo,
+    }
+
+
+def _llamar_juez_seguro(fn, *args, **kwargs) -> dict:
+    try:
+        res = fn(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001  un juez caido nunca debe romper la corrida
+        return _resultado_error_juez(f"{type(exc).__name__}: {exc}")
+    if not isinstance(res, dict):
+        return _resultado_error_juez(f"respuesta invalida del juez: {type(res).__name__}")
+    return res
+
+
 def juzgar(
     caso: dict,
     respuesta: str,
@@ -177,28 +204,12 @@ def juzgar(
             extra=dict(extra or _EXTRA_RAZONAMIENTO_APAGADO),
         )
     except Exception as exc:  # noqa: BLE001  un juez caido no debe romper la corrida
-        return {
-            "estado": "error_juez",
-            "puntaje": None,
-            "cumple_criterios": [],
-            "justificacion": "",
-            "costo_usd": 0.0,
-            "error": f"{type(exc).__name__}: {exc}",
-            "crudo": None,
-        }
+        return _resultado_error_juez(f"{type(exc).__name__}: {exc}")
     costo_usd = float(costo or 0.0)
     try:
         juicio = parsear_juicio(texto, len(caso.get("criterios") or []))
     except JuicioInvalido as exc:
-        return {
-            "estado": "error_juez",
-            "puntaje": None,
-            "cumple_criterios": [],
-            "justificacion": "",
-            "costo_usd": costo_usd,
-            "error": str(exc),
-            "crudo": (texto or "")[:300],
-        }
+        return _resultado_error_juez(str(exc), costo_usd=costo_usd, crudo=(texto or "")[:300])
     return {
         "estado": "ok",
         **juicio,
@@ -247,10 +258,17 @@ def ejecutar_agy(
     ]
     if json_schema is not None:
         cmd.extend(["--json-schema", json.dumps(json_schema, separators=(",", ":"))])
-    cmd.extend(["-p", prompt])
     with tempfile.TemporaryDirectory(prefix="agy_tmp_") as tmpdir:
+        if len(prompt) > MAX_PROMPT_CLI_CHARS:
+            (Path(tmpdir) / _ARCHIVO_PROMPT_AGY).write_text(prompt, encoding="utf-8")
+            prompt_cli = (
+                f"Lee el archivo `{_ARCHIVO_PROMPT_AGY}` en tu directorio de trabajo actual "
+                "y sigue exactamente todas las instrucciones contenidas en el."
+            )
+        else:
+            prompt_cli = prompt
         proc = ejecutar(
-            cmd,
+            [*cmd, "-p", prompt_cli],
             cwd=tmpdir,
             capture_output=True,
             text=True,
@@ -384,7 +402,7 @@ def juzgar_seleccionable(
     obtener_key_fn=obtener_api_key,
 ) -> tuple[str | None, dict]:
     """Juzga con `agy` o `openrouter` (config_evals.json), fallback a Haiku y calibracion opcional."""
-    tipo = str(config.get("juez") or "agy").strip().lower()
+    tipo = str(config.get("juez") or JUEZ_DEFAULT).strip().lower()
     if tipo not in JUECES_VALIDOS:
         return api_key, {
             "estado": "error_juez",
@@ -421,7 +439,8 @@ def juzgar_seleccionable(
                 "calibracion": None,
                 "crudo": None,
             }
-        juicio = juzgar_openrouter_fn(
+        juicio = _llamar_juez_seguro(
+            juzgar_openrouter_fn,
             caso,
             respuesta,
             api_key=clave,
@@ -438,7 +457,8 @@ def juzgar_seleccionable(
         }
 
     # tipo == "agy"
-    juicio_agy = juzgar_agy_fn(
+    juicio_agy = _llamar_juez_seguro(
+        juzgar_agy_fn,
         caso,
         respuesta,
         modelo=modelo_agy,
@@ -462,7 +482,8 @@ def juzgar_seleccionable(
                 "calibracion": None,
                 "crudo": juicio_agy.get("crudo"),
             }
-        juicio_or = juzgar_openrouter_fn(
+        juicio_or = _llamar_juez_seguro(
+            juzgar_openrouter_fn,
             caso,
             respuesta,
             api_key=clave,
@@ -470,6 +491,20 @@ def juzgar_seleccionable(
             max_tokens=max_tokens,
             max_caracteres=max_caracteres,
         )
+        if juicio_or.get("estado") != "ok":
+            err_or = juicio_or.get("error") or "fallo"
+            return clave, {
+                **juicio_or,
+                "estado": "error_juez",
+                "puntaje": None,
+                "error": f"agy ({motivo}); fallback openrouter ({err_or})",
+                "juez_usado": "openrouter",
+                "modelo_juez_usado": modelo_or,
+                "fallback_juez": True,
+                "motivo_fallback_juez": motivo,
+                "calibracion": None,
+                "crudo": juicio_or.get("crudo") or juicio_agy.get("crudo"),
+            }
         return clave, {
             **juicio_or,
             "juez_usado": "openrouter",
@@ -497,7 +532,8 @@ def juzgar_seleccionable(
                 "costo_usd": 0.0,
             }
             return api_key, resultado
-        juicio_or = juzgar_openrouter_fn(
+        juicio_or = _llamar_juez_seguro(
+            juzgar_openrouter_fn,
             caso,
             respuesta,
             api_key=clave,

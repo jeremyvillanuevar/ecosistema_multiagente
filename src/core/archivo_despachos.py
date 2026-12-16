@@ -207,7 +207,9 @@ def rutas_cierre_relativas(raiz: Path | None = None, config: dict | None = None)
                     ruta = Path(defecto)
             else:
                 ruta = Path(defecto)
-        norm = ruta.as_posix().lstrip("./")
+        norm = ruta.as_posix()
+        while norm.startswith(("./", "/")):
+            norm = norm[2:] if norm.startswith("./") else norm[1:]
         if norm and norm not in rutas:
             rutas.append(norm)
     return tuple(rutas)

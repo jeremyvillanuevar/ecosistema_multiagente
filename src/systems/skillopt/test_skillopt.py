@@ -532,3 +532,200 @@ def test_proponer_promedia_solo_pares_validos_si_hay_un_caso_no_concluyente(tmp_
     assert res["resumen"]["puntaje_medio_despues"] == 9.0
     assert res["resumen"]["delta_medio"] == 3.0
 
+
+def test_proponer_pares_con_jueces_distintos_son_no_concluyentes_y_muestran_ambos(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+
+    def preparar(destino):
+        d = Path(destino)
+        skill = d / "src" / "skills" / "programador" / "SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text(SKILL_ACTUAL_PROG, encoding="utf-8")
+        return d
+
+    def despachar(clon, rol, _consulta, _timeout):
+        contenido = (Path(clon) / "src" / "skills" / rol / "SKILL.md").read_text(encoding="utf-8")
+        es_propuesto = "Citar archivos y lineas exactas" in contenido
+        return {
+            "rc": 0,
+            "estado": "ok",
+            "texto": "mejorada" if es_propuesto else "base",
+            "costo_usd": 0.001,
+            "duracion_s": 1.0,
+        }
+
+    # En T01: antes usa agy (6.0), despues cae a fallback Haiku (9.0) -> jueces distintos!
+    # En T08: ambos usan agy (6.0 -> 8.0) -> unico par valido.
+    def juzgar_agy(caso, respuesta, *, modelo, max_caracteres):
+        if caso["id"] == "T01" and respuesta == "mejorada":
+            return {
+                "estado": "error_juez",
+                "puntaje": None,
+                "cumple_criterios": [],
+                "justificacion": "",
+                "costo_usd": 0.0,
+                "error": "agy sin cuota",
+                "crudo": None,
+            }
+        return {
+            "estado": "ok",
+            "puntaje": 8.0 if respuesta == "mejorada" else 6.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "ok agy",
+            "costo_usd": 0.0,
+            "error": None,
+            "crudo": None,
+        }
+
+    def juzgar_or(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
+        return {
+            "estado": "ok",
+            "puntaje": 9.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "fallback haiku",
+            "costo_usd": 0.001,
+            "error": None,
+            "crudo": None,
+        }
+
+    from src.systems.evals import juez as juez_mod
+
+    orig_get_key = juez_mod.obtener_api_key
+    juez_mod.obtener_api_key = lambda: "clave-falsa"
+    try:
+        res = proponer.proponer_mejora(
+            "programador",
+            tope_usd=0.10,
+            dir_skills=env["dir_skills"],
+            dir_propuestas=env["dir_propuestas"],
+            dir_logs_evals=env["dir_logs"],
+            ruta_registro=env["registro"],
+            casos=_casos_prueba(),
+            config_evals={**_config_evals(0.10), "muestra_calibracion": 0.0},
+            generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+            despachar=despachar,
+            juzgar=juzgar_or,
+            juzgar_agy=juzgar_agy,
+            preparar=preparar,
+            borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+            git_status_fn=lambda _p: "",
+            raiz=tmp_path,
+            dir_clones=tmp_path / "clones",
+            imprimir=lambda *_: None,
+        )
+    finally:
+        juez_mod.obtener_api_key = orig_get_key
+
+    assert res["recomendacion"].startswith("no concluyente")
+    assert "T01" in res["recomendacion"]
+    assert "jueces distintos" in res["recomendacion"]
+    # Solo T08 entra al promedio (6.0 -> 8.0)
+    assert res["resumen"]["casos_evaluados"] == 1
+    assert res["resumen"]["puntaje_medio_antes"] == 6.0
+    assert res["resumen"]["puntaje_medio_despues"] == 8.0
+    assert res["resumen"]["delta_medio"] == 2.0
+
+    prop_dir = Path(res["propuesta_dir"])
+    ev = json.loads((prop_dir / "evaluacion.json").read_text(encoding="utf-8"))
+    assert ev["casos"][0]["delta_puntaje"] is None
+    assert ev["casos"][1]["delta_puntaje"] == 2.0
+
+    resumen_txt = (prop_dir / "resumen.md").read_text(encoding="utf-8")
+    assert "agy:gemini-4-neon-high / openrouter:anthropic/claude-haiku-5.5" in resumen_txt
+    # Frontmatter con comillas JSON validas aun con ": " en recomendacion
+    datos_ficha, err_ficha = gen_indice_docs._parsear_ficha(resumen_txt)
+    assert err_ficha is None and datos_ficha is not None
+    assert datos_ficha["tema"].startswith('"') and datos_ficha["resumen"].startswith('"')
+    assert json.loads(datos_ficha["resumen"]).startswith("Propuesta SkillOpt para programador")
+    assert gen_indice_docs._validar_ficha(datos_ficha, set()) == []
+
+
+def test_aplicar_rechaza_si_skill_base_cambio_desde_propuesta(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    res = proponer.proponer_mejora(
+        "programador",
+        sin_evaluar=True,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=[],
+        config_evals=_config_evals(),
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+    )
+    prop_dir = Path(res["propuesta_dir"])
+    ev = json.loads((prop_dir / "evaluacion.json").read_text(encoding="utf-8"))
+    assert ev["sha256_skill_base"] == val.sha256_texto(SKILL_ACTUAL_PROG)
+
+    # Alguien edita el SKILL.md actual despues de proponer (conservando MODELO REQUERIDO)
+    skill_editado = SKILL_ACTUAL_PROG + "\n- Regla manual agregada luego.\n"
+    (env["dir_skills"] / "programador" / "SKILL.md").write_text(skill_editado, encoding="utf-8")
+
+    with pytest.raises(val.ErrorPropuesta, match="cambio desde que se genero"):
+        aplicar.aplicar_propuesta(prop_dir, aprobado_por="Jeremy", dir_skills=env["dir_skills"])
+    assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == skill_editado
+    assert not (prop_dir / "aprobacion.json").exists()
+
+
+def test_validacion_rechaza_doble_cabecera_o_directiva_modelo_extra():
+    doble_cabecera = (
+        SKILL_PROPUESTO_VALIDO
+        + "\n## MODELO REQUERIDO (copia falsa)\n- **Modelo:** `otro/modelo`\n"
+    )
+    errs1 = val.validar_skill_propuesto(SKILL_ACTUAL_PROG, doble_cabecera, "programador")
+    assert any("mas de una cabecera" in e for e in errs1)
+
+    directiva_tras_linea_en_blanco = SKILL_PROPUESTO_VALIDO.replace(
+        "Rol: Ingeniera Python senior.",
+        "- **Modelo:** `otro/modelo`\n\nRol: Ingeniera Python senior.",
+    )
+    errs2 = val.validar_skill_propuesto(
+        SKILL_ACTUAL_PROG, directiva_tras_linea_en_blanco, "programador"
+    )
+    assert errs2
+
+    directiva_al_final = SKILL_PROPUESTO_VALIDO + "\n- **Regla:** otra regla inventada\n"
+    errs3 = val.validar_skill_propuesto(SKILL_ACTUAL_PROG, directiva_al_final, "programador")
+    assert any("directiva de modelo fuera" in e for e in errs3)
+
+
+def test_proponer_valida_entradas_antes_de_llamar_agy(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    llamadas = []
+
+    def agy_prohibido(_prompt, _modelo):
+        llamadas.append(1)
+        return SKILL_PROPUESTO_VALIDO
+
+    # 1) --casos < 1 falla sin llamar a agy
+    with pytest.raises(val.ErrorPropuesta, match="--casos debe ser >= 1"):
+        proponer.proponer_mejora(
+            "programador",
+            n_casos=0,
+            dir_skills=env["dir_skills"],
+            dir_propuestas=env["dir_propuestas"],
+            dir_logs_evals=env["dir_logs"],
+            ruta_registro=env["registro"],
+            casos=_casos_prueba(),
+            config_evals=_config_evals(),
+            generar_fn=agy_prohibido,
+        )
+    assert llamadas == []
+
+    # 2) SKILL.md actual sin MODELO REQUERIDO falla sin llamar a agy
+    (env["dir_skills"] / "programador" / "SKILL.md").write_text(
+        "# Skill sin directiva\n" + ("x" * 100), encoding="utf-8"
+    )
+    with pytest.raises(val.ErrorPropuesta, match="MODELO REQUERIDO"):
+        proponer.proponer_mejora(
+            "programador",
+            dir_skills=env["dir_skills"],
+            dir_propuestas=env["dir_propuestas"],
+            dir_logs_evals=env["dir_logs"],
+            ruta_registro=env["registro"],
+            casos=_casos_prueba(),
+            config_evals=_config_evals(),
+            generar_fn=agy_prohibido,
+        )
+    assert llamadas == []
+

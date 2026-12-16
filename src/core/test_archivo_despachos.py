@@ -465,3 +465,13 @@ def test_backfill_lee_el_envoltorio_legado_y_omite_genealogia(tmp_path, monkeypa
     assert grupo["costo_usd"] == 0.00037867
     assert grupo["hora"].startswith("2026-12-06T14:57")  # hora de Lima, no UTC
     assert grupo["respuesta"] == OMITIDO
+
+
+def test_rutas_cierre_relativas_conserva_puntos_de_dotfiles():
+    rutas = archivo_despachos.rutas_cierre_relativas(
+        config={
+            "archivo": "./.oculto/despachos.md",
+            "changelog": "././.estado.md",
+        }
+    )
+    assert rutas == (".oculto/despachos.md", ".estado.md")

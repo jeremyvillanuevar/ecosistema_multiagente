@@ -21,6 +21,7 @@ from src.core.consola import habilitar_utf8
 from src.systems.evals import clon as clon_mod
 from src.systems.evals import ejecutar_evals as runner
 from src.systems.evals.juez import (
+    JUEZ_DEFAULT,
     MODELO_JUEZ_AGY_DEFAULT,
     ejecutar_agy,
     seleccionar_muestra_calibracion,
@@ -36,6 +37,7 @@ from src.systems.skillopt._validacion import (
     extraer_bloque_modelo_requerido,
     limpiar_respuesta_skill,
     normalizar_lf,
+    sha256_texto,
     validar_skill_propuesto,
 )
 from src.systems.skillopt.lecciones import (
@@ -202,8 +204,23 @@ def _contar_criterios_cumplidos(entrada: dict) -> tuple[int, int]:
     return sum(1 for v in cumple if v is True), len(cumple)
 
 
+def _etiqueta_juez(info: dict) -> str:
+    juez = info.get("juez_usado")
+    modelo = info.get("modelo_juez_usado")
+    if juez and modelo:
+        return f"{juez}:{modelo}"
+    return str(juez or modelo or "-")
+
+
+def _jueces_coinciden(antes: dict, despues: dict) -> bool:
+    return (
+        antes.get("juez_usado") == despues.get("juez_usado")
+        and antes.get("modelo_juez_usado") == despues.get("modelo_juez_usado")
+    )
+
+
 def _es_par_valido(par: dict) -> bool:
-    """True solo si ambas variantes terminaron con `estado == 'ok'` y puntaje numerico."""
+    """True solo si ambas variantes terminaron ok, con puntaje y el mismo juez/modelo."""
     antes = par.get("antes") or {}
     despues = par.get("despues") or {}
     return (
@@ -211,16 +228,20 @@ def _es_par_valido(par: dict) -> bool:
         and despues.get("estado") == "ok"
         and antes.get("puntaje") is not None
         and despues.get("puntaje") is not None
+        and _jueces_coinciden(antes, despues)
     )
 
 
 def _casos_no_concluyentes(pares: list[dict]) -> list[dict]:
-    """Devuelve los casos donde al menos una variante no termino en `ok`, con su motivo."""
+    """Devuelve los casos sin par valido (estado != ok, sin puntaje o jueces distintos)."""
     problemas: list[dict] = []
     for par in pares:
+        if _es_par_valido(par):
+            continue
+        antes = par.get("antes") or {}
+        despues = par.get("despues") or {}
         detalles: list[str] = []
-        for variante in ("antes", "despues"):
-            info = par.get(variante) or {}
+        for variante, info in (("antes", antes), ("despues", despues)):
             estado = info.get("estado")
             if estado != "ok":
                 nota = " ".join(str(info.get("justificacion") or "").split())[:80]
@@ -228,15 +249,21 @@ def _casos_no_concluyentes(pares: list[dict]) -> list[dict]:
                 if nota:
                     desc += f" ({nota})"
                 detalles.append(desc)
-        if detalles:
-            problemas.append(
-                {
-                    "id": par.get("id"),
-                    "antes_estado": (par.get("antes") or {}).get("estado"),
-                    "despues_estado": (par.get("despues") or {}).get("estado"),
-                    "detalle": "; ".join(detalles),
-                }
-            )
+        if antes.get("estado") == "ok" and despues.get("estado") == "ok":
+            if antes.get("puntaje") is None or despues.get("puntaje") is None:
+                detalles.append("puntaje ausente")
+            if not _jueces_coinciden(antes, despues):
+                detalles.append(
+                    f"jueces distintos ({_etiqueta_juez(antes)} vs {_etiqueta_juez(despues)})"
+                )
+        problemas.append(
+            {
+                "id": par.get("id"),
+                "antes_estado": antes.get("estado"),
+                "despues_estado": despues.get("estado"),
+                "detalle": "; ".join(detalles) or "par invalido",
+            }
+        )
     return problemas
 
 
@@ -473,6 +500,18 @@ def _carpeta_unica(base: Path, nombre: str) -> Path:
     return base / f"{nombre}_{indice}"
 
 
+def _serializar_campo_yaml(texto: str, max_len: int) -> str:
+    """Serializa un valor YAML entrecomillado con JSON garantizando largo <= max_len."""
+    limpio = " ".join(str(texto or "").split())
+    serializado = json.dumps(limpio, ensure_ascii=False)
+    if len(serializado) <= max_len:
+        return serializado
+    t = limpio[: max(0, max_len - 2)]
+    while len(json.dumps(t, ensure_ascii=False)) > max_len and t:
+        t = t[:-1]
+    return json.dumps(t, ensure_ascii=False)
+
+
 def _render_resumen_md(
     *,
     rol: str,
@@ -486,7 +525,7 @@ def _render_resumen_md(
 ) -> str:
     fecha_corta = fecha_iso[:10]
     res = evaluacion["resumen"]
-    tema = f"Propuesta SkillOpt {rol} ({stamp_dir[:13]})"[:60]
+    tema = f"Propuesta SkillOpt {rol} ({stamp_dir[:13]})"
     if sin_evaluar or res["delta_medio"] is None or recomendacion.startswith("no concluyente"):
         resumen_ficha = f"Propuesta SkillOpt para {rol} ({recomendacion}). Pendiente de aprobacion."
     else:
@@ -494,7 +533,8 @@ def _render_resumen_md(
             f"SkillOpt {rol}: antes {res['puntaje_medio_antes']} -> despues "
             f"{res['puntaje_medio_despues']} (US$ {res['costo_total_usd']:.4f}). Pendiente."
         )
-    resumen_ficha = resumen_ficha[:200]
+    tema_yaml = _serializar_campo_yaml(tema, 60)
+    resumen_yaml = _serializar_campo_yaml(resumen_ficha, 200)
     no_concluyentes = res.get("casos_no_concluyentes") or []
 
     lineas = [
@@ -502,8 +542,8 @@ def _render_resumen_md(
         "tipo: propuesta",
         "estado: vigente",
         f"fecha: {fecha_corta}",
-        f"tema: {tema}",
-        f"resumen: {resumen_ficha}",
+        f"tema: {tema_yaml}",
+        f"resumen: {resumen_yaml}",
         "---",
         "",
         f"# Propuesta SkillOpt — `{rol}`",
@@ -547,7 +587,7 @@ def _render_resumen_md(
             [
                 "### Casos no concluyentes",
                 "",
-                "La recomendación es **no concluyente** porque al menos una variante no terminó con `estado=ok` (los promedios excluyen los pares inválidos):",
+                "La recomendación es **no concluyente** porque al menos un caso no tuvo un par válido comparable (`estado != ok` o jueces distintos; los promedios excluyen los pares inválidos):",
                 "",
             ]
         )
@@ -564,7 +604,10 @@ def _render_resumen_md(
         for par in evaluacion["casos"]:
             a = par["antes"]
             d = par["despues"]
-            juez_txt = d.get("juez_usado") or a.get("juez_usado") or "-"
+            if _jueces_coinciden(a, d):
+                juez_txt = d.get("juez_usado") or a.get("juez_usado") or "-"
+            else:
+                juez_txt = f"{_etiqueta_juez(a)} / {_etiqueta_juez(d)}"
             delta_txt = par["delta_puntaje"] if par["delta_puntaje"] is not None else "-"
             lineas.append(
                 f"| {par['id']} | {a['puntaje']} ({a['estado']}) | "
@@ -619,11 +662,23 @@ def proponer_mejora(
         raise ErrorPropuesta(f"Rol desconocido: {rol!r}")
     if tope_usd < 0:
         raise ErrorPropuesta(f"tope_usd no puede ser negativo: {tope_usd}")
+    if n_casos is not None and n_casos < 1:
+        raise ErrorPropuesta("--casos debe ser >= 1")
 
     ruta_skill = Path(dir_skills or DIR_SKILLS) / rol_norm / "SKILL.md"
     if not ruta_skill.exists():
         raise ErrorPropuesta(f"No existe SKILL.md para {rol_norm!r}: {ruta_skill}")
     skill_actual = normalizar_lf(ruta_skill.read_text(encoding="utf-8"))
+    if not extraer_bloque_modelo_requerido(skill_actual):
+        raise ErrorPropuesta(
+            f"El SKILL.md actual de {rol_norm!r} no tiene seccion MODELO REQUERIDO"
+        )
+
+    config = dict(config_evals if config_evals is not None else runner.cargar_config())
+    todos_casos = casos if casos is not None else cargar_casos()
+    casos_rol = [c for c in casos_de(todos_casos, "tarea") if c.get("rol_esperado") == rol_norm]
+    if n_casos is not None:
+        casos_rol = casos_rol[:n_casos]
 
     lecciones = lecciones_aprobadas_para_rol(rol_norm, registro=ruta_registro or RUTA_REGISTRO)
     archivo_evals, ultimos_evals = ultimos_resultados_rol(rol_norm, dir_logs=dir_logs_evals)
@@ -639,14 +694,6 @@ def proponer_mejora(
     errores = validar_skill_propuesto(skill_actual, skill_propuesto, rol_norm)
     if errores:
         raise ErrorPropuesta("Propuesta rechazada: " + "; ".join(errores))
-
-    config = dict(config_evals or runner.cargar_config())
-    todos_casos = casos if casos is not None else cargar_casos()
-    casos_rol = [c for c in casos_de(todos_casos, "tarea") if c.get("rol_esperado") == rol_norm]
-    if n_casos is not None:
-        if n_casos < 1:
-            raise ErrorPropuesta("--casos debe ser >= 1")
-        casos_rol = casos_rol[:n_casos]
 
     momento = _ahora_lima(ahora)
     fecha_iso = ahora_lima_iso(momento)
@@ -697,9 +744,10 @@ def proponer_mejora(
         "rol": rol_norm,
         "fecha": fecha_iso,
         "modelo_agy": modelo_agy,
+        "sha256_skill_base": sha256_texto(skill_actual),
         "sin_evaluar": bool(sin_evaluar),
         "tope_usd": float(tope_usd),
-        "juez_configurado": config.get("juez", "agy"),
+        "juez_configurado": str(config.get("juez") or JUEZ_DEFAULT).strip().lower(),
         "modelo_juez_agy": config.get("modelo_juez_agy", MODELO_JUEZ_AGY_DEFAULT),
         "modelo_juez_openrouter": config.get("modelo_juez"),
         "muestra_calibracion": config.get("muestra_calibracion", 0.0),

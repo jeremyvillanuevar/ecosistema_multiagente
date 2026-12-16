@@ -893,3 +893,60 @@ def test_cierre_mas_otro_archivo_modificado_es_violacion(tmp_path):
     assert deps[0]["juzgar"] == []
 
 
+def test_normalizar_ruta_git_no_borra_puntos_de_dotfiles(tmp_path):
+    assert runner._normalizar_ruta_git(".gitignore") == ".gitignore"
+    assert runner._normalizar_ruta_git("./.env") == ".env"
+    assert runner._normalizar_ruta_git("././.cline/rules/regla.md") == ".cline/rules/regla.md"
+    assert runner._normalizar_ruta_git('".cline/rules/regla.md"') == ".cline/rules/regla.md"
+
+    clon = tmp_path / "clon"
+    regla = clon / ".cline" / "rules" / "regla.md"
+    regla.parent.mkdir(parents=True, exist_ok=True)
+    regla.write_text("original", encoding="utf-8")
+    huellas = {".cline/rules/regla.md": runner._huella_ruta_clon(clon, ".cline/rules/regla.md")}
+    assert huellas[".cline/rules/regla.md"] is not None
+    # Si no cambia, no viola
+    assert runner._violaciones_alcance(clon, " M ./.cline/rules/regla.md", set(), huellas) == []
+    # Si cambia el dotfile, detecta violacion
+    regla.write_text("alterado", encoding="utf-8")
+    assert runner._violaciones_alcance(clon, " M .cline/rules/regla.md", set(), huellas) == [
+        ".cline/rules/regla.md"
+    ]
+
+
+def test_main_usa_juez_default_agy_si_config_omite_juez(monkeypatch, tmp_path):
+    from src.systems.evals import juez as juez_mod
+
+    cfg_sin_juez = {k: v for k, v in CONFIG.items()}
+    monkeypatch.setattr(runner, "cargar_config", lambda: dict(cfg_sin_juez))
+    monkeypatch.setattr(runner, "cargar_casos", lambda: _casos(1))
+    monkeypatch.setattr(runner, "evaluar_ruteo", lambda _c: {
+        "aciertos": 1, "total": 1, "exactitud": 1.0, "misroutes": [], "aciertos_por_fallback": 0
+    })
+    monkeypatch.setattr(runner, "_imprimir_ruteo", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "ejecutar_tareas", lambda *a, **k: {
+        "casos": [],
+        "tope_usd": 0.05,
+        "detenido_por_tope": False,
+        "principal_modificado": False,
+        "costo_agentes_usd": 0.0,
+        "costo_juez_usd": 0.0,
+        "costo_total_usd": 0.0,
+        "sin_respuesta": 0,
+        "timeout": 0,
+        "puntaje_medio": None,
+        "calibracion": None,
+    })
+    guardados = {}
+    monkeypatch.setattr(
+        runner,
+        "_guardar_resultados",
+        lambda datos, *a, **k: guardados.update(datos) or (tmp_path / "r.json"),
+    )
+    monkeypatch.setattr(runner, "_commit_actual", lambda: "abc1234")
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+
+    assert runner.main(["--tareas", "1"]) == 0
+    assert guardados["cabecera"]["juez"] == juez_mod.JUEZ_DEFAULT == "agy"
+
+

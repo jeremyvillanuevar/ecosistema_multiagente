@@ -32,6 +32,7 @@ from src.core.delegacion import (
 )
 from src.systems.evals import clon as clon_mod
 from src.systems.evals.juez import (
+    JUEZ_DEFAULT,
     MODELO_JUEZ_AGY_DEFAULT,
     juzgar_seleccionable,
     obtener_api_key,
@@ -427,7 +428,10 @@ def _normalizar_ruta_git(ruta: str) -> str:
     limpia = ruta.strip()
     if len(limpia) >= 2 and limpia.startswith('"') and limpia.endswith('"'):
         limpia = limpia[1:-1].replace('\\"', '"').replace("\\\\", "\\")
-    return limpia.replace("\\", "/").lstrip("./")
+    limpia = limpia.replace("\\", "/")
+    while limpia.startswith(("./", "/")):
+        limpia = limpia[2:] if limpia.startswith("./") else limpia[1:]
+    return limpia
 
 
 def _rutas_git_status(salida: str) -> set[str]:
@@ -750,7 +754,7 @@ def main(argv=None) -> int:
         print(f"ERROR de configuracion: {exc}", file=sys.stderr)
         return 1
 
-    juez_tipo = str(config.get("juez") or "openrouter").lower()
+    juez_tipo = str(config.get("juez") or JUEZ_DEFAULT).strip().lower()
     juez_etiqueta = (
         f"agy:{config.get('modelo_juez_agy', MODELO_JUEZ_AGY_DEFAULT)}"
         if juez_tipo == "agy"

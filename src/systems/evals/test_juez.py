@@ -8,8 +8,11 @@ import pytest
 
 from src.core.llaves_proposito import LlavePropositoError
 from src.systems.evals.juez import (
+    JUEZ_DEFAULT,
+    MAX_PROMPT_CLI_CHARS,
     JuicioInvalido,
     construir_mensajes,
+    ejecutar_agy,
     juzgar,
     juzgar_agy,
     juzgar_seleccionable,
@@ -330,4 +333,134 @@ def test_seleccionar_muestra_calibracion_determinista():
     assert len(m1) == 1
     assert seleccionar_muestra_calibracion(["T01"], 0.1) == {"T01"}
     assert seleccionar_muestra_calibracion(ids, 0.0) == set()
+
+
+def test_juzgar_seleccionable_excepciones_no_rompen_corrida():
+    cfg = {
+        "juez": "agy",
+        "modelo_juez_agy": "gemini-4-neon-high",
+        "modelo_juez": "anthropic/claude-haiku-5.5",
+        "max_tokens_juez": 400,
+        "max_caracteres_respuesta": 6000,
+    }
+    assert JUEZ_DEFAULT == "agy"
+
+    def agy_explota(*args, **kwargs):
+        raise RuntimeError("agy colapso")
+
+    def agy_ok(*args, **kwargs):
+        return {
+            "estado": "ok",
+            "puntaje": 9.0,
+            "cumple_criterios": [True, True, True],
+            "justificacion": "agy ok",
+            "costo_usd": 0.0,
+            "error": None,
+            "crudo": None,
+        }
+
+    def haiku_explota(*args, **kwargs):
+        raise ValueError("openrouter timeout")
+
+    def haiku_ok(*args, **kwargs):
+        return {
+            "estado": "ok",
+            "puntaje": 7.0,
+            "cumple_criterios": [True, True, False],
+            "justificacion": "haiku fallback",
+            "costo_usd": 0.001,
+            "error": None,
+            "crudo": None,
+        }
+
+    # 1) Excepcion en agy -> fallback a Haiku
+    _clave, res1 = juzgar_seleccionable(
+        CASO,
+        "respuesta",
+        cfg,
+        juzgar_agy_fn=agy_explota,
+        juzgar_openrouter_fn=haiku_ok,
+        obtener_key_fn=lambda: CLAVE_FALSA,
+    )
+    assert res1["estado"] == "ok"
+    assert res1["puntaje"] == 7.0
+    assert res1["fallback_juez"] is True
+    assert "RuntimeError: agy colapso" in res1["motivo_fallback_juez"]
+
+    # 2) Excepcion en calibracion -> conserva nota de agy y registra error en calibracion
+    _clave, res2 = juzgar_seleccionable(
+        CASO,
+        "respuesta",
+        cfg,
+        calibrar=True,
+        juzgar_agy_fn=agy_ok,
+        juzgar_openrouter_fn=haiku_explota,
+        obtener_key_fn=lambda: CLAVE_FALSA,
+    )
+    assert res2["estado"] == "ok"
+    assert res2["puntaje"] == 9.0
+    assert res2["juez_usado"] == "agy"
+    assert res2["calibracion"]["estado"] == "error_juez"
+    assert "ValueError: openrouter timeout" in res2["calibracion"]["error"]
+
+    # 3) Fallo de ambos -> error_juez sin lanzar excepcion
+    _clave, res3 = juzgar_seleccionable(
+        CASO,
+        "respuesta",
+        cfg,
+        juzgar_agy_fn=agy_explota,
+        juzgar_openrouter_fn=haiku_explota,
+        obtener_key_fn=lambda: CLAVE_FALSA,
+    )
+    assert res3["estado"] == "error_juez"
+    assert res3["puntaje"] is None
+    assert "agy colapso" in res3["error"]
+    assert "openrouter timeout" in res3["error"]
+
+    # 4) Modo openrouter directo con excepcion -> error_juez sin lanzar
+    _clave, res4 = juzgar_seleccionable(
+        CASO,
+        "respuesta",
+        {**cfg, "juez": "openrouter"},
+        juzgar_openrouter_fn=haiku_explota,
+        obtener_key_fn=lambda: CLAVE_FALSA,
+    )
+    assert res4["estado"] == "error_juez"
+    assert res4["puntaje"] is None
+    assert "openrouter timeout" in res4["error"]
+
+
+def test_ejecutar_agy_prompt_largo_usa_archivo_en_tmpdir():
+    capturas = []
+
+    def fake_run(cmd, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        prompt_arg = cmd[cmd.index("-p") + 1]
+        archivo_tmp = cwd / "prompt_agy.txt"
+        capturas.append(
+            {
+                "prompt_arg": prompt_arg,
+                "archivo_existe": archivo_tmp.is_file(),
+                "archivo_contenido": archivo_tmp.read_text(encoding="utf-8")
+                if archivo_tmp.is_file()
+                else None,
+            }
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    # Prompt corto: va directo en -p y no crea archivo
+    corto = "hola agy"
+    rc1, out1, _ = ejecutar_agy(corto, modelo="gemini-4-neon-high", ejecutar=fake_run, agy_bin="agy")
+    assert rc1 == 0 and out1 == "ok"
+    assert capturas[0]["prompt_arg"] == corto
+    assert capturas[0]["archivo_existe"] is False
+
+    # Prompt largo (> 7000): se escribe en tmpdir y -p recibe instruccion corta
+    largo = "instruccion\n" + ("x" * (MAX_PROMPT_CLI_CHARS + 500))
+    rc2, out2, _ = ejecutar_agy(largo, modelo="gemini-4-neon-high", ejecutar=fake_run, agy_bin="agy")
+    assert rc2 == 0 and out2 == "ok"
+    assert len(capturas[1]["prompt_arg"]) < 300
+    assert "prompt_agy.txt" in capturas[1]["prompt_arg"]
+    assert capturas[1]["archivo_existe"] is True
+    assert capturas[1]["archivo_contenido"] == largo
 

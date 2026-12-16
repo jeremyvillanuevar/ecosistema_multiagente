@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 66 documentos con ficha, 31 excluidos de la ficha.
+Total: 67 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -62,6 +62,12 @@ Total: 66 documentos con ficha, 31 excluidos de la ficha.
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
 | [docs/auditorias/2026-12-16_auditoria_perfiles_cline.md](docs/auditorias/2026-12-16_auditoria_perfiles_cline.md) | Auditoria de perfiles de Cline y modelos por rol | Los perfiles de Cline son validos pero no optimos: el SSOT declara un alias @preset no auditable, 6 de 8 roles comparten modelo, _tiers es configuracion muerta y falta el candado de hooks. |
+
+### propuesta
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [shared/skillopt/propuestas/20261216_0034_programador/resumen.md](shared/skillopt/propuestas/20261216_0034_programador/resumen.md) | Propuesta SkillOpt programador (20261216_0034) | SkillOpt programador: antes 9.0 -> despues 8.5 (US$ 0.0029). Pendiente. |
 
 ## Historico
 
@@ -131,6 +137,7 @@ Total: 66 documentos con ficha, 31 excluidos de la ficha.
 | `README.md` | punto de entrada del repositorio; la tarea 20 indica no tocarlo |
 | `shared/RADAR_TECNOLOGICO.md` | tabla editada y leida por la etapa 4 del radar (artefacto derivado) |
 | `shared/REGISTRO_ROLES.md` | generado por src.core.gen_registro_roles (paridad exacta en test_paridad_roles_modelos) |
+| `shared/skillopt/propuestas/20261216_0034_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
 | `src/skills/arquitecto-ecosistema/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/asistente-escritorio/SKILL.md` | system prompt del rol (src.core.delegacion y ejecutor_bionic) |
 | `src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md` | leido como texto por test_config_ssot (candado genealogico) |
