@@ -65,11 +65,11 @@ def env_limpio(base: dict | None = None, proposito: str | None = None) -> dict:
 
 
 def git_status(raiz) -> str:
-    """`git status --short` de un directorio (texto vacio = arbol limpio)."""
-    rc, salida = sh(["git", "status", "--short"], cwd=raiz)
+    """`git status --porcelain` de un directorio (texto vacio = arbol limpio)."""
+    rc, salida = sh(["git", "status", "--porcelain"], cwd=raiz)
     if rc != 0:
         raise ClonError(f"git status fallo en {raiz}: {salida.strip()}")
-    return salida.strip()
+    return salida.strip("\r\n") if salida.strip() else ""
 
 
 def verificar_sin_remoto(clon, *, ejecutar: Ejecutor = sh) -> None:

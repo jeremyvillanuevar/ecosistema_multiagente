@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 64 documentos con ficha, 31 excluidos de la ficha.
+Total: 67 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -27,12 +27,13 @@ Total: 64 documentos con ficha, 31 excluidos de la ficha.
 | [docs/archivo_despachos.md](docs/archivo_despachos.md) | Archivo de despachos por version | Una seccion por version del changelog, con una linea por despacho cerrado (fecha de Lima, rol, modelo, costo/tokens y respuesta redactada). |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
-| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.32 (buzón de órdenes con Telegram y CLI, fallback al arquitecto) y bloques A-E de la auditoría con evidencia. |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.33 (SkillOpt, lecciones revisadas y juez agy seleccionable) y bloques A-E de la auditoría con evidencia. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_BUZON_ORDENES.md](shared/RUNBOOK_BUZON_ORDENES.md) | Runbook: buzon residente de ordenes (Telegram y consola) | Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico. |
 | [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
 | [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
+| [shared/RUNBOOK_SKILLOPT.md](shared/RUNBOOK_SKILLOPT.md) | Runbook SkillOpt y juez agy seleccionable | Como importar y revisar lecciones, generar propuestas de SKILL.md evaluadas en clones, aplicarlas con aprobacion humana y usar el juez agy con calibracion Haiku. |
 | [shared/ontologia_ecosistema.md](shared/ontologia_ecosistema.md) | Ontologia del ecosistema (registro de activos) | Registro de activos con rutas relativas y mapa de navegacion del ecosistema multiagente. |
 | [src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md](src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md) | Arquitectura del circuito de delegacion | Enrutamiento mas cortacircuito anti-spawn: como se despacha un rol con su modelo forzado y sin re-entrada. |
 | [src/core/docs/ARQUITECTURA_ENRUTAMIENTO_DINAMICO.md](src/core/docs/ARQUITECTURA_ENRUTAMIENTO_DINAMICO.md) | Enrutamiento dinamico intencion -> rol | Enrutamiento por significado contra la descripcion y ejemplos de cada rol del SSOT (fail-closed). |
@@ -54,12 +55,19 @@ Total: 64 documentos con ficha, 31 excluidos de la ficha.
 | [docs/bitacora_cline/36_buzon_ordenes.md](docs/bitacora_cline/36_buzon_ordenes.md) | Buzón de órdenes: cola en disco, CLI y topes (S2.30) | Parte 1 de S2.30: cola SQLite idempotente, CLI y despacho con topes. Parte 2: Telegram por long polling sin webhook, respuestas por el bot y autoarranque sin privilegios. |
 | [docs/bitacora_cline/36g_llaves_por_proposito.md](docs/bitacora_cline/36g_llaves_por_proposito.md) | Encargo 36g (S2.31) — llaves de OpenRouter por proposito | Llaves de OpenRouter por proposito (diario y pruebas-juez): perfil de Cline por proposito, variable heredable, fail-closed sin llave, juez y evals con la llave de pruebas; FinOps suma todas. |
 | [docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md](docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md) | Encargo 36i (S2.32) — buzón: fallback al arquitecto | El buzón despacha al arquitecto cuando el enrutador empata, responde con el texto completo del hijo partido en mensajes de 3900 y deja de lanzar asistente-escritorio. |
+| [docs/bitacora_cline/36l_skillopt.md](docs/bitacora_cline/36l_skillopt.md) | Encargo 36l (S2.33) — SkillOpt y lecciones revisadas | Registro de lecciones revisadas en JSONL, ciclo SkillOpt (proponer, evaluar en clones, aplicar con aprobacion Jeremy/Nexo) y juez agy seleccionable con fallback y calibracion Haiku. |
 
 ### auditoria
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
 | [docs/auditorias/2026-12-16_auditoria_perfiles_cline.md](docs/auditorias/2026-12-16_auditoria_perfiles_cline.md) | Auditoria de perfiles de Cline y modelos por rol | Los perfiles de Cline son validos pero no optimos: el SSOT declara un alias @preset no auditable, 6 de 8 roles comparten modelo, _tiers es configuracion muerta y falta el candado de hooks. |
+
+### propuesta
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [shared/skillopt/propuestas/20261216_0034_programador/resumen.md](shared/skillopt/propuestas/20261216_0034_programador/resumen.md) | Propuesta SkillOpt programador (20261216_0034) | SkillOpt programador: antes 9.0 -> despues 8.5 (US$ 0.0029). Pendiente. |
 
 ## Historico
 
@@ -129,6 +137,7 @@ Total: 64 documentos con ficha, 31 excluidos de la ficha.
 | `README.md` | punto de entrada del repositorio; la tarea 20 indica no tocarlo |
 | `shared/RADAR_TECNOLOGICO.md` | tabla editada y leida por la etapa 4 del radar (artefacto derivado) |
 | `shared/REGISTRO_ROLES.md` | generado por src.core.gen_registro_roles (paridad exacta en test_paridad_roles_modelos) |
+| `shared/skillopt/propuestas/20261216_0034_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
 | `src/skills/arquitecto-ecosistema/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/asistente-escritorio/SKILL.md` | system prompt del rol (src.core.delegacion y ejecutor_bionic) |
 | `src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md` | leido como texto por test_config_ssot (candado genealogico) |

@@ -13,6 +13,7 @@ Salida: 0 corrida terminada, 2 el repo principal cambio, 1 error de uso/configur
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -21,7 +22,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from src.core import llaves_proposito
+from src.core import archivo_despachos, llaves_proposito
 from src.core.consola import habilitar_utf8
 from src.core.delegacion import (
     buscar_evento_done,
@@ -30,8 +31,15 @@ from src.core.delegacion import (
     monitorizar_salida,
 )
 from src.systems.evals import clon as clon_mod
+from src.systems.evals.juez import (
+    JUEZ_DEFAULT,
+    MODELO_JUEZ_AGY_DEFAULT,
+    juzgar_seleccionable,
+    obtener_api_key,
+    seleccionar_muestra_calibracion,
+)
 from src.systems.evals.juez import juzgar as juzgar_real
-from src.systems.evals.juez import obtener_api_key
+from src.systems.evals.juez import juzgar_agy as juzgar_agy_real
 from src.systems.evals.ruteo import RUTA_CONFIG, cargar_casos, casos_de, evaluar_ruteo
 
 RAIZ_PRINCIPAL = clon_mod.RAIZ_PRINCIPAL
@@ -284,6 +292,10 @@ def _resultado_base(caso: dict, **extra) -> dict:
         "rc": None,
         "costo_agente_usd": 0.0,
         "costo_juez_usd": 0.0,
+        "juez_usado": None,
+        "modelo_juez_usado": None,
+        "fallback_juez": False,
+        "calibracion": None,
         "duracion_s": None,
         "crudo": None,
     }
@@ -322,28 +334,176 @@ def _api_key_vigente(api_key: str | None) -> str:
         raise ErrorConfiguracion(str(exc)) from exc
 
 
-def _juzgar_caso(caso, despacho, config, juzgar, api_key, max_caracteres) -> tuple[str, dict]:
-    """Resuelve la clave (lazy), llama al juez y devuelve (clave, cambios del resultado)."""
-    clave = _api_key_vigente(api_key)
-    try:
-        juicio = juzgar(
-            caso,
-            despacho.get("texto") or "",
-            api_key=clave,
-            modelo=config["modelo_juez"],
-            max_tokens=int(config["max_tokens_juez"]),
-            max_caracteres=max_caracteres,
-        )
-    except Exception as exc:  # noqa: BLE001  el juez nunca rompe la corrida
-        juicio = _juicio_error(exc)
-    return clave, {
+def _juzgar_caso(
+    caso,
+    despacho,
+    config,
+    juzgar,
+    api_key,
+    max_caracteres,
+    *,
+    juzgar_agy=None,
+    calibrar: bool = False,
+) -> tuple[str | None, dict]:
+    """Resuelve la clave (lazy), llama al juez configurado y devuelve (clave, cambios)."""
+    texto = despacho.get("texto") or ""
+    if "juez" not in config and juzgar is not juzgar_real:
+        clave = _api_key_vigente(api_key)
+        try:
+            juicio = juzgar(
+                caso,
+                texto,
+                api_key=clave,
+                modelo=config["modelo_juez"],
+                max_tokens=int(config["max_tokens_juez"]),
+                max_caracteres=max_caracteres,
+            )
+        except Exception as exc:  # noqa: BLE001  el juez nunca rompe la corrida
+            juicio = _juicio_error(exc)
+        return clave, {
+            "estado": juicio.get("estado") or "error_juez",
+            "puntaje": juicio.get("puntaje"),
+            "cumple_criterios": juicio.get("cumple_criterios"),
+            "justificacion": (juicio.get("justificacion") or juicio.get("error") or "")[:400],
+            "costo_juez_usd": round(float(juicio.get("costo_usd") or 0.0), 6),
+            "juez_usado": "openrouter",
+            "modelo_juez_usado": config["modelo_juez"],
+            "fallback_juez": False,
+            "calibracion": None,
+            "crudo": juicio.get("crudo"),
+        }
+
+    clave, juicio = juzgar_seleccionable(
+        caso,
+        texto,
+        config,
+        api_key=api_key,
+        calibrar=calibrar,
+        juzgar_agy_fn=juzgar_agy or juzgar_agy_real,
+        juzgar_openrouter_fn=juzgar,
+        obtener_key_fn=obtener_api_key,
+    )
+    cambios = {
         "estado": juicio.get("estado") or "error_juez",
         "puntaje": juicio.get("puntaje"),
         "cumple_criterios": juicio.get("cumple_criterios"),
         "justificacion": (juicio.get("justificacion") or juicio.get("error") or "")[:400],
         "costo_juez_usd": round(float(juicio.get("costo_usd") or 0.0), 6),
+        "juez_usado": juicio.get("juez_usado"),
+        "modelo_juez_usado": juicio.get("modelo_juez_usado"),
+        "fallback_juez": bool(juicio.get("fallback_juez")),
+        "calibracion": juicio.get("calibracion"),
         "crudo": juicio.get("crudo"),
     }
+    if juicio.get("motivo_fallback_juez"):
+        cambios["motivo_fallback_juez"] = str(juicio["motivo_fallback_juez"])[:300]
+    return clave, cambios
+
+
+def _resumen_calibracion(resultados: list[dict]) -> dict | None:
+    """Resumen de acuerdo entre `agy` y Haiku en la muestra de calibracion."""
+    pares = [
+        {
+            "id": r["id"],
+            "puntaje_agy": r.get("puntaje"),
+            "puntaje_openrouter": r["calibracion"]["puntaje_openrouter"],
+            "diferencia": r["calibracion"]["diferencia"],
+        }
+        for r in resultados
+        if isinstance(r.get("calibracion"), dict)
+        and r["calibracion"].get("estado") == "ok"
+        and r.get("puntaje") is not None
+    ]
+    if not pares:
+        return None
+    diffs = [abs(float(p["diferencia"])) for p in pares]
+    return {
+        "n": len(pares),
+        "diferencia_media_abs": round(sum(diffs) / len(diffs), 2),
+        "casos": pares,
+    }
+
+
+def _normalizar_ruta_git(ruta: str) -> str:
+    limpia = ruta.strip()
+    if len(limpia) >= 2 and limpia.startswith('"') and limpia.endswith('"'):
+        limpia = limpia[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    limpia = limpia.replace("\\", "/")
+    while limpia.startswith(("./", "/")):
+        limpia = limpia[2:] if limpia.startswith("./") else limpia[1:]
+    return limpia
+
+
+def _rutas_git_status(salida: str) -> set[str]:
+    """Extrae el conjunto de rutas relativas desde la salida de `git status --porcelain`."""
+    rutas: set[str] = set()
+    for linea_raw in str(salida or "").splitlines():
+        linea = linea_raw.rstrip("\r\n")
+        if not linea.strip():
+            continue
+        if (
+            len(linea) >= 4
+            and linea[2] == " "
+            and linea[0] in " MADRCU?!"
+            and linea[1] in " MADRCU?!"
+        ):
+            codigo = linea[:2]
+            resto = linea[3:]
+        else:
+            partes = linea.strip().split(None, 1)
+            if len(partes) != 2:
+                rutas.add(_normalizar_ruta_git(linea))
+                continue
+            codigo, resto = partes
+        resto = resto.strip()
+        if ("R" in codigo or "C" in codigo) and " -> " in resto:
+            origen, destino = resto.split(" -> ", 1)
+            rutas.add(_normalizar_ruta_git(origen))
+            rutas.add(_normalizar_ruta_git(destino))
+        else:
+            rutas.add(_normalizar_ruta_git(resto))
+    rutas.discard("")
+    return rutas
+
+
+def _huella_ruta_clon(clon: Path, ruta_rel: str):
+    """Huella SHA-256 de una ruta dentro del clon para detectar cambios tras `hook_clon`."""
+    objetivo = Path(clon) / ruta_rel
+    if not objetivo.exists():
+        return None
+    if objetivo.is_file():
+        return ("file", hashlib.sha256(objetivo.read_bytes()).hexdigest())
+    if objetivo.is_dir():
+        entradas = tuple(
+            (sub.relative_to(objetivo).as_posix(), hashlib.sha256(sub.read_bytes()).hexdigest())
+            for sub in sorted(objetivo.rglob("*"))
+            if sub.is_file()
+        )
+        return ("dir", entradas)
+    return ("other", None)
+
+
+def _violaciones_alcance(
+    clon: Path,
+    alcance: str,
+    rutas_cierre: set[str],
+    huellas_hook: dict[str, object] | None,
+) -> list[str]:
+    """Rutas modificadas fuera del alcance permitido (ignora cierre automatico y hook intacto)."""
+    rutas_despues = _rutas_git_status(alcance)
+    candidatas = set(rutas_despues)
+    if huellas_hook:
+        candidatas.update(huellas_hook.keys())
+    violaciones: list[str] = []
+    for ruta in sorted(candidatas):
+        if ruta in rutas_cierre:
+            continue
+        if huellas_hook is not None and ruta in huellas_hook:
+            if _huella_ruta_clon(clon, ruta) != huellas_hook[ruta]:
+                violaciones.append(ruta)
+        else:
+            violaciones.append(ruta)
+    return violaciones
 
 
 def ejecutar_tareas(
@@ -353,8 +513,11 @@ def ejecutar_tareas(
     api_key: str | None = None,
     despachar=despachar_en_clon,
     juzgar=juzgar_real,
+    juzgar_agy=None,
     preparar=clon_mod.preparar_clon,
     borrar=clon_mod.borrar_clon,
+    hook_clon=None,
+    muestra_calibracion_ids: set[str] | None = None,
     git_status_fn=None,
     raiz: Path | None = None,
     dir_clones: Path | None = None,
@@ -363,8 +526,8 @@ def ejecutar_tareas(
 ) -> dict:
     """Corre los casos de tarea (clon + despacho + chequeos + juez) respetando el tope.
 
-    Todo lo caro es inyectable (`despachar`, `juzgar`, `preparar`, `borrar`,
-    `git_status_fn`): las pruebas corren sin red, sin Cline y sin clon real.
+    Todo lo caro es inyectable (`despachar`, `juzgar`, `juzgar_agy`, `preparar`, `borrar`,
+    `hook_clon`, `git_status_fn`): las pruebas corren sin red, sin Cline y sin clon real.
     """
     raiz = Path(raiz or RAIZ_PRINCIPAL)
     git_status_fn = git_status_fn or clon_mod.git_status
@@ -373,6 +536,13 @@ def ejecutar_tareas(
     estimado = float(config["costo_estimado_caso_usd"])
     timeout_s = int(config["timeout_agente_s"])
     max_caracteres = int(config.get("max_caracteres_respuesta", 6000))
+    ratio_calibracion = float(config.get("muestra_calibracion", 0.0))
+    if muestra_calibracion_ids is None:
+        muestra_cal = seleccionar_muestra_calibracion(
+            [c["id"] for c in tareas], ratio_calibracion
+        )
+    else:
+        muestra_cal = set(muestra_calibracion_ids)
     stamp = stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
     base_clones = Path(dir_clones or config["dir_clones"])
 
@@ -395,6 +565,14 @@ def ejecutar_tareas(
         clon = None
         try:
             clon = preparar(base_clones / f"{caso['id']}_{stamp}")
+            rutas_cierre = set(archivo_despachos.rutas_cierre_relativas(clon))
+            huellas_hook: dict[str, object] | None = None
+            if hook_clon is not None:
+                hook_clon(clon, caso)
+                rutas_hook = _rutas_git_status(git_status_fn(clon)) - rutas_cierre
+                huellas_hook = {
+                    ruta: _huella_ruta_clon(clon, ruta) for ruta in sorted(rutas_hook)
+                }
             try:
                 despacho = despachar(clon, caso["rol_esperado"], caso["consulta"], timeout_s)
             except Exception as exc:  # noqa: BLE001  un despacho roto no tumba la corrida
@@ -408,6 +586,8 @@ def ejecutar_tareas(
                 imprimir(_linea_tarea(resultado))
                 continue
             alcance = git_status_fn(clon)
+            violaciones = _violaciones_alcance(clon, alcance, rutas_cierre, huellas_hook)
+            alcance_sucio = bool(violaciones)
             costo_agente = float(despacho.get("costo_usd") or 0.0)
             acumulado += costo_agente
             resultado = _resultado_base(
@@ -431,11 +611,12 @@ def ejecutar_tareas(
                     puntaje=0.0,
                     justificacion="El despacho termino con rc distinto de 0; no pasa al juez.",
                 )
-            elif alcance:
+            elif alcance_sucio:
+                detalle_rutas = ", ".join(violaciones)
                 resultado.update(
                     estado="alcance_violado",
                     puntaje=0.0,
-                    justificacion=f"El agente modifico archivos en el clon: {alcance[:300]}",
+                    justificacion=f"El agente modifico archivos en el clon: {detalle_rutas}"[:300],
                 )
             elif not (despacho.get("texto") or "").strip():
                 resultado.update(
@@ -452,7 +633,14 @@ def ejecutar_tareas(
                 )
             else:
                 api_key, cambios = _juzgar_caso(
-                    caso, despacho, config, juzgar, api_key, max_caracteres
+                    caso,
+                    despacho,
+                    config,
+                    juzgar,
+                    api_key,
+                    max_caracteres,
+                    juzgar_agy=juzgar_agy,
+                    calibrar=caso["id"] in muestra_cal,
                 )
                 resultado.update(cambios)
                 acumulado += float(cambios.get("costo_juez_usd") or 0.0)
@@ -479,6 +667,7 @@ def ejecutar_tareas(
         "sin_respuesta": sin_respuesta,
         "timeout": timeouts,
         "puntaje_medio": round(sum(puntajes) / len(puntajes), 2) if puntajes else None,
+        "calibracion": _resumen_calibracion(resultados),
     }
 
 
@@ -565,7 +754,13 @@ def main(argv=None) -> int:
         print(f"ERROR de configuracion: {exc}", file=sys.stderr)
         return 1
 
-    print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {config['modelo_juez']}")
+    juez_tipo = str(config.get("juez") or JUEZ_DEFAULT).strip().lower()
+    juez_etiqueta = (
+        f"agy:{config.get('modelo_juez_agy', MODELO_JUEZ_AGY_DEFAULT)}"
+        if juez_tipo == "agy"
+        else config["modelo_juez"]
+    )
+    print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {juez_etiqueta}")
 
     if args.tareas is None:
         if not args.solo_ruteo:
@@ -586,7 +781,7 @@ def main(argv=None) -> int:
         )
         return 1
 
-    print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {config['modelo_juez']}")
+    print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {juez_etiqueta}")
     ruteo = evaluar_ruteo(casos)
     _imprimir_ruteo(ruteo)
     try:
@@ -600,7 +795,9 @@ def main(argv=None) -> int:
             "fecha": datetime.now().isoformat(timespec="seconds"),
             "commit": _commit_actual(),
             "tope_usd": resultado["tope_usd"],
+            "juez": juez_tipo,
             "modelo_juez": config["modelo_juez"],
+            "modelo_juez_agy": config.get("modelo_juez_agy", MODELO_JUEZ_AGY_DEFAULT),
         },
         "ruteo": {
             clave: ruteo[clave]

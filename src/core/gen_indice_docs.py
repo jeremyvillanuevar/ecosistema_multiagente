@@ -71,6 +71,13 @@ EXCLUSIONES: dict[str, str] = {
 }
 
 
+def _exclusion_patron(ruta: str) -> str | None:
+    """Exclusiones por patron para artefactos generados cuya ruta incluye fecha/rol."""
+    if ruta.startswith("shared/skillopt/propuestas/") and ruta.endswith("/SKILL.propuesto.md"):
+        return "propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML)"
+    return None
+
+
 def _normalizar(texto: str) -> str:
     """Normaliza fin de linea a LF para leer y comparar sin ruido de plataforma."""
     return texto.replace("\r\n", "\n")
@@ -157,6 +164,11 @@ def _cargar_documentos(raiz: Path, archivos: list[str], exclusiones: dict[str, s
         if ruta in exclusiones:
             excluidos.append((ruta, exclusiones[ruta]))
             continue
+        if exclusiones is EXCLUSIONES:
+            motivo_patron = _exclusion_patron(ruta)
+            if motivo_patron:
+                excluidos.append((ruta, motivo_patron))
+                continue
         texto = (raiz / ruta).read_text(encoding="utf-8")
         datos, error = _parsear_ficha(texto)
         if error:
