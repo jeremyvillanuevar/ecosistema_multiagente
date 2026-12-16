@@ -124,3 +124,4 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 
 - 2026-12-15 23:19 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.060234 · tokens no registrados · no registrado <!-- clave=71b9757383b3053ec5d7d42b88aec368d2d5b0a5be350b89a52e952abcbce0a8 costo=0.060233630 -->
 - 2026-12-15 23:26 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.007342 · tokens 1011360/8301 · [omitido: contenido genealogico] <!-- clave=21bd3ceadc9d6bc6cdb60d39a9d850e65c19d88ace536984e245a09a9b1cb335 costo=0.007342220 -->
+- 2026-12-15 23:39 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.000551 · tokens 24351/656 · [omitido: contenido genealogico] <!-- clave=3975f721427948e4bb5c809c5f7f6f79b815985fa9758834c6eebe4cae9164a2 costo=0.000550625 -->

@@ -241,6 +241,7 @@ def test_el_ruido_conversacional_no_gana_el_ruteo(consulta):
     """Antes empataban «consulta»/«consumo» (raiz `consu`) y caia en fallback sin necesidad."""
     d = enrutar(consulta)
     assert d.rol == "arquitecto-ecosistema", f"{consulta!r} -> {d.rol} ({d.metodo})"
+    assert d.metodo != METODO_FALLBACK, f"{consulta!r} cayo en fallback"
 
 
 def test_el_meta_lenguaje_no_aporta_al_vector_de_la_consulta():

@@ -222,6 +222,100 @@ def test_la_lista_de_no_despachables_no_se_relaja_con_basura(tmp_path):
     assert config["roles_no_despachables"] == ["asistente-escritorio"]
 
 
+@pytest.mark.parametrize(
+    "basura", [[None], [False], [0], [{}], [None, False, 0, {}, "  "], [["x"]]]
+)
+def test_la_lista_con_valores_no_cadena_vuelve_al_default(tmp_path, basura):
+    """Hallazgo (a): `[null]` no puede convertirse en `[None]` ni relajar la regla."""
+    archivo = tmp_path / "config_buzon.json"
+    archivo.write_text(json.dumps({"roles_no_despachables": basura}), encoding="utf-8")
+
+    config = buzon_ordenes.cargar_config(archivo)
+
+    assert config["roles_no_despachables"] == ["asistente-escritorio"]
+
+
+def test_la_lista_filtra_solo_cadenas_y_conserva_las_validas(tmp_path):
+    archivo = tmp_path / "config_buzon.json"
+    archivo.write_text(
+        json.dumps({"roles_no_despachables": [None, " rol-a ", 0, "rol-b", False]}),
+        encoding="utf-8",
+    )
+
+    config = buzon_ordenes.cargar_config(archivo)
+
+    assert config["roles_no_despachables"] == ["rol-a", "rol-b"]
+
+
+def test_el_prefijo_de_fallback_no_supera_el_techo_de_guardado(entorno):
+    """Hallazgo (d): con fallback, marca + texto cabe en `max_largo_respuesta_guardada`."""
+    config = buzon_ordenes.cargar_config()
+    config["max_largo_respuesta_guardada"] = 500
+
+    cerrada = buzon_ordenes._procesar_orden(
+        _orden_pendiente(),
+        config=config,
+        despachar=DespachadorFalso(),
+        monitorear=MonitorFalso({"completado": True, "estado": "completado",
+                                 "costo_usd": 0.0, "respuesta": "c" * 5000}),
+        enrutar_fn=lambda _texto: _decision("arquitecto-ecosistema", METODO_FALLBACK),
+    )
+
+    marca = buzon_ordenes.PREFIJO_FALLBACK.format(rol="arquitecto-ecosistema")
+    assert len(cerrada["respuesta"]) <= 500
+    assert cerrada["respuesta"].startswith(marca)
+    assert cerrada["respuesta"].endswith(buzon_ordenes.MARCA_TRUNCADO)
+
+
+def test_marcar_fallback_respeta_el_techo_en_los_bordes():
+    marca = buzon_ordenes.PREFIJO_FALLBACK.format(rol="r")
+
+    assert buzon_ordenes._marcar_fallback("hola", "r", False, 5) == "hola"
+    assert buzon_ordenes._marcar_fallback("hola", "r", True, 0) == f"{marca} hola"
+    assert buzon_ordenes._marcar_fallback("hola", "r", True, 1000) == f"{marca} hola"
+    justo = "t" * (50 - len(marca) - 1)
+    assert buzon_ordenes._marcar_fallback(justo, "r", True, 50) == f"{marca} {justo}"
+    assert len(buzon_ordenes._marcar_fallback(justo + "t", "r", True, 50)) <= 50
+    assert len(buzon_ordenes._marcar_fallback("texto", "r", True, 5)) <= 5
+    assert buzon_ordenes._marcar_fallback("", "r", True, 1000) == marca
+
+
+def test_el_prefijo_de_fallback_respeta_el_techo_en_el_cierre_de_error(entorno):
+    config = buzon_ordenes.cargar_config()
+    config["max_largo_respuesta_guardada"] = 200
+
+    cerrada = buzon_ordenes._procesar_orden(
+        _orden_pendiente(),
+        config=config,
+        despachar=DespachadorFalso(),
+        monitorear=MonitorFalso({"completado": False, "estado": "fallido",
+                                 "costo_usd": 0.0, "respuesta": "e" * 3000}),
+        enrutar_fn=lambda _texto: _decision("arquitecto-ecosistema", METODO_FALLBACK),
+    )
+
+    assert cerrada["estado"] == buzon_cola.ERROR
+    assert len(cerrada["respuesta"]) <= 200
+    assert cerrada["respuesta"].startswith("[asignada por fallback")
+
+
+def test_genealogia_con_fallback_sigue_sin_contenido(entorno):
+    """La regla de genealogia no cambia: sigue sin devolver contenido del hijo."""
+    config = buzon_ordenes.cargar_config()
+    rol = buzon_ordenes.ROL_SIN_CONTENIDO
+
+    cerrada = buzon_ordenes._procesar_orden(
+        _orden_pendiente(),
+        config=config,
+        despachar=DespachadorFalso(),
+        monitorear=MonitorFalso({"completado": True, "estado": "completado",
+                                 "costo_usd": 0.0, "respuesta": "DATO PRIVADO"}),
+        enrutar_fn=lambda _texto: _decision(rol, METODO_FALLBACK),
+    )
+
+    assert "DATO PRIVADO" not in cerrada["respuesta"]
+    assert buzon_ordenes.RESPUESTA_GENEALOGIA in cerrada["respuesta"]
+
+
 def test_respuesta_se_redacta_y_se_guarda_completa(entorno):
     """S2.32: se guarda el texto completo (hasta el techo de seguridad), no el recorte de 900."""
     config = buzon_ordenes.cargar_config()
