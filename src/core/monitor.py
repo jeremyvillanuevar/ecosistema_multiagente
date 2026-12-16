@@ -372,6 +372,14 @@ def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, 
             incluir_texto=incluir_texto,
             max_largo=MAX_RESPUESTA_COMPACTA,
         )
+    elif estado_res == "detenido_por_barrera":
+        barrera = cierre.get("barrera") if isinstance(cierre, dict) and isinstance(cierre.get("barrera"), dict) else {}
+        regla = str(barrera.get("regla") or "regla").strip() or "regla"
+        if barrera:
+            resumen["barrera"] = barrera
+        resumen["respuesta"] = (
+            f"Bloqueado por la barrera F2 ({regla}). Requiere autorización de Nexo/Jeremy."
+        )
     elif (
         (resultado.get("evento") is not None or resultado.get("cierre") is not None)
         and estado_res != "procedencia_rechazada"

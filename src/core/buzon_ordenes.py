@@ -441,6 +441,13 @@ def _respuesta_detenido(rol, estado_monitor, monitor, config) -> str:
     return f"INCOMPLETO: cortado por {motivo}."
 
 
+def _respuesta_barrera(monitor) -> str:
+    """Mensaje fijo cuando la barrera F2 detuvo el despacho (sin comando ni texto del hijo)."""
+    barrera = monitor.get("barrera") if isinstance(monitor.get("barrera"), dict) else {}
+    regla = str(barrera.get("regla") or monitor.get("regla") or "regla").strip() or "regla"
+    return f"Bloqueado por la barrera F2 ({regla}). Requiere autorización de Nexo/Jeremy."
+
+
 def _respuesta_fallo(rol, monitor, config) -> str:
     """Respuesta de una orden cuyo despacho FALLO: la causa REAL, redactada y truncada.
 
@@ -495,20 +502,28 @@ def _esperar_orden(salida, clave, resultado, config, monitorear) -> dict:
         )
     cierre_estado = (resultado.get("cierre") or {}).get("estado")
     estado = resultado.get("estado") or cierre_estado
-    completado = bool(resultado.get("completado")) and estado != "procedencia_rechazada"
+    completado = bool(resultado.get("completado")) and estado not in (
+        "procedencia_rechazada",
+        "detenido_por_barrera",
+    )
     if not estado:
         estado = "completado" if completado else "en_curso"
     respuesta = (
         ""
-        if estado == "procedencia_rechazada"
+        if estado in ("procedencia_rechazada", "detenido_por_barrera")
         else (resultado.get("respuesta") or resultado.get("stdout") or "")
     )
-    return {
+    resp_mon = {
         "completado": completado,
         "estado": estado,
         "costo_usd": float(resultado.get("costo_usd") or 0.0),
         "respuesta": respuesta,
     }
+    if isinstance((resultado.get("cierre") or {}).get("barrera"), dict):
+        resp_mon["barrera"] = resultado["cierre"]["barrera"]
+    elif isinstance(resultado.get("barrera"), dict):
+        resp_mon["barrera"] = resultado["barrera"]
+    return resp_mon
 
 
 def _procesar_orden(
@@ -641,7 +656,10 @@ def _procesar_orden(
     salida = resultado.get("salida")
     monitor = _esperar_orden(salida, resultado.get("clave"), resultado, config, monitorear)
     costo = float(monitor.get("costo_usd") or 0.0)
-    if monitor.get("completado") and str(monitor.get("estado") or "") != "procedencia_rechazada":
+    if monitor.get("completado") and str(monitor.get("estado") or "") not in (
+        "procedencia_rechazada",
+        "detenido_por_barrera",
+    ):
         texto = _texto_completo(salida or monitor.get("salida"), monitor)
         return buzon_cola.cerrar(
             orden_id,
@@ -666,6 +684,23 @@ def _procesar_orden(
             detalle=estado_monitor,
             respuesta=_marcar_fallback(
                 _respuesta_detenido(rol, estado_monitor, monitor, config),
+                rol,
+                por_fallback,
+                config["max_largo_respuesta_guardada"],
+            ),
+            costo_usd=costo,
+            pid=pid,
+            salida=salida,
+            ahora=ahora,
+        )
+    if estado_monitor == "detenido_por_barrera":
+        logger.warning(f"Buzon: orden {orden_id} detenida por barrera F2")
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.ERROR,
+            detalle="detenido_por_barrera",
+            respuesta=_marcar_fallback(
+                _respuesta_barrera(monitor),
                 rol,
                 por_fallback,
                 config["max_largo_respuesta_guardada"],
