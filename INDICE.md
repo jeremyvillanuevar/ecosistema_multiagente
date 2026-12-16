@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 64 documentos con ficha, 31 excluidos de la ficha.
+Total: 66 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -33,6 +33,7 @@ Total: 64 documentos con ficha, 31 excluidos de la ficha.
 | [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
 | [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
+| [shared/RUNBOOK_SKILLOPT.md](shared/RUNBOOK_SKILLOPT.md) | Runbook SkillOpt y juez agy seleccionable | Como importar y revisar lecciones, generar propuestas de SKILL.md evaluadas en clones, aplicarlas con aprobacion humana y usar el juez agy con calibracion Haiku. |
 | [shared/ontologia_ecosistema.md](shared/ontologia_ecosistema.md) | Ontologia del ecosistema (registro de activos) | Registro de activos con rutas relativas y mapa de navegacion del ecosistema multiagente. |
 | [src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md](src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md) | Arquitectura del circuito de delegacion | Enrutamiento mas cortacircuito anti-spawn: como se despacha un rol con su modelo forzado y sin re-entrada. |
 | [src/core/docs/ARQUITECTURA_ENRUTAMIENTO_DINAMICO.md](src/core/docs/ARQUITECTURA_ENRUTAMIENTO_DINAMICO.md) | Enrutamiento dinamico intencion -> rol | Enrutamiento por significado contra la descripcion y ejemplos de cada rol del SSOT (fail-closed). |
@@ -54,6 +55,7 @@ Total: 64 documentos con ficha, 31 excluidos de la ficha.
 | [docs/bitacora_cline/36_buzon_ordenes.md](docs/bitacora_cline/36_buzon_ordenes.md) | Buzón de órdenes: cola en disco, CLI y topes (S2.30) | Parte 1 de S2.30: cola SQLite idempotente, CLI y despacho con topes. Parte 2: Telegram por long polling sin webhook, respuestas por el bot y autoarranque sin privilegios. |
 | [docs/bitacora_cline/36g_llaves_por_proposito.md](docs/bitacora_cline/36g_llaves_por_proposito.md) | Encargo 36g (S2.31) — llaves de OpenRouter por proposito | Llaves de OpenRouter por proposito (diario y pruebas-juez): perfil de Cline por proposito, variable heredable, fail-closed sin llave, juez y evals con la llave de pruebas; FinOps suma todas. |
 | [docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md](docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md) | Encargo 36i (S2.32) — buzón: fallback al arquitecto | El buzón despacha al arquitecto cuando el enrutador empata, responde con el texto completo del hijo partido en mensajes de 3900 y deja de lanzar asistente-escritorio. |
+| [docs/bitacora_cline/36l_skillopt.md](docs/bitacora_cline/36l_skillopt.md) | Encargo 36l (S2.33) — SkillOpt y lecciones revisadas | Registro de lecciones revisadas en JSONL, ciclo SkillOpt (proponer, evaluar en clones, aplicar con aprobacion Jeremy/Nexo) y juez agy seleccionable con fallback y calibracion Haiku. |
 
 ### auditoria
 

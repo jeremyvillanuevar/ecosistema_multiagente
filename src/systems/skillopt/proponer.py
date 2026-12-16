@@ -202,6 +202,44 @@ def _contar_criterios_cumplidos(entrada: dict) -> tuple[int, int]:
     return sum(1 for v in cumple if v is True), len(cumple)
 
 
+def _es_par_valido(par: dict) -> bool:
+    """True solo si ambas variantes terminaron con `estado == 'ok'` y puntaje numerico."""
+    antes = par.get("antes") or {}
+    despues = par.get("despues") or {}
+    return (
+        antes.get("estado") == "ok"
+        and despues.get("estado") == "ok"
+        and antes.get("puntaje") is not None
+        and despues.get("puntaje") is not None
+    )
+
+
+def _casos_no_concluyentes(pares: list[dict]) -> list[dict]:
+    """Devuelve los casos donde al menos una variante no termino en `ok`, con su motivo."""
+    problemas: list[dict] = []
+    for par in pares:
+        detalles: list[str] = []
+        for variante in ("antes", "despues"):
+            info = par.get(variante) or {}
+            estado = info.get("estado")
+            if estado != "ok":
+                nota = " ".join(str(info.get("justificacion") or "").split())[:80]
+                desc = f"{variante}={estado}"
+                if nota:
+                    desc += f" ({nota})"
+                detalles.append(desc)
+        if detalles:
+            problemas.append(
+                {
+                    "id": par.get("id"),
+                    "antes_estado": (par.get("antes") or {}).get("estado"),
+                    "despues_estado": (par.get("despues") or {}).get("estado"),
+                    "detalle": "; ".join(detalles),
+                }
+            )
+    return problemas
+
+
 def _evaluar_antes_vs_despues(
     rol: str,
     skill_propuesto: str,
@@ -328,9 +366,10 @@ def _evaluar_antes_vs_despues(
 
         antes = _resumen_caso_eval(caso_antes_raw)
         despues = _resumen_caso_eval(caso_despues_raw)
+        par_provisional = {"antes": antes, "despues": despues}
         delta = (
             round(float(despues["puntaje"]) - float(antes["puntaje"]), 2)
-            if antes["puntaje"] is not None and despues["puntaje"] is not None
+            if _es_par_valido(par_provisional)
             else None
         )
         pares.append(
@@ -343,18 +382,20 @@ def _evaluar_antes_vs_despues(
             }
         )
 
-    puntajes_a = [p["antes"]["puntaje"] for p in pares if p["antes"]["puntaje"] is not None]
-    puntajes_d = [p["despues"]["puntaje"] for p in pares if p["despues"]["puntaje"] is not None]
-    medio_a = round(sum(puntajes_a) / len(puntajes_a), 2) if puntajes_a else None
-    medio_d = round(sum(puntajes_d) / len(puntajes_d), 2) if puntajes_d else None
+    pares_validos = [p for p in pares if _es_par_valido(p)]
+    no_concluyentes = _casos_no_concluyentes(pares)
+    puntajes_a = [float(p["antes"]["puntaje"]) for p in pares_validos]
+    puntajes_d = [float(p["despues"]["puntaje"]) for p in pares_validos]
+    medio_a = round(sum(puntajes_a) / len(puntajes_a), 2) if pares_validos else None
+    medio_d = round(sum(puntajes_d) / len(puntajes_d), 2) if pares_validos else None
     delta_medio = (
         round(medio_d - medio_a, 2) if medio_a is not None and medio_d is not None else None
     )
 
-    crit_ok_a = sum(_contar_criterios_cumplidos(p["antes"])[0] for p in pares)
-    crit_tot_a = sum(_contar_criterios_cumplidos(p["antes"])[1] for p in pares)
-    crit_ok_d = sum(_contar_criterios_cumplidos(p["despues"])[0] for p in pares)
-    crit_tot_d = sum(_contar_criterios_cumplidos(p["despues"])[1] for p in pares)
+    crit_ok_a = sum(_contar_criterios_cumplidos(p["antes"])[0] for p in pares_validos)
+    crit_tot_a = sum(_contar_criterios_cumplidos(p["antes"])[1] for p in pares_validos)
+    crit_ok_d = sum(_contar_criterios_cumplidos(p["despues"])[0] for p in pares_validos)
+    crit_tot_d = sum(_contar_criterios_cumplidos(p["despues"])[1] for p in pares_validos)
 
     costo_agentes = sum(
         p["antes"]["costo_agente_usd"] + p["despues"]["costo_agente_usd"] for p in pares
@@ -386,9 +427,8 @@ def _evaluar_antes_vs_despues(
         "casos": pares,
         "resumen": {
             "casos_totales": len(casos_rol),
-            "casos_evaluados": sum(
-                1 for p in pares if p["antes"]["puntaje"] is not None and p["despues"]["puntaje"] is not None
-            ),
+            "casos_evaluados": len(pares_validos),
+            "casos_no_concluyentes": no_concluyentes,
             "puntaje_medio_antes": medio_a,
             "puntaje_medio_despues": medio_d,
             "delta_medio": delta_medio,
@@ -407,6 +447,12 @@ def _recomendacion(evaluacion: dict, sin_evaluar: bool) -> str:
     if sin_evaluar:
         return "revisar_manual (sin evaluacion en banco)"
     resumen = evaluacion.get("resumen") or {}
+    no_concluyentes = resumen.get("casos_no_concluyentes")
+    if no_concluyentes is None:
+        no_concluyentes = _casos_no_concluyentes(evaluacion.get("casos") or [])
+    if no_concluyentes:
+        motivos = "; ".join(f"{item['id']}: {item['detalle']}" for item in no_concluyentes)
+        return f"no concluyente ({motivos})"
     delta = resumen.get("delta_medio")
     if resumen.get("casos_evaluados", 0) == 0 or delta is None:
         return "revisar_manual (sin casos evaluados)"
@@ -441,7 +487,7 @@ def _render_resumen_md(
     fecha_corta = fecha_iso[:10]
     res = evaluacion["resumen"]
     tema = f"Propuesta SkillOpt {rol} ({stamp_dir[:13]})"[:60]
-    if sin_evaluar or res["delta_medio"] is None:
+    if sin_evaluar or res["delta_medio"] is None or recomendacion.startswith("no concluyente"):
         resumen_ficha = f"Propuesta SkillOpt para {rol} ({recomendacion}). Pendiente de aprobacion."
     else:
         resumen_ficha = (
@@ -449,6 +495,7 @@ def _render_resumen_md(
             f"{res['puntaje_medio_despues']} (US$ {res['costo_total_usd']:.4f}). Pendiente."
         )
     resumen_ficha = resumen_ficha[:200]
+    no_concluyentes = res.get("casos_no_concluyentes") or []
 
     lineas = [
         "---",
@@ -482,10 +529,10 @@ def _render_resumen_md(
             "",
             "## Evaluación en banco (antes vs después)",
             "",
-            f"- **Casos evaluados:** {res['casos_evaluados']} / {res['casos_totales']}",
-            f"- **Puntaje medio antes:** {res['puntaje_medio_antes']}",
-            f"- **Puntaje medio después:** {res['puntaje_medio_despues']}",
-            f"- **Delta medio:** {res['delta_medio']}",
+            f"- **Casos evaluados (pares válidos):** {res['casos_evaluados']} / {res['casos_totales']} (promedios calculados solo con pares válidos)",
+            f"- **Puntaje medio antes:** {res['puntaje_medio_antes']} _(solo pares válidos)_",
+            f"- **Puntaje medio después:** {res['puntaje_medio_despues']} _(solo pares válidos)_",
+            f"- **Delta medio:** {res['delta_medio']} _(solo pares válidos)_",
             f"- **Criterios cumplidos:** {res['criterios_cumplidos_antes']} -> {res['criterios_cumplidos_despues']}",
             (
                 f"- **Costo total (US$):** {res['costo_total_usd']:.6f} "
@@ -495,6 +542,18 @@ def _render_resumen_md(
             "",
         ]
     )
+    if no_concluyentes:
+        lineas.extend(
+            [
+                "### Casos no concluyentes",
+                "",
+                "La recomendación es **no concluyente** porque al menos una variante no terminó con `estado=ok` (los promedios excluyen los pares inválidos):",
+                "",
+            ]
+        )
+        for item in no_concluyentes:
+            lineas.append(f"- `{item['id']}`: {item['detalle']}")
+        lineas.append("")
     if evaluacion["casos"]:
         lineas.extend(
             [
@@ -506,9 +565,10 @@ def _render_resumen_md(
             a = par["antes"]
             d = par["despues"]
             juez_txt = d.get("juez_usado") or a.get("juez_usado") or "-"
+            delta_txt = par["delta_puntaje"] if par["delta_puntaje"] is not None else "-"
             lineas.append(
                 f"| {par['id']} | {a['puntaje']} ({a['estado']}) | "
-                f"{d['puntaje']} ({d['estado']}) | {par['delta_puntaje']} | {juez_txt} |"
+                f"{d['puntaje']} ({d['estado']}) | {delta_txt} | {juez_txt} |"
             )
         lineas.append("")
 
@@ -598,6 +658,7 @@ def proponer_mejora(
             "resumen": {
                 "casos_totales": len(casos_rol),
                 "casos_evaluados": 0,
+                "casos_no_concluyentes": [],
                 "puntaje_medio_antes": None,
                 "puntaje_medio_despues": None,
                 "delta_medio": None,

@@ -55,8 +55,11 @@ logger = get_logger("ArchivoDespachos")
 
 _RAIZ = Path(__file__).resolve().parents[2]
 _CONFIG = Path(__file__).resolve().parent / "config_archivo_despachos.json"
-_ARCHIVO_DEFAULT = _RAIZ / "docs" / "archivo_despachos.md"
-_CHANGELOG_DEFAULT = _RAIZ / "shared" / "ESTADO_PROYECTO.md"
+RUTA_ARCHIVO_REL = "docs/archivo_despachos.md"
+RUTA_CHANGELOG_REL = "shared/ESTADO_PROYECTO.md"
+RUTAS_CIERRE_DEFAULT = (RUTA_ARCHIVO_REL, RUTA_CHANGELOG_REL)
+_ARCHIVO_DEFAULT = _RAIZ / RUTA_ARCHIVO_REL
+_CHANGELOG_DEFAULT = _RAIZ / RUTA_CHANGELOG_REL
 _ENV_ARCHIVO = "ECOSISTEMA_ARCHIVO_DESPACHOS"
 _ENV_CHANGELOG = "ECOSISTEMA_ESTADO_PROYECTO"
 _ENV_CONFIG = "ECOSISTEMA_ARCHIVO_DESPACHOS_CONFIG"
@@ -181,6 +184,33 @@ def ruta_changelog(config=None) -> Path:
     """Ruta del changelog (`shared/ESTADO_PROYECTO.md` o su override)."""
     cfg = cargar_config() if config is None else config
     return _ruta_configurada(cfg, "changelog", _ENV_CHANGELOG, _CHANGELOG_DEFAULT)
+
+
+def rutas_cierre_relativas(raiz: Path | None = None, config: dict | None = None) -> tuple[str, ...]:
+    """Rutas POSIX relativas al repo que escribe el cierre automatico (`archivo` y `changelog`)."""
+    cfg = config
+    if cfg is None:
+        if raiz is not None:
+            cfg_raiz = Path(raiz) / "src" / "core" / _CONFIG.name
+            cfg = cargar_config(cfg_raiz) if cfg_raiz.exists() else cargar_config()
+        else:
+            cfg = cargar_config()
+    rutas: list[str] = []
+    for clave, defecto in (("archivo", RUTA_ARCHIVO_REL), ("changelog", RUTA_CHANGELOG_REL)):
+        valor = str(cfg.get(clave) or "").strip() or defecto
+        ruta = Path(valor)
+        if ruta.is_absolute():
+            if raiz is not None:
+                try:
+                    ruta = ruta.resolve().relative_to(Path(raiz).resolve())
+                except (OSError, ValueError):
+                    ruta = Path(defecto)
+            else:
+                ruta = Path(defecto)
+        norm = ruta.as_posix().lstrip("./")
+        if norm and norm not in rutas:
+            rutas.append(norm)
+    return tuple(rutas)
 
 
 def version_vigente(config=None) -> str:
@@ -491,7 +521,7 @@ def _ruta_relativa(ruta: Path) -> str:
     try:
         return ruta.resolve().relative_to(_RAIZ).as_posix()
     except (OSError, ValueError):
-        return "docs/archivo_despachos.md"
+        return RUTA_ARCHIVO_REL
 
 
 # --- Changelog: celda `Corridas` por version ----------------------------------------------
@@ -518,7 +548,7 @@ def actualizar_changelog(
     corridas,
     costo_usd,
     ruta=None,
-    archivo_rel="docs/archivo_despachos.md",
+    archivo_rel=RUTA_ARCHIVO_REL,
 ) -> bool:
     """Escribe la celda `Corridas` de `version` en el changelog; False si no hay fila.
 

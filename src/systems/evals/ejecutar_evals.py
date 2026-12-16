@@ -13,6 +13,7 @@ Salida: 0 corrida terminada, 2 el repo principal cambio, 1 error de uso/configur
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -21,7 +22,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from src.core import llaves_proposito
+from src.core import archivo_despachos, llaves_proposito
 from src.core.consola import habilitar_utf8
 from src.core.delegacion import (
     buscar_evento_done,
@@ -422,6 +423,85 @@ def _resumen_calibracion(resultados: list[dict]) -> dict | None:
     }
 
 
+def _normalizar_ruta_git(ruta: str) -> str:
+    limpia = ruta.strip()
+    if len(limpia) >= 2 and limpia.startswith('"') and limpia.endswith('"'):
+        limpia = limpia[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return limpia.replace("\\", "/").lstrip("./")
+
+
+def _rutas_git_status(salida: str) -> set[str]:
+    """Extrae el conjunto de rutas relativas desde la salida de `git status --porcelain`."""
+    rutas: set[str] = set()
+    for linea_raw in str(salida or "").splitlines():
+        linea = linea_raw.rstrip("\r\n")
+        if not linea.strip():
+            continue
+        if (
+            len(linea) >= 4
+            and linea[2] == " "
+            and linea[0] in " MADRCU?!"
+            and linea[1] in " MADRCU?!"
+        ):
+            codigo = linea[:2]
+            resto = linea[3:]
+        else:
+            partes = linea.strip().split(None, 1)
+            if len(partes) != 2:
+                rutas.add(_normalizar_ruta_git(linea))
+                continue
+            codigo, resto = partes
+        resto = resto.strip()
+        if ("R" in codigo or "C" in codigo) and " -> " in resto:
+            origen, destino = resto.split(" -> ", 1)
+            rutas.add(_normalizar_ruta_git(origen))
+            rutas.add(_normalizar_ruta_git(destino))
+        else:
+            rutas.add(_normalizar_ruta_git(resto))
+    rutas.discard("")
+    return rutas
+
+
+def _huella_ruta_clon(clon: Path, ruta_rel: str):
+    """Huella SHA-256 de una ruta dentro del clon para detectar cambios tras `hook_clon`."""
+    objetivo = Path(clon) / ruta_rel
+    if not objetivo.exists():
+        return None
+    if objetivo.is_file():
+        return ("file", hashlib.sha256(objetivo.read_bytes()).hexdigest())
+    if objetivo.is_dir():
+        entradas = tuple(
+            (sub.relative_to(objetivo).as_posix(), hashlib.sha256(sub.read_bytes()).hexdigest())
+            for sub in sorted(objetivo.rglob("*"))
+            if sub.is_file()
+        )
+        return ("dir", entradas)
+    return ("other", None)
+
+
+def _violaciones_alcance(
+    clon: Path,
+    alcance: str,
+    rutas_cierre: set[str],
+    huellas_hook: dict[str, object] | None,
+) -> list[str]:
+    """Rutas modificadas fuera del alcance permitido (ignora cierre automatico y hook intacto)."""
+    rutas_despues = _rutas_git_status(alcance)
+    candidatas = set(rutas_despues)
+    if huellas_hook:
+        candidatas.update(huellas_hook.keys())
+    violaciones: list[str] = []
+    for ruta in sorted(candidatas):
+        if ruta in rutas_cierre:
+            continue
+        if huellas_hook is not None and ruta in huellas_hook:
+            if _huella_ruta_clon(clon, ruta) != huellas_hook[ruta]:
+                violaciones.append(ruta)
+        else:
+            violaciones.append(ruta)
+    return violaciones
+
+
 def ejecutar_tareas(
     casos: list[dict],
     config: dict,
@@ -481,10 +561,14 @@ def ejecutar_tareas(
         clon = None
         try:
             clon = preparar(base_clones / f"{caso['id']}_{stamp}")
-            estado_pre_despacho = ""
+            rutas_cierre = set(archivo_despachos.rutas_cierre_relativas(clon))
+            huellas_hook: dict[str, object] | None = None
             if hook_clon is not None:
                 hook_clon(clon, caso)
-                estado_pre_despacho = git_status_fn(clon)
+                rutas_hook = _rutas_git_status(git_status_fn(clon)) - rutas_cierre
+                huellas_hook = {
+                    ruta: _huella_ruta_clon(clon, ruta) for ruta in sorted(rutas_hook)
+                }
             try:
                 despacho = despachar(clon, caso["rol_esperado"], caso["consulta"], timeout_s)
             except Exception as exc:  # noqa: BLE001  un despacho roto no tumba la corrida
@@ -498,9 +582,8 @@ def ejecutar_tareas(
                 imprimir(_linea_tarea(resultado))
                 continue
             alcance = git_status_fn(clon)
-            alcance_sucio = (
-                alcance != estado_pre_despacho if hook_clon is not None else bool(alcance)
-            )
+            violaciones = _violaciones_alcance(clon, alcance, rutas_cierre, huellas_hook)
+            alcance_sucio = bool(violaciones)
             costo_agente = float(despacho.get("costo_usd") or 0.0)
             acumulado += costo_agente
             resultado = _resultado_base(
@@ -525,10 +608,11 @@ def ejecutar_tareas(
                     justificacion="El despacho termino con rc distinto de 0; no pasa al juez.",
                 )
             elif alcance_sucio:
+                detalle_rutas = ", ".join(violaciones)
                 resultado.update(
                     estado="alcance_violado",
                     puntaje=0.0,
-                    justificacion=f"El agente modifico archivos en el clon: {alcance[:300]}",
+                    justificacion=f"El agente modifico archivos en el clon: {detalle_rutas}"[:300],
                 )
             elif not (despacho.get("texto") or "").strip():
                 resultado.update(

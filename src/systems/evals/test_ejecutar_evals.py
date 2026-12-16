@@ -752,3 +752,144 @@ def test_hook_clon_modifica_sin_disparar_alcance_violado(tmp_path):
     assert res["casos"][0]["estado"] == "ok"
     assert res["casos"][0]["puntaje"] == pytest.approx(9.0)
 
+
+# --- Alcance por archivo: cierre automatico, hook_clon y violaciones (36m) ---
+
+
+def test_cierre_automatico_ignorado_sin_hook(tmp_path):
+    from src.core import archivo_despachos
+
+    rutas_cierre = archivo_despachos.rutas_cierre_relativas()
+    assert rutas_cierre == (
+        archivo_despachos.RUTA_ARCHIVO_REL,
+        archivo_despachos.RUTA_CHANGELOG_REL,
+    )
+    salida_cierre = "\n".join(f" M {r}" for r in rutas_cierre)
+    deps = _deps(tmp_path, alcance=salida_cierre, costos=[0.001])
+    res = _correr(tmp_path, deps, casos=_casos(1))
+    assert res["casos"][0]["estado"] == "ok"
+    assert deps[0]["juzgar"] == ["T01"]
+
+
+def test_cierre_automatico_ignorado_con_hook(tmp_path):
+    from src.core import archivo_despachos
+
+    cfg = {**CONFIG, "juez": "agy", "muestra_calibracion": 0.0}
+    raiz = tmp_path / "principal"
+    raiz.mkdir()
+    rutas_cierre = archivo_despachos.rutas_cierre_relativas()
+    skill_rel = "src/skills/programador/SKILL.md"
+    estado_clones: dict[Path, list[str]] = {}
+
+    def preparar(destino):
+        d = Path(destino)
+        d.mkdir(parents=True, exist_ok=True)
+        estado_clones[d] = []
+        return d
+
+    def hook(clon, _caso):
+        destino = Path(clon) / skill_rel
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_text("skill propuesto", encoding="utf-8")
+        estado_clones[Path(clon)].append(f" M {skill_rel}")
+
+    def despachar(clon, _rol, _consulta, _timeout):
+        # El cierre automatico escribe sus dos archivos dentro del clon durante el despacho.
+        for rel in rutas_cierre:
+            p = Path(clon) / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("actualizado por cierre", encoding="utf-8")
+            estado_clones[Path(clon)].append(f" M {rel}")
+        return {"rc": 0, "estado": "ok", "texto": "ok", "costo_usd": 0.001, "duracion_s": 1.0}
+
+    def git_status(ruta):
+        if Path(ruta) == raiz:
+            return ""
+        return "\n".join(estado_clones.get(Path(ruta), []))
+
+    res = runner.ejecutar_tareas(
+        _casos(1),
+        cfg,
+        despachar=despachar,
+        juzgar_agy=lambda *a, **k: {
+            "estado": "ok",
+            "puntaje": 9.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "ok",
+            "costo_usd": 0.0,
+        },
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        hook_clon=hook,
+        git_status_fn=git_status,
+        raiz=raiz,
+        dir_clones=tmp_path / "clones",
+        stamp="cierre_hook",
+        imprimir=lambda *_: None,
+    )
+    assert res["casos"][0]["estado"] == "ok"
+    assert res["casos"][0]["puntaje"] == pytest.approx(9.0)
+
+
+def test_hook_skill_inyectado_y_editado_por_agente_es_violacion(tmp_path):
+    cfg = {**CONFIG, "juez": "agy", "muestra_calibracion": 0.0}
+    raiz = tmp_path / "principal"
+    raiz.mkdir()
+    skill_rel = "src/skills/programador/SKILL.md"
+    juzgados = []
+
+    def preparar(destino):
+        d = Path(destino)
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def hook(clon, _caso):
+        destino = Path(clon) / skill_rel
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_text("skill inyectado por hook", encoding="utf-8")
+
+    def despachar(clon, _rol, _consulta, _timeout):
+        # El agente edita el SKILL.md que inyecto el hook: git status reporta la misma ruta,
+        # pero su contenido cambio.
+        (Path(clon) / skill_rel).write_text("skill alterado por agente", encoding="utf-8")
+        return {"rc": 0, "estado": "ok", "texto": "ok", "costo_usd": 0.001, "duracion_s": 1.0}
+
+    def git_status(ruta):
+        if Path(ruta) == raiz:
+            return ""
+        return f" M {skill_rel}" if (Path(ruta) / skill_rel).exists() else ""
+
+    res = runner.ejecutar_tareas(
+        _casos(1),
+        cfg,
+        despachar=despachar,
+        juzgar_agy=lambda *a, **k: juzgados.append(a) or {},
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        hook_clon=hook,
+        git_status_fn=git_status,
+        raiz=raiz,
+        dir_clones=tmp_path / "clones",
+        stamp="hook_edit",
+        imprimir=lambda *_: None,
+    )
+    assert res["casos"][0]["estado"] == "alcance_violado"
+    assert res["casos"][0]["puntaje"] == 0.0
+    assert skill_rel in res["casos"][0]["justificacion"]
+    assert juzgados == []
+
+
+def test_cierre_mas_otro_archivo_modificado_es_violacion(tmp_path):
+    from src.core import archivo_despachos
+
+    rutas_cierre = archivo_despachos.rutas_cierre_relativas()
+    salida = "\n".join([*(f" M {r}" for r in rutas_cierre), " M src/core/delegacion.py"])
+    deps = _deps(tmp_path, alcance=salida, costos=[0.001])
+    res = _correr(tmp_path, deps, casos=_casos(1))
+    assert res["casos"][0]["estado"] == "alcance_violado"
+    assert res["casos"][0]["puntaje"] == 0.0
+    assert "src/core/delegacion.py" in res["casos"][0]["justificacion"]
+    assert "docs/archivo_despachos.md" not in res["casos"][0]["justificacion"]
+    assert deps[0]["juzgar"] == []
+
+

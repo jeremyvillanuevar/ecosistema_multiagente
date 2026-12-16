@@ -42,3 +42,17 @@ Cerrar la prioridad `SKILLOPT (b)` aprobada por Jeremy:
 Todas las pruebas unitarias corrieron con dobles/mocks y `tmp_path`, sin red ni llamadas reales a `agy`/OpenRouter/Cline.
 - `pytest` completo (vía `Start-Process` -> `logs/agy_pytest_36l.txt`).
 - `ruff check .`, `audit_secrets`, `candado_ssot --check`, `gen_registro_roles --check`, `gen_indice_docs --check`, `ejecutar_evals --solo-ruteo` (28/28).
+
+## Ronda 1 (36m)
+
+Corrección del chequeo de alcance en `ejecutar_evals` y de recomendaciones en `SkillOpt proponer` tras los falsos `alcance_violado` observados en la corrida real de 16-dic:
+
+1. **Rutas del cierre automático (`src/core/archivo_despachos.py`):** se definieron las constantes únicas `RUTA_ARCHIVO_REL` (`docs/archivo_despachos.md`) y `RUTA_CHANGELOG_REL` (`shared/ESTADO_PROYECTO.md`) y el helper `rutas_cierre_relativas(raiz)` que lee `config_archivo_despachos.json` (con respaldo a esas constantes).
+2. **Chequeo de alcance por archivo (`src/systems/evals/clon.py`, `src/systems/evals/ejecutar_evals.py`):**
+   - `clon.git_status` usa `git status --porcelain` preservando el prefijo de estado.
+   - `ejecutar_tareas` compara el conjunto de rutas de `git status --porcelain` ignorando las rutas escritas por el cierre automático (`archivo_despachos.rutas_cierre_relativas(clon)`).
+   - Con `hook_clon`, guarda la huella SHA-256 de las rutas modificadas por el hook antes del despacho y las ignora solo si su contenido sigue idéntico después; si el agente edita o revierte el `SKILL.md` inyectado, o toca cualquier otro archivo, sigue marcando `alcance_violado`.
+3. **Recomendación y promedios en `SkillOpt proponer` (`src/systems/skillopt/proponer.py`):**
+   - Los promedios y deltas se calculan únicamente con pares válidos (`estado == "ok"` en `antes` y en `despues`), sin contaminarlos con ceros de fallos o `alcance_violado`.
+   - Si algún caso no tiene `estado == "ok"` en alguna variante, la recomendación es `no concluyente` indicando qué casos fallaron y por qué, y `resumen.md` lo explica explícitamente.
+4. **Pruebas y verificación:** agregadas pruebas con dobles en `src/systems/evals/test_ejecutar_evals.py` y `src/systems/skillopt/test_skillopt.py` para cierre automático ignorado (con y sin hook), edición de `SKILL.md` inyectado, modificación de otro archivo y recomendación `no concluyente`. Verificación completa ejecutada tras los cambios (`pytest` -> `logs/agy_pytest_36m.txt`, `ruff check .`, `audit_secrets`, `candado_ssot --check`, `gen_registro_roles --check`, `gen_indice_docs --check` y `ejecutar_evals --solo-ruteo`).

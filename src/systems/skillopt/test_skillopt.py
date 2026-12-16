@@ -385,3 +385,150 @@ def test_cli_aplicar_sin_aprobado_por_no_aplica_nada(tmp_path):
     prop_dir = Path(res["propuesta_dir"])
     assert aplicar.main(["--propuesta", str(prop_dir)]) == 1
     assert not (prop_dir / "aprobacion.json").exists()
+
+
+def test_proponer_recomendacion_no_concluyente_sin_promediar_ceros(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+
+    def preparar(destino):
+        d = Path(destino)
+        skill = d / "src" / "skills" / "programador" / "SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text(SKILL_ACTUAL_PROG, encoding="utf-8")
+        return d
+
+    # Escenario del incidente: T01 falla en 'despues' (alcance_violado) y T08 falla en 'antes'
+    def despachar(clon, _rol, _consulta, _timeout):
+        nombre = Path(clon).name
+        if "_p0" in nombre or "_a1" in nombre:
+            extra = Path(clon) / "src" / "otra_cosa.py"
+            extra.parent.mkdir(parents=True, exist_ok=True)
+            extra.write_text("tocado por el agente", encoding="utf-8")
+        return {"rc": 0, "estado": "ok", "texto": "respuesta", "costo_usd": 0.001, "duracion_s": 1.0}
+
+    def git_status(ruta):
+        if Path(ruta) == tmp_path:
+            return ""
+        return " M src/otra_cosa.py" if (Path(ruta) / "src" / "otra_cosa.py").exists() else ""
+
+    res = proponer.proponer_mejora(
+        "programador",
+        tope_usd=0.10,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=_casos_prueba(),
+        config_evals={**_config_evals(0.10), "muestra_calibracion": 0.0},
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+        despachar=despachar,
+        juzgar_agy=lambda *a, **k: {
+            "estado": "ok",
+            "puntaje": 9.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "ok",
+            "costo_usd": 0.0,
+        },
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        git_status_fn=git_status,
+        raiz=tmp_path,
+        dir_clones=tmp_path / "clones",
+        imprimir=lambda *_: None,
+    )
+    assert res["recomendacion"].startswith("no concluyente")
+    assert "T01" in res["recomendacion"]
+    assert "T08" in res["recomendacion"]
+    assert "alcance_violado" in res["recomendacion"]
+    assert res["resumen"]["casos_evaluados"] == 0
+    assert res["resumen"]["puntaje_medio_antes"] is None
+    assert res["resumen"]["puntaje_medio_despues"] is None
+    assert res["resumen"]["delta_medio"] is None
+
+    prop_dir = Path(res["propuesta_dir"])
+    resumen_txt = (prop_dir / "resumen.md").read_text(encoding="utf-8")
+    assert "no concluyente" in resumen_txt
+    assert "solo pares válidos" in resumen_txt
+    assert "Casos no concluyentes" in resumen_txt
+    datos_ficha, err_ficha = gen_indice_docs._parsear_ficha(resumen_txt)
+    assert err_ficha is None and datos_ficha is not None
+    assert gen_indice_docs._validar_ficha(datos_ficha, set()) == []
+
+
+def test_proponer_promedia_solo_pares_validos_si_hay_un_caso_no_concluyente(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+
+    def preparar(destino):
+        d = Path(destino)
+        skill = d / "src" / "skills" / "programador" / "SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text(SKILL_ACTUAL_PROG, encoding="utf-8")
+        return d
+
+    def despachar(clon, rol, _consulta, _timeout):
+        contenido = (Path(clon) / "src" / "skills" / rol / "SKILL.md").read_text(encoding="utf-8")
+        es_propuesto = "Citar archivos y lineas exactas" in contenido
+        if "_p1" in Path(clon).name:
+            extra = Path(clon) / "src" / "extra.py"
+            extra.parent.mkdir(parents=True, exist_ok=True)
+            extra.write_text("tocado por el agente", encoding="utf-8")
+        return {
+            "rc": 0,
+            "estado": "ok",
+            "texto": "mejorada" if es_propuesto else "base",
+            "costo_usd": 0.001,
+            "duracion_s": 1.0,
+        }
+
+    def git_status(ruta):
+        # T08 despues viola alcance; T01 pasa en ambas variantes
+        if Path(ruta) == tmp_path:
+            return ""
+        return " M src/extra.py" if (Path(ruta) / "src" / "extra.py").exists() else ""
+
+    def juzgar_agy(caso, respuesta, *, modelo, max_caracteres):
+        if caso["id"] == "T08":
+            # T08 antes saca 10.0; no debe entrar al promedio porque T08 despues fallo
+            return {
+                "estado": "ok",
+                "puntaje": 10.0,
+                "cumple_criterios": [True, True],
+                "justificacion": "ok",
+                "costo_usd": 0.0,
+            }
+        return {
+            "estado": "ok",
+            "puntaje": 9.0 if respuesta == "mejorada" else 6.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "ok",
+            "costo_usd": 0.0,
+        }
+
+    res = proponer.proponer_mejora(
+        "programador",
+        tope_usd=0.10,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=_casos_prueba(),
+        config_evals={**_config_evals(0.10), "muestra_calibracion": 0.0},
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+        despachar=despachar,
+        juzgar_agy=juzgar_agy,
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        git_status_fn=git_status,
+        raiz=tmp_path,
+        dir_clones=tmp_path / "clones",
+        imprimir=lambda *_: None,
+    )
+    assert res["recomendacion"].startswith("no concluyente")
+    assert "T08" in res["recomendacion"]
+    assert "T01" not in res["recomendacion"]
+    # Promedio solo con el par valido (T01: 6.0 -> 9.0), excluyendo T08 (10.0 -> 0.0)
+    assert res["resumen"]["casos_evaluados"] == 1
+    assert res["resumen"]["puntaje_medio_antes"] == 6.0
+    assert res["resumen"]["puntaje_medio_despues"] == 9.0
+    assert res["resumen"]["delta_medio"] == 3.0
+
