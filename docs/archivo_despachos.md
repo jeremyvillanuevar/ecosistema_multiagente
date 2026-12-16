@@ -111,3 +111,9 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 - 2026-12-15 21:59 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.021694 · tokens 3881073/17492 · [omitido: contenido genealogico] <!-- clave=618cfa5737d1d873edf57fc3ed55100357b043ef986e4efebe26e14292031a84 costo=0.021693605 -->
 - 2026-12-15 22:14 (Lima) · documentador · @preset/ejecutor-cohere-fp8 · US$0.000323 · tokens 12614/628 · [omitido: contenido genealogico] <!-- clave=b89904219891aa73340a0c69bf3a2b42693360cdadf033cc71f001f9567c4dd3 costo=0.000322660 -->
 - 2026-12-15 22:21 (Lima) · investigador-ia · @preset/ejecutor-cohere-fp8 · US$0.008636 · tokens 1002932/10422 · [omitido: contenido genealogico] <!-- clave=174e26dc5f22117642284629161b37d6d41830009817baf1e683cf588aaa6f67 costo=0.008635770 -->
+- 2026-12-15 22:44 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.013789 · tokens 1527000/15167 · Submission recorded (verified): Auditoría de los perfiles de Cline y del SSOT de modelos por rol, con evidencia leída de la configuración real y del ledger (no de la documentación). QUÉ REVISÉ (evide… <!-- clave=0adc0361e476c10b42812e7be9398fbb65890c221a28cb872eaa1b35588a2ba0 costo=0.013789000 -->
+
+<a id="s2-31"></a>
+## S2.31 Llaves de OpenRouter por propósito (NAYF-15)
+
+- 2026-12-15 22:50 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.060408 · tokens no registrados · no registrado <!-- clave=dd9aae2bafd772a0959f4bba71da629f2eaebcb65fdce611dc828cabe44880ac costo=0.060408045 -->

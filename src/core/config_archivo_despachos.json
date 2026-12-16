@@ -1,6 +1,6 @@
 {
   "_comentario": "Version vigente del changelog a la que el cierre de cada despacho agrega su linea. El cierre de cada encargo actualiza este valor al abrir el siguiente (ver .cline/rules/flujo_autonomo.md, paso de cierre). Debe ser una entrada S2.x existente en shared/ESTADO_PROYECTO.md.",
-  "version_vigente": "S2.30",
+  "version_vigente": "S2.31",
 
   "archivo": "docs/archivo_despachos.md",
   "changelog": "shared/ESTADO_PROYECTO.md"

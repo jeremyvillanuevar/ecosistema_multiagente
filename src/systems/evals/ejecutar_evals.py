@@ -21,6 +21,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from src.core import llaves_proposito
 from src.core.consola import habilitar_utf8
 from src.core.delegacion import (
     buscar_evento_done,
@@ -83,11 +84,19 @@ def _leer_cierre(ruta_salida: Path) -> dict | None:
         return None
 
 
-def comando_despacho(python: str, rol: str, consulta: str, timeout_s: int, espera_s: int) -> list[str]:
+def comando_despacho(
+    python: str,
+    rol: str,
+    consulta: str,
+    timeout_s: int,
+    espera_s: int,
+    proposito: str = llaves_proposito.PROPOSITO_PRUEBAS_JUEZ,
+) -> list[str]:
     """Comando real del despacho: `--detach` (escribe `logs/deleg_<tag>.out.json`) y `--force`.
 
     `--force` salta la idempotencia (el banco mide cada caso, no lo omite). El entorno del
-    hijo es `env_limpio()`: sin `ECOSISTEMA_DELEGATION_DEPTH` (nunca se fija).
+    hijo es `env_limpio(proposito=...)`: sin `ECOSISTEMA_DELEGATION_DEPTH` (nunca se fija) y con
+    el proposito de llave de PRUEBAS (S2.31), que el despacho y sus nietos heredan.
     """
     return [
         python,
@@ -100,6 +109,8 @@ def comando_despacho(python: str, rol: str, consulta: str, timeout_s: int, esper
         "--timeout",
         str(timeout_s),
         "--force",
+        "--proposito",
+        proposito,
         "--detach",
         "--espera",
         str(espera_s),
@@ -208,7 +219,7 @@ def despachar_en_clon(
             encoding="utf-8",
             errors="replace",
             timeout=espera_s + 120,
-            env=clon_mod.env_limpio(),
+            env=clon_mod.env_limpio(proposito=llaves_proposito.PROPOSITO_PRUEBAS_JUEZ),
             check=False,
         )
         rc_lanzamiento = proc.returncode
@@ -302,7 +313,7 @@ def _linea_tarea(resultado: dict) -> str:
 
 
 def _api_key_vigente(api_key: str | None) -> str:
-    """Clave del juez: la inyectada o la del entorno/.env (nunca se imprime)."""
+    """Clave del juez: la inyectada o la del archivo de llaves de pruebas-juez (nunca se imprime)."""
     if api_key:
         return api_key
     try:

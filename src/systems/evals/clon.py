@@ -14,6 +14,8 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from src.core import llaves_proposito
+
 RAIZ_PRINCIPAL = Path(__file__).resolve().parents[3]
 _SUFIJOS_EXCLUIR = (".venv", ".venv/", "logs/", "__pycache__/", ".pytest_cache/", ".ruff_cache/")
 _VARS_DELEGACION = (
@@ -45,11 +47,18 @@ def sh(cmd: list[str], *, cwd=None, timeout: int = 600, env: dict | None = None)
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
-def env_limpio(base: dict | None = None) -> dict:
-    """Entorno del hijo sin las variables de delegacion (nunca se fija DEPTH) y con UTF-8 forzado."""
+def env_limpio(base: dict | None = None, proposito: str | None = None) -> dict:
+    """Entorno del hijo sin las variables de delegacion (nunca se fija DEPTH) y con UTF-8 forzado.
+
+    `proposito` (S2.31) marca `ECOSISTEMA_PROPOSITO_LLAVE` para que el despacho del caso y sus
+    nietos (`cline-cli`) usen la MISMA llave por proposito: el banco de evaluacion pasa
+    `pruebas-juez`. Sin `proposito` el entorno queda como siempre.
+    """
     entorno = dict(os.environ if base is None else base)
     for var in _VARS_DELEGACION:
         entorno.pop(var, None)
+    if proposito:
+        entorno[llaves_proposito.ENV_PROPOSITO] = proposito
     entorno["PYTHONUTF8"] = "1"
     entorno["PYTHONIOENCODING"] = "utf-8"
     return entorno

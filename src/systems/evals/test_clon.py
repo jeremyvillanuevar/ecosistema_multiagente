@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from src.core import llaves_proposito
 from src.systems.evals import clon as clon_mod
 from src.systems.evals import ejecutar_evals as runner
 
@@ -84,7 +85,33 @@ def test_env_limpio_quita_variables_de_delegacion():
     assert entorno["PYTHONUTF8"] == "1"
 
 
-def test_despachar_en_clon_lee_texto_costo_y_cierre(tmp_path):
+def test_env_limpio_marca_el_proposito_de_llave():
+    entorno = clon_mod.env_limpio({"OTRA": "z"}, proposito=llaves_proposito.PROPOSITO_PRUEBAS_JUEZ)
+    assert entorno[llaves_proposito.ENV_PROPOSITO] == llaves_proposito.PROPOSITO_PRUEBAS_JUEZ
+    assert entorno["OTRA"] == "z"
+
+
+def test_env_limpio_sin_proposito_no_marca_nada():
+    entorno = clon_mod.env_limpio({"OTRA": "z"})
+    assert llaves_proposito.ENV_PROPOSITO not in entorno
+
+
+def test_despachar_en_clon_propaga_el_proposito_de_pruebas(tmp_path):
+    clon = tmp_path / "clon"
+    clon.mkdir()
+    capturado = {}
+
+    def ejecutar(cmd, **kwargs):
+        capturado["cmd"] = cmd
+        capturado["env"] = kwargs.get("env")
+        return subprocess.CompletedProcess(args=cmd, returncode=1, stdout="", stderr="")
+
+    runner.despachar_en_clon(clon, "programador", "consulta", 5, ejecutar=ejecutar, espera_s=1)
+
+    assert capturado["env"][llaves_proposito.ENV_PROPOSITO] == llaves_proposito.PROPOSITO_PRUEBAS_JUEZ
+    indice = capturado["cmd"].index("--proposito")
+    assert capturado["cmd"][indice + 1] == llaves_proposito.PROPOSITO_PRUEBAS_JUEZ
+
     clon = tmp_path / "clon"
     logs = clon / "logs"
     logs.mkdir(parents=True)

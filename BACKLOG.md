@@ -37,6 +37,7 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 | S2.29b | CI en verde (guardia de la base real determinista en CI) y archivo automático de despachos por versión con backfill único | **cerrado** | `src/core/archivo_despachos.py` · `docs/archivo_despachos.md` · `docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md` |
 | S2.29c | Lecciones semánticas antes de la purga (un párrafo por versión, tope US$ 0,02, fail-closed, genealogía fuera) y backfill del 6-dic corregido a la etapa anterior (`MVP`) | **cerrado** | `src/core/lecciones_purga.py` · `src/core/retencion_logs.py` (`--solo-lecciones`) · `docs/archivo_despachos.md#mvp` · `docs/bitacora_cline/35c_lecciones_purga.md` |
 | NAYF-20 | Buzón residente de órdenes (Telegram + CLI → despachador): long polling sin webhook, allowlist del chat, respuestas por el bot, autoarranque en el Programador de tareas y runbook | **hecho salvo la prueba de humo de Telegram** (la hace Nexo) | `src/core/buzon_ordenes.py` · `src/core/buzon_telegram.py` · `shared/RUNBOOK_BUZON_ORDENES.md` · `docs/bitacora_cline/36_buzon_ordenes.md` |
+| NAYF-15 | Llaves de OpenRouter por propósito: el banco de evaluación, el juez y las pruebas de modelos en clones desechables no deben gastar la llave del trabajo diario | **cerrado** | `src/core/config_llaves.json` · `src/core/llaves_proposito.py` · `shared/RUNBOOK_LLAVES_POR_PROPOSITO.md` · `docs/bitacora_cline/36g_llaves_por_proposito.md` |
 
 ## Brechas conocidas del circuito
 
@@ -74,6 +75,10 @@ comprobado en el repositorio (no se borran: un backlog vivo que pierde pendiente
 
 ## Cerrado recientemente
 
+- S2.31 · NAYF-15 · llaves de OpenRouter por propósito: `diario` (perfil por defecto, sin cambios)
+  y `pruebas-juez` (perfil por propósito con `--config` y llave solo en el entorno del hijo,
+  fail-closed si falta); el juez y el banco usan la llave de pruebas y FinOps sigue sumando todas
+  las llaves → `shared/RUNBOOK_LLAVES_POR_PROPOSITO.md`
 - NAYF-20 · buzón residente de órdenes (Telegram + CLI → despachador): long polling sin puertos ni
   webhook, allowlist del chat, descarte del backlog, respuestas por el bot y autoarranque en el
   Programador de tareas sin privilegios (falta la prueba de humo de Telegram real, que hace Nexo) →

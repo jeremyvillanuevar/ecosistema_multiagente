@@ -4,12 +4,17 @@ import json
 
 import pytest
 
+from src.core.llaves_proposito import LlavePropositoError
 from src.systems.evals.juez import (
     JuicioInvalido,
     construir_mensajes,
     juzgar,
+    obtener_api_key,
     parsear_juicio,
 )
+
+# Clave de mentira armada por partes (no es un secreto ni dispara el detector del radar).
+CLAVE_FALSA = "clave-" + "falsa-del-juez-0123456789"
 
 CASO = {
     "id": "T01",
@@ -140,3 +145,48 @@ def test_juzgar_recorta_crudo_a_300_caracteres():
     )
     assert resultado["estado"] == "error_juez"
     assert len(resultado["crudo"]) == 300
+
+
+# --- Llave del juez: archivo del proposito pruebas-juez (S2.31) ---
+
+
+def _archivo_de_llaves(tmp_path, monkeypatch, contenido=None):
+    """`%USERPROFILE%` falso con el archivo de llaves del proposito de pruebas."""
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    carpeta = tmp_path / ".cline-keys"
+    carpeta.mkdir()
+    archivo = carpeta / "pruebas-juez.env"
+    archivo.write_text(
+        f"OPENROUTER_API_KEY={CLAVE_FALSA}\n" if contenido is None else contenido,
+        encoding="utf-8",
+    )
+    return archivo
+
+
+def test_obtener_api_key_lee_el_archivo_de_pruebas_juez(tmp_path, monkeypatch):
+    _archivo_de_llaves(tmp_path, monkeypatch)
+    assert obtener_api_key() == CLAVE_FALSA
+
+
+def test_obtener_api_key_ignora_la_del_entorno_y_el_dotenv(tmp_path, monkeypatch):
+    _archivo_de_llaves(tmp_path, monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "otra-" + "llave-falsa-0123456789")
+    assert obtener_api_key() == CLAVE_FALSA
+
+
+def test_obtener_api_key_falla_si_no_hay_archivo(tmp_path, monkeypatch):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "otra-" + "llave-falsa-0123456789")
+    with pytest.raises(LlavePropositoError) as excinfo:
+        obtener_api_key()
+    mensaje = str(excinfo.value)
+    assert "pruebas-juez" in mensaje
+    assert "pruebas-juez.env" in mensaje
+    assert CLAVE_FALSA not in mensaje
+
+
+def test_obtener_api_key_falla_si_el_archivo_esta_vacio(tmp_path, monkeypatch):
+    _archivo_de_llaves(tmp_path, monkeypatch, contenido="")
+    with pytest.raises(LlavePropositoError):
+        obtener_api_key()
+
