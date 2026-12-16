@@ -5,8 +5,14 @@
     "intervalo_vigilancia_s": 2,
     "max_iteraciones_por_despacho": 40,
     "por_rol": {
-        "programador": {"tope_usd": 0.12, "max_iteraciones": 120},
+        "despachador": {"tope_usd": 0.05, "max_iteraciones": 60},
         "arquitecto-ecosistema": {"tope_usd": 0.08, "max_iteraciones": 100},
+        "programador": {"tope_usd": 0.12, "max_iteraciones": 120},
+        "documentador": {"tope_usd": 0.05, "max_iteraciones": 60},
+        "investigador-ia": {"tope_usd": 0.05, "max_iteraciones": 60},
+        "control-costos": {"tope_usd": 0.05, "max_iteraciones": 60},
+        "consulta-genealogia": {"tope_usd": 0.05, "max_iteraciones": 60},
+        "asistente-escritorio": {"tope_usd": 0.05, "max_iteraciones": 60},
         "_otros": {"tope_usd": 0.05, "max_iteraciones": 60}
     }
 }
