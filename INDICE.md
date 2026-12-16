@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 68 documentos con ficha, 32 excluidos de la ficha.
+Total: 69 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -56,6 +56,7 @@ Total: 68 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/36g_llaves_por_proposito.md](docs/bitacora_cline/36g_llaves_por_proposito.md) | Encargo 36g (S2.31) — llaves de OpenRouter por proposito | Llaves de OpenRouter por proposito (diario y pruebas-juez): perfil de Cline por proposito, variable heredable, fail-closed sin llave, juez y evals con la llave de pruebas; FinOps suma todas. |
 | [docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md](docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md) | Encargo 36i (S2.32) — buzón: fallback al arquitecto | El buzón despacha al arquitecto cuando el enrutador empata, responde con el texto completo del hijo partido en mensajes de 3900 y deja de lanzar asistente-escritorio. |
 | [docs/bitacora_cline/36l_skillopt.md](docs/bitacora_cline/36l_skillopt.md) | Encargo 36l (S2.33) — SkillOpt y lecciones revisadas | Registro de lecciones revisadas en JSONL, ciclo SkillOpt (proponer, evaluar en clones, aplicar con aprobacion Jeremy/Nexo) y juez agy seleccionable con fallback y calibracion Haiku. |
+| [docs/bitacora_cline/36p_f1_mismatch_aviso.md](docs/bitacora_cline/36p_f1_mismatch_aviso.md) | Encargo 36p (S2.34) — F1, aviso MISMATCH por Telegram | Aviso fail-soft a Telegram ante procedencia_rechazada (sin secretos ni genealogia), corte en via sincrona y monitor compacto, aislamiento de logs en pytest y evidencia de pruebas. |
 
 ### auditoria
 
