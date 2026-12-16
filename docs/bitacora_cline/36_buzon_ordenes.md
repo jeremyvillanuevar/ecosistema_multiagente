@@ -265,5 +265,33 @@ sin llamadas a Telegram). Los topes del buzón siguen en US$ 0,05 por orden y US
 4. **Decidir si el bot debe atender grupos**: hoy la allowlist es un único chat privado; `/rol@<bot>` ya
    se acepta, pero un chat de grupo exigiría otra allowlist.
 
+## Cierre de S2.30 — relanzamientos y verificación final (encargo 36e)
+
+- **Raíz `4e432bbaf93f`** (arquitecto, 09:58 Lima): cortada en **101 iteraciones** por el tope del rol,
+  con **US$ 0,0451**. Cerró la parte 1 y dejó los pendientes que asumió 36c.
+- **Relanzamiento `c5a4c63fd826`** (arquitecto, 15:26 Lima): **abortado por timeout** de 2 400 s y
+  **US$ 0,0059**; no produjo código. El `pytest` que había lanzado quedó colgado ~5 h (la laptop estuvo
+  suspendida) y terminó con un **ERROR de teardown** de la guardia de `conftest`, porque esa misma raíz
+  escribió en `shared/db/ecosistema.db` y en `docs/archivo_despachos.md` a las 15:26 mientras la prueba
+  corría. **No es un fallo de las pruebas**: es una carrera entre el cierre y la guardia.
+- **Raíz 36e (esta)**: no relanza `pytest` completo ni despacha hijos; comprueba el archivo de
+  despachos (la línea del 36b de las 09:44 queda bajo `S2.30`), escribe este cierre, hace commit y sube.
+
+### Verificación completa (Nexo, 15-dic-2026 21:40 Lima, árbol actual y sin agentes en paralelo)
+
+| Compuerta | Resultado |
+| :--- | :--- |
+| `pytest` | **751 passed, 1 skipped** |
+| `ruff` | limpio |
+| `audit_secrets` | 0 |
+| `candado_ssot --check` | OK |
+| `gen_registro_roles --check` | OK |
+| `gen_indice_docs --check` | OK |
+| Ruteo semántico | **28/28** |
+
+**Lección para el circuito:** no lanzar el `pytest` completo desde una raíz que todavía va a escribir en
+`shared/db/ecosistema.db` o en `docs/archivo_despachos.md`; el cierre automático compite con la guardia de
+`conftest` y produce un ERROR de teardown que no dice nada sobre la calidad del código.
+
 
 
