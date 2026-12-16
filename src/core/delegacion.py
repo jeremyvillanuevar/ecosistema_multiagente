@@ -468,10 +468,15 @@ def _main(argv=None):
     # Procedencia rechazada (H-7): fallo duro con codigo propio, ANTES del rc del hijo (un
     # MISMATCH con rc 0 devolvia 0 y se presentaba como exito).
     cierre = resultado.get("cierre") or {}
-    if cierre.get("estado") == "procedencia_rechazada":
+    if (
+        cierre.get("estado") == "procedencia_rechazada"
+        or resultado.get("estado") == "procedencia_rechazada"
+    ):
         print(
             "AVISO: procedencia rechazada "
-            f"(rol={cierre.get('agent_id')}, clave={cierre.get('clave')}): {cierre.get('procedencia')}",
+            f"(rol={cierre.get('agent_id') or resultado.get('agent_id')}, "
+            f"clave={cierre.get('clave') or resultado.get('clave')}): "
+            f"{cierre.get('procedencia') or 'MISMATCH'}",
             file=sys.stderr,
         )
         return RC_PROCEDENCIA_RECHAZADA

@@ -93,6 +93,7 @@ ESTADOS_FALLIDOS = ("fallido", "procedencia_rechazada")
 
 # Respuesta de una orden fallida cuando el monitor no trae ningun texto de causa.
 RESPUESTA_FALLIDO = "Despacho fallido."
+RESPUESTA_PROCEDENCIA_RECHAZADA = "Despacho rechazado por procedencia de modelo."
 
 # Respuesta de una orden de genealogia: NADA del contenido sale de la maquina.
 RESPUESTA_GENEALOGIA = "cerrado, ver localmente"
@@ -415,13 +416,16 @@ def _respuesta_fallo(rol, monitor, config) -> str:
     """Respuesta de una orden cuyo despacho FALLO: la causa REAL, redactada y truncada.
 
     La causa la escribe el monitor (`respuesta` = texto final del hijo, p. ej. el rechazo del
-    proveedor; `motivo` como respaldo). Sin texto de causa se devuelve `RESPUESTA_FALLIDO`: una orden
-    fallida NUNCA se reporta como "sigue en curso". Para el rol de genealogia no se copia texto del
-    hijo (misma regla que `_respuesta_orden`).
+    proveedor; `motivo` como respaldo). Sin texto de causa se devuelve `RESPUESTA_FALLIDO` (o
+    `RESPUESTA_PROCEDENCIA_RECHAZADA` si fue `procedencia_rechazada`): una orden fallida NUNCA se
+    reporta como "sigue en curso". Para el rol de genealogia no se copia texto del hijo (misma
+    regla que `_respuesta_orden`).
     """
     if rol == ROL_SIN_CONTENIDO:
         return RESPUESTA_FALLIDO
     causa = monitor.get("respuesta") or monitor.get("motivo") or ""
+    if not causa and monitor.get("estado") == "procedencia_rechazada":
+        return RESPUESTA_PROCEDENCIA_RECHAZADA
     return _texto_respuesta(causa, config["max_largo_respuesta_guardada"]) or RESPUESTA_FALLIDO
 
 
@@ -460,12 +464,21 @@ def _esperar_orden(salida, clave, resultado, config, monitorear) -> dict:
             intervalo=config["intervalo_monitor_s"],
             clave=clave,
         )
-    completado = bool(resultado.get("completado"))
+    cierre_estado = (resultado.get("cierre") or {}).get("estado")
+    estado = resultado.get("estado") or cierre_estado
+    completado = bool(resultado.get("completado")) and estado != "procedencia_rechazada"
+    if not estado:
+        estado = "completado" if completado else "en_curso"
+    respuesta = (
+        ""
+        if estado == "procedencia_rechazada"
+        else (resultado.get("respuesta") or resultado.get("stdout") or "")
+    )
     return {
         "completado": completado,
-        "estado": resultado.get("estado") or ("completado" if completado else "en_curso"),
+        "estado": estado,
         "costo_usd": float(resultado.get("costo_usd") or 0.0),
-        "respuesta": resultado.get("respuesta") or resultado.get("stdout") or "",
+        "respuesta": respuesta,
     }
 
 
@@ -599,7 +612,7 @@ def _procesar_orden(
     salida = resultado.get("salida")
     monitor = _esperar_orden(salida, resultado.get("clave"), resultado, config, monitorear)
     costo = float(monitor.get("costo_usd") or 0.0)
-    if monitor.get("completado"):
+    if monitor.get("completado") and str(monitor.get("estado") or "") != "procedencia_rechazada":
         texto = _texto_completo(salida or monitor.get("salida"), monitor)
         return buzon_cola.cerrar(
             orden_id,

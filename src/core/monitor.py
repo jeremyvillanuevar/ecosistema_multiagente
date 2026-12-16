@@ -339,7 +339,12 @@ def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, 
         "procedencia": cierre.get("procedencia"),
     }
     # Encargo 32: el hijo ya cerro (done o cierre escrito) => la linea trae su texto final.
-    if resultado.get("evento") is not None or resultado.get("cierre") is not None:
+    # S2.34 (F1): si la procedencia fue rechazada (MISMATCH / ROL_DESCONOCIDO), jamas se entrega
+    # el texto del hijo como respuesta valida.
+    if (
+        (resultado.get("evento") is not None or resultado.get("cierre") is not None)
+        and resultado.get("estado") != "procedencia_rechazada"
+    ):
         respuesta = _respuesta_final(ruta_salida)
         if respuesta:
             resumen["respuesta"] = respuesta

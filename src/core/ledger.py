@@ -168,6 +168,7 @@ def registrar_alerta_procedencia(cierre) -> Path | None:
             "provider_cline": cierre.get("provider_cline"),
             "costo_usd": cierre.get("costo_usd", cierre.get("totalCost")),
             "verificado": False,
+            "aviso_telegram": cierre.get("aviso_telegram") or "desactivado",
         }
         with open(ruta, "a", encoding="utf-8") as f:
             f.write(json.dumps(registro, ensure_ascii=False) + "\n")

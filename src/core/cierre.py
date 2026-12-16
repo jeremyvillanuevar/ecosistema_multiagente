@@ -17,11 +17,14 @@ fail-soft y sin cambiar el contenido del `deleg_<tag>.cierre.json`.
 
 from __future__ import annotations
 
+import html
 import json
+import os
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from src.core import archivo_despachos, finops_agentes, presupuesto
+from src.core import archivo_despachos, buzon_telegram, finops_agentes, presupuesto
 from src.core.eventos import (
     _extras_de_tope,
     _ruta_hermana,
@@ -39,6 +42,100 @@ from src.core.ledger import anotar_despacho, registrar_alerta_procedencia
 from src.core.logging_config import get_logger
 
 logger = get_logger("Delegacion")
+
+ENV_AVISO_MISMATCH = "ECOSISTEMA_AVISO_MISMATCH"
+_VALORES_DESACTIVADO = ("0", "false", "no", "off")
+ZONA_LIMA = timezone(timedelta(hours=-5))
+
+
+def aviso_mismatch_habilitado() -> bool:
+    """True salvo que `ECOSISTEMA_AVISO_MISMATCH` apague el aviso (`0`/`false`/`no`/`off`)."""
+    valor = (os.environ.get(ENV_AVISO_MISMATCH) or "").strip().lower()
+    return valor not in _VALORES_DESACTIVADO
+
+
+def _hora_lima(ahora=None) -> str:
+    """`AAAA-MM-DD HH:MM (Lima)` para el aviso corto."""
+    if ahora is None:
+        momento = datetime.now(ZONA_LIMA)
+    elif isinstance(ahora, datetime):
+        momento = ahora if ahora.tzinfo is not None else ahora.replace(tzinfo=ZONA_LIMA)
+        momento = momento.astimezone(ZONA_LIMA)
+    else:
+        momento = datetime.fromtimestamp(float(ahora), ZONA_LIMA)
+    return momento.strftime("%Y-%m-%d %H:%M") + " (Lima)"
+
+
+def _costo_texto(cierre) -> str:
+    """Formatea `US$X.XXXXXX` si el costo es numerico; si no, `no conocido`."""
+    valor = cierre.get("costo_usd")
+    if valor is None:
+        valor = cierre.get("totalCost")
+    if isinstance(valor, bool) or valor is None:
+        return "no conocido"
+    try:
+        return f"US${float(valor):.6f}"
+    except (TypeError, ValueError):
+        return "no conocido"
+
+
+def formatear_aviso_procedencia(cierre, ahora=None) -> str:
+    """Aviso corto para Telegram ante `procedencia_rechazada` (sin secretos ni genealogia).
+
+    Solo incluye metadatos operativos: rol, veredicto, modelo declarado, modelo real (con
+    provider si existe), costo si se conoce, clave corta del despacho y hora de Lima. Jamas
+    incluye la tarea ni la respuesta del hijo.
+    """
+    datos = cierre or {}
+    rol = html.escape(str(datos.get("agent_id") or "desconocido"), quote=False)
+    veredicto = html.escape(str(datos.get("procedencia") or "MISMATCH"), quote=False)
+    declarado = html.escape(str(datos.get("modelo_declarado") or "no registrado"), quote=False)
+    real = html.escape(str(datos.get("modelo_cline") or "no registrado"), quote=False)
+    provider = str(datos.get("provider_cline") or "").strip()
+    real_con_prov = f"{real} ({html.escape(provider, quote=False)})" if provider else real
+    clave_corta = html.escape(str(datos.get("clave") or "")[:12] or "sin-clave", quote=False)
+    return (
+        f"ALERTA {veredicto} DE MODELO (procedencia_rechazada)\n"
+        f"Rol: {rol}\n"
+        f"Declarado: {declarado}\n"
+        f"Real: {real_con_prov}\n"
+        f"Costo: {_costo_texto(datos)}\n"
+        f"Despacho: {clave_corta}\n"
+        f"Hora Lima: {_hora_lima(ahora)}"
+    )
+
+
+def notificar_procedencia_rechazada(cierre, enviar_fn=None, ahora=None) -> str:
+    """Envia aviso corto por Telegram si hay rechazo de procedencia. Fail-soft.
+
+    Devuelve `"enviado"`, `"fallido"` o `"desactivado"`. Nunca lanza ni tumba el cierre.
+    """
+    if not aviso_mismatch_habilitado():
+        return "desactivado"
+    datos = cierre or {}
+    rol = datos.get("agent_id")
+    clave_corta = str(datos.get("clave") or "")[:12]
+    try:
+        mensaje = formatear_aviso_procedencia(datos, ahora=ahora)
+        if enviar_fn is None and not (
+            buzon_telegram.configurado() and buzon_telegram.chat_configurado()
+        ):
+            logger.warning(
+                "Aviso Telegram por procedencia rechazada no enviado: falta configuracion "
+                f"(rol={rol}, clave={clave_corta})"
+            )
+            return "fallido"
+        if buzon_telegram.enviar(mensaje, enviar_fn=enviar_fn):
+            return "enviado"
+        logger.warning(
+            f"Aviso Telegram por procedencia rechazada fallido (rol={rol}, clave={clave_corta})"
+        )
+        return "fallido"
+    except Exception as exc:  # noqa: BLE001 - fail-soft: un fallo de aviso nunca tumba el cierre
+        logger.warning(
+            f"Fallo inesperado en aviso Telegram de procedencia ({type(exc).__name__})"
+        )
+        return "fallido"
 
 
 def _archivar_en_archivo(cierre, ruta_salida):
@@ -192,7 +289,9 @@ def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
     return cierre
 
 
-def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj=None):
+def cerrar_despacho(
+    ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj=None, enviar_fn=None
+):
     """Cierra el ciclo de un despacho en segundo plano (N4), valida la procedencia (H4) y
     registra las metricas de uso/costo en el ledger.
 
@@ -270,6 +369,7 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
         **metricas,
         **extras_tope,
     }
+    aviso_telegram = None
     if proc.veredicto in ("MISMATCH", "ROL_DESCONOCIDO"):
         estado = "procedencia_rechazada"
         verificado = False
@@ -281,15 +381,16 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
             meta["clave"], Path(meta["panel"]), estado=estado,
             extra={**procedencia, "verificado": False},
         )
-        registrar_alerta_procedencia(
-            {
-                "estado": estado,
-                "agent_id": meta["agent_id"],
-                "clave": meta["clave"],
-                **procedencia,
-                "verificado": False,
-            }
-        )
+        alerta = {
+            "estado": estado,
+            "agent_id": meta["agent_id"],
+            "clave": meta["clave"],
+            **procedencia,
+            "verificado": False,
+        }
+        aviso_telegram = notificar_procedencia_rechazada(alerta, enviar_fn=enviar_fn)
+        alerta["aviso_telegram"] = aviso_telegram
+        registrar_alerta_procedencia(alerta)
     elif proc.veredicto == "UNKNOWN" and exito:
         # Exito del hijo SIN fuente de modelo: se anota (idempotencia) pero NUNCA como MATCH.
         estado = "completado_no_verificado"
@@ -326,6 +427,8 @@ def cerrar_despacho(ruta_salida, returncode=None, gracia=5.0, dormir=None, reloj
         "verificado": verificado,
         **metricas,
     }
+    if aviso_telegram is not None:
+        cierre["aviso_telegram"] = aviso_telegram
     _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
     _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md

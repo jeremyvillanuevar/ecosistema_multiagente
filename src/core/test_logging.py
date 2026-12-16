@@ -124,3 +124,24 @@ def test_aviso_rotacion_habilitado_solo_con_la_variable(monkeypatch):
         assert logging_config.aviso_rotacion_habilitado() is True
     monkeypatch.setenv("ECOSISTEMA_LOG_AVISO_ROTACION", "0")
     assert logging_config.aviso_rotacion_habilitado() is False
+
+
+def test_pytest_aisla_el_log_real_y_ruta_log_respeta_env(tmp_path, monkeypatch):
+    log_real = (Path(__file__).resolve().parents[2] / "logs" / "ecosistema.log").resolve()
+    assert logging_config.ruta_log().resolve() != log_real
+    assert logging_config.LOG_FILE.resolve() != log_real
+
+    destino_env = tmp_path / "custom" / "app.log"
+    monkeypatch.setenv("ECOSISTEMA_LOG_FILE", str(destino_env))
+    assert logging_config.ruta_log() == destino_env
+
+    handler = logging_config.crear_handler_archivo()
+    try:
+        log = _logger_con(handler, "test_aislamiento_log_env")
+        log.info("linea aislada en tmp_path")
+    finally:
+        log.removeHandler(handler)
+        handler.close()
+
+    assert destino_env.exists()
+    assert "linea aislada en tmp_path" in destino_env.read_text(encoding="utf-8")

@@ -61,6 +61,25 @@ def _leer_si_existe(ruta, limite: int = 20000) -> str:
         return ""
 
 
+def _escribir_meta(out_path, *, agent_id, provider, model, clave, panel, pid, tope_usd, flujo, max_iteraciones, sesion=None):
+    """Escribe `deleg_<tag>.meta.json` junto a `out_path` para cerrar el ciclo."""
+    meta = {
+        "agent_id": agent_id,
+        "provider": provider,
+        "model": model,
+        "clave": clave,
+        "panel": str(panel),
+        "pid": pid,
+        "ts": time.time(),
+        "tope_usd": tope_usd,
+        "flujo": flujo,
+        "max_iteraciones": max_iteraciones,
+    }
+    if sesion is not None:
+        meta["sesion"] = sesion
+    _ruta_hermana(out_path, "meta").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
 def _despachar_en_segundo_plano(
     agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, tope_usd=None,
     flujo=None, max_iteraciones=None, env=None, sesion=None, env_vigilante=None,
@@ -111,22 +130,10 @@ def _despachar_en_segundo_plano(
     )
     if clave is not None:
         # Metadatos para cerrar el ciclo AUNQUE el hijo termine despues de la ventana de espera.
-        meta = {
-            "agent_id": agent_id,
-            "provider": provider,
-            "model": model,
-            "clave": clave,
-            "panel": str(panel),
-            "pid": proc.pid,
-            "ts": time.time(),
-            "tope_usd": tope_usd,
-            "flujo": flujo,
-            "max_iteraciones": max_iteraciones,
-        }
-        if sesion is not None:
-            meta["sesion"] = sesion
-        _ruta_hermana(out_path, "meta").write_text(
-            json.dumps(meta, ensure_ascii=False), encoding="utf-8"
+        _escribir_meta(
+            out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
+            panel=panel, pid=proc.pid, tope_usd=tope_usd, flujo=flujo,
+            max_iteraciones=max_iteraciones, sesion=sesion,
         )
     if tope_usd is not None:
         _lanzar_vigilante(
@@ -176,6 +183,7 @@ def _despachar_en_segundo_plano(
     # (el objeto `model` del `run_result` o, en salidas antiguas, de un agent_event) no
     # contradice el modelo declarado. Ver cerrar_despacho.
     cierre = cerrar_despacho(out_path, returncode=rc) if clave is not None else None
+    rechazada = cierre is not None and cierre.get("estado") == "procedencia_rechazada"
     resultado = {
         "cierre": cierre,
         "agent_id": agent_id,
@@ -193,9 +201,11 @@ def _despachar_en_segundo_plano(
         "tope_usd": tope_usd,
         "flujo": flujo,
         "max_iteraciones": max_iteraciones,
-        "stdout": _leer_si_existe(out_path),
+        "stdout": "" if rechazada else _leer_si_existe(out_path),
         "stderr": _leer_si_existe(err_path),
     }
+    if rechazada:
+        resultado["estado"] = "procedencia_rechazada"
     if sesion is not None:
         resultado["sesion"] = sesion
     return resultado
@@ -379,6 +389,7 @@ def lanzar_agente_rol(
     out_path = tmp / "deleg_sync.out.json"
     err_path = tmp / "deleg_sync.err.txt"
     vencido = False
+    cierre = None
     try:
         with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
             proc = subprocess.Popen(
@@ -436,19 +447,30 @@ def lanzar_agente_rol(
             # Hijo interrumpido: NO se anota `completado` en el ledger (un despacho cortado no
             # debe envenenar la idempotencia; el reintento vuelve a ejecutarse).
             pass
-        elif rc != 0:
-            logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | stderr={stderr[:500]}")
-        elif clave is not None:
-            # Idempotencia: SOLO se marca COMPLETADO cuando el despacho tuvo exito.
-            # Un despacho interrumpido no se registra => los reintentos no se omiten.
-            anotar_despacho(clave, panel, extra=extra)
+        else:
+            if rc != 0:
+                logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | stderr={stderr[:500]}")
+            if clave is not None:
+                # S2.34 (F1): la via sincrona valida la procedencia igual que --detach.
+                _escribir_meta(
+                    out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
+                    panel=panel, pid=proc.pid, tope_usd=tope_efectivo, flujo=flujo,
+                    max_iteraciones=limite_iter,
+                )
+                cierre = cerrar_despacho(out_path, returncode=rc, gracia=0.0)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    rechazada = cierre is not None and cierre.get("estado") == "procedencia_rechazada"
+    completado = (
+        not detenido and not detenido_iter and not vencido and rc == 0
+        and (cierre is None or cierre["estado"] in ESTADOS_COMPLETADOS)
+    )
     resultado = {
         "agent_id": agent_id,
         "provider": provider,
         "model": model,
         "returncode": rc,
+        "completado": completado,
         "detenido_por_tope": detenido,
         "detenido_por_iteraciones": detenido_iter,
         "costo_usd": costo,
@@ -457,9 +479,11 @@ def lanzar_agente_rol(
         "max_iteraciones": limite_iter,
         "tope_flujo_usd": tope_flujo,
         "proposito": proposito,
-        "stdout": stdout,
+        "stdout": "" if rechazada else stdout,
         "stderr": stderr,
     }
+    if cierre is not None:
+        resultado["cierre"] = cierre
     if detenido:
         resultado["estado"] = "detenido_por_tope"
     elif detenido_iter:
@@ -467,4 +491,6 @@ def lanzar_agente_rol(
     elif vencido:
         resultado["timeout"] = True
         resultado["estado"] = "detenido_por_timeout"
+    elif rechazada:
+        resultado["estado"] = "procedencia_rechazada"
     return _con_nombre_operativo(resultado, agent_id)
