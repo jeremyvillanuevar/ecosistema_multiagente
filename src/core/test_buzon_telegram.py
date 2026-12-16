@@ -1,0 +1,379 @@
+"""Pruebas herméticas del cliente de Telegram del buzón (encargo 36c, S2.30, parte 2).
+
+Cero red, cero procesos y cero gasto: `get` y `enviar_fn` son DOBLES inyectados, la cola vive en
+`tmp_path` (`ECOSISTEMA_DB_BUZON`) y el archivo de PID también (`ECOSISTEMA_BUZON_PID`). El token y
+el chat son valores FALSOS puestos con `monkeypatch`; ninguna prueba llama a `api.telegram.org`.
+"""
+
+import hashlib
+import logging
+
+import pytest
+
+from src.core import buzon_cola, buzon_ordenes, buzon_telegram
+
+TOKEN_FALSO = "123456:AAH-INVENTADO-para-pruebas-000"  # token FALSO: no existe
+CHAT_AUTORIZADO = "555000111"
+CHAT_AJENO = "999888777"
+
+
+@pytest.fixture(autouse=True)
+def entorno(tmp_path, monkeypatch):
+    """Cola y PID en `tmp_path`; token y chat falsos en el entorno; sin profundidad heredada."""
+    monkeypatch.setenv("ECOSISTEMA_DB_BUZON", str(tmp_path / "buzon_ordenes.db"))
+    monkeypatch.setenv("ECOSISTEMA_BUZON_PID", str(tmp_path / "buzon_ordenes.pid"))
+    monkeypatch.setenv(buzon_telegram.ENV_BOT, TOKEN_FALSO)
+    monkeypatch.setenv(buzon_telegram.ENV_CHAT, CHAT_AUTORIZADO)
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    return tmp_path
+
+
+class RespuestaFalsa:
+    """Doble mínimo de `requests.Response` (lo que usa `obtener_updates`)."""
+
+    def __init__(self, datos, estado=200):
+        self._datos = datos
+        self.status_code = estado
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            error = RuntimeError(f"HTTP {self.status_code} for url: http://x/bot{TOKEN_FALSO}/y")
+            error.response = self
+            raise error
+
+    def json(self):
+        return self._datos
+
+
+class GetFalso:
+    """Doble de `requests.get`: guarda las llamadas y devuelve lo que diga la prueba."""
+
+    def __init__(self, datos=None, error=None, estado=200):
+        self.llamadas = []
+        self.datos = datos if datos is not None else {"ok": True, "result": []}
+        self.error = error
+        self.estado = estado
+
+    def __call__(self, url, params=None, timeout=None):
+        self.llamadas.append({"url": url, "params": dict(params or {}), "timeout": timeout})
+        if self.error is not None:
+            raise self.error
+        return RespuestaFalsa(self.datos, estado=self.estado)
+
+
+
+class EnviarFalso:
+    """Doble del envío: guarda los textos y devuelve lo que diga la prueba."""
+
+    def __init__(self, acepta=True):
+        self.textos = []
+        self.acepta = acepta
+
+    def __call__(self, texto):
+        self.textos.append(texto)
+        return self.acepta
+
+
+def _update(update_id, texto, chat=CHAT_AUTORIZADO, fecha=1700000000):
+    """Update con la forma real de la Bot API (solo lo que usa el cliente)."""
+    ident = int(chat) if str(chat).isdigit() else chat
+    return {
+        "update_id": update_id,
+        "message": {
+            "message_id": update_id,
+            "date": fecha,
+            "chat": {"id": ident, "type": "private"},
+            "from": {"id": ident},
+            "text": texto,
+        },
+    }
+
+
+# ------------------------------------------------------------------------------ obtener_updates
+
+
+def test_obtener_updates_pide_offset_timeout_y_solo_mensajes():
+    get = GetFalso({"ok": True, "result": [_update(5, "hola")]})
+
+    updates, ok = buzon_telegram.obtener_updates(offset=5, timeout=20, limite=10, get=get)
+
+    assert ok is True
+    assert [u["update_id"] for u in updates] == [5]
+    llamada = get.llamadas[0]
+    assert llamada["params"]["offset"] == 5
+    assert llamada["params"]["timeout"] == 20
+    assert llamada["params"]["limit"] == 10
+    assert llamada["params"]["allowed_updates"] == '["message"]'
+    assert llamada["timeout"] > 20  # el cliente espera más que el servidor
+    assert llamada["url"].startswith(buzon_telegram.API_BASE + "/bot")
+
+
+def test_limite_fuera_de_rango_se_recorta_a_la_bot_api():
+    get = GetFalso()
+
+    buzon_telegram.obtener_updates(limite=500, get=get)
+
+    assert get.llamadas[0]["params"]["limit"] == buzon_telegram.LIMITE_MAX
+
+
+def test_sin_token_no_consulta_y_no_rompe(monkeypatch):
+    monkeypatch.delenv(buzon_telegram.ENV_BOT, raising=False)
+    get = GetFalso()
+
+    assert buzon_telegram.obtener_updates(get=get) == ([], False)
+    assert get.llamadas == []
+    assert buzon_telegram.configurado() is False
+
+
+def test_ok_false_y_result_invalido_devuelven_false():
+    assert buzon_telegram.obtener_updates(get=GetFalso({"ok": False})) == ([], False)
+    assert buzon_telegram.obtener_updates(get=GetFalso({"ok": True, "result": "x"})) == ([], False)
+
+
+# --------------------------------------------------------------------------------- allowlist
+
+
+def test_chat_ajeno_no_produce_mensaje_y_no_filtra_el_texto(caplog):
+    secreto_ajeno = "mi direccion y mi telefono son privados"
+    updates = [_update(10, secreto_ajeno, chat=CHAT_AJENO)]
+
+    with caplog.at_level(logging.WARNING):
+        mensajes = buzon_telegram.mensajes_nuevos(updates, CHAT_AUTORIZADO)
+
+    assert mensajes == []
+    assert "chat no autorizado" in caplog.text
+    huella = hashlib.sha256(CHAT_AJENO.encode()).hexdigest()[:12]
+    assert f"id_hash={huella}" in caplog.text
+    assert f"largo={len(secreto_ajeno)}" in caplog.text
+    assert secreto_ajeno not in caplog.text
+    assert CHAT_AJENO not in caplog.text
+
+
+def test_chat_autorizado_pasa_y_allowlist_vacia_ignora_todo():
+    updates = [_update(11, "orden buena", chat=CHAT_AUTORIZADO)]
+
+    mensajes = buzon_telegram.mensajes_nuevos(updates, CHAT_AUTORIZADO)
+
+    assert mensajes == [
+        {
+            "update_id": 11,
+            "chat_id": CHAT_AUTORIZADO,
+            "texto": "orden buena",
+            "date": 1700000000,
+        }
+    ]
+    assert buzon_telegram.mensajes_nuevos(updates, None) == []
+
+
+def test_updates_sin_texto_o_sin_message_se_ignoran():
+    updates = [
+        {"update_id": 12, "edited_message": {"text": "no es un mensaje nuevo"}},
+        {"update_id": 13, "message": {"chat": {"id": int(CHAT_AUTORIZADO)}}},
+        {"update_id": 14, "message": {"chat": {"id": int(CHAT_AUTORIZADO)}, "sticker": {}}},
+        "basura",
+    ]
+
+    assert buzon_telegram.mensajes_nuevos(updates, CHAT_AUTORIZADO) == []
+
+
+def test_desde_ts_descarta_lo_anterior_al_arranque():
+    updates = [_update(20, "vieja", fecha=100), _update(21, "nueva", fecha=2000)]
+
+    mensajes = buzon_telegram.mensajes_nuevos(updates, CHAT_AUTORIZADO, desde_ts=1000)
+
+    assert [m["update_id"] for m in mensajes] == [21]
+
+
+# ---------------------------------------------------------------------------- descartar backlog
+
+
+def test_descartar_backlog_pide_el_ultimo_update():
+    get = GetFalso({"ok": True, "result": [_update(77, "vieja")]})
+
+    ultimo = buzon_telegram.descartar_backlog(
+        obtener=lambda **kwargs: buzon_telegram.obtener_updates(get=get, **kwargs)
+    )
+
+    assert ultimo == 77
+    assert get.llamadas[0]["params"]["offset"] == -1
+    assert get.llamadas[0]["params"]["limit"] == 1
+    assert get.llamadas[0]["params"]["timeout"] == 0
+
+
+def test_descartar_backlog_sin_nada_o_con_fallo_devuelve_none():
+    assert buzon_telegram.descartar_backlog(obtener=lambda **_k: ([], True)) is None
+    assert buzon_telegram.descartar_backlog(obtener=lambda **_k: ([_update(1, "x")], False)) is None
+
+
+# ------------------------------------------------------------------- offset e idempotencia
+
+
+def test_el_siguiente_offset_es_el_mayor_update_id_mas_uno():
+    get = GetFalso(
+        {"ok": True, "result": [_update(5, "cinco"), _update(6, "seis"), _update(7, "siete")]}
+    )
+    enviar = EnviarFalso()
+
+    sondeo = buzon_ordenes._pasada_telegram(
+        offset=5,
+        obtener=lambda **kwargs: buzon_telegram.obtener_updates(get=get, **kwargs),
+        enviar_fn=enviar,
+    )
+
+    assert sondeo == {"ok": True, "encoladas": 3, "offset": 8}
+    assert buzon_cola.resumen()["pendientes"] == 3
+    assert enviar.textos == [buzon_ordenes.ACUSE_RECIBIDO] * 3
+
+
+def test_el_mismo_update_dos_veces_encola_una_sola_orden_y_un_solo_acuse():
+    get = GetFalso({"ok": True, "result": [_update(30, "orden repetida")]})
+    enviar = EnviarFalso()
+
+    def obtener(**kwargs):
+        return buzon_telegram.obtener_updates(get=get, **kwargs)
+
+    primera = buzon_ordenes._pasada_telegram(obtener=obtener, enviar_fn=enviar)
+    segunda = buzon_ordenes._pasada_telegram(offset=31, obtener=obtener, enviar_fn=enviar)
+
+    assert primera["encoladas"] == 1
+    assert segunda["encoladas"] == 0
+    assert enviar.textos == [buzon_ordenes.ACUSE_RECIBIDO]
+    ultima = buzon_cola.resumen()["ultima"]
+    assert ultima["clave"] == "tg:30"
+    assert ultima["update_id"] == 30
+    assert ultima["origen"] == buzon_ordenes.ORIGEN_TELEGRAM
+    assert buzon_cola.resumen()["pendientes"] == 1
+
+
+def test_un_chat_ajeno_no_encola_pero_el_offset_avanza(caplog):
+    get = GetFalso(
+        {"ok": True, "result": [_update(40, "intruso", chat=CHAT_AJENO), _update(41, "mia")]}
+    )
+    enviar = EnviarFalso()
+
+    with caplog.at_level(logging.WARNING):
+        sondeo = buzon_ordenes._pasada_telegram(
+            obtener=lambda **kwargs: buzon_telegram.obtener_updates(get=get, **kwargs),
+            enviar_fn=enviar,
+        )
+
+    assert sondeo == {"ok": True, "encoladas": 1, "offset": 42}
+    assert buzon_cola.resumen()["pendientes"] == 1
+    assert buzon_cola.resumen()["ultima"]["clave"] == "tg:41"
+    assert "intruso" not in caplog.text
+
+
+def test_fallo_de_red_no_encola_y_conserva_el_offset():
+    get = GetFalso(error=ConnectionError(f"fallo en http://x/bot{TOKEN_FALSO}/getUpdates"))
+
+    sondeo = buzon_ordenes._pasada_telegram(
+        offset=8, obtener=lambda **kwargs: buzon_telegram.obtener_updates(get=get, **kwargs)
+    )
+
+    assert sondeo == {"ok": False, "encoladas": 0, "offset": 8}
+    assert buzon_cola.resumen()["pendientes"] == 0
+
+
+def test_el_error_de_red_no_deja_el_token_en_el_registro(caplog):
+    get = GetFalso(error=ConnectionError(f"Max retries exceeded with url: /bot{TOKEN_FALSO}/x"))
+
+    with caplog.at_level(logging.DEBUG):
+        updates, ok = buzon_telegram.obtener_updates(get=get)
+
+    assert (updates, ok) == ([], False)
+    assert TOKEN_FALSO not in caplog.text
+    assert "getUpdates" in caplog.text
+
+
+def test_error_http_registra_el_codigo_y_no_la_url(caplog):
+    get = GetFalso({"ok": False}, estado=401)
+
+    with caplog.at_level(logging.WARNING):
+        updates, ok = buzon_telegram.obtener_updates(get=get)
+
+    assert (updates, ok) == ([], False)
+    assert "401" in caplog.text
+    assert TOKEN_FALSO not in caplog.text
+
+
+# --------------------------------------------------------------------- redacción y truncado
+
+
+def test_enviar_redacta_trunca_y_nunca_manda_el_token():
+    enviar = EnviarFalso()
+    texto = f"token={TOKEN_FALSO} " + "a" * 5000
+
+    assert buzon_telegram.enviar(texto, enviar_fn=enviar) is True
+
+    mandado = enviar.textos[0]
+    assert TOKEN_FALSO not in mandado
+    assert "token=***" in mandado
+    assert len(mandado) <= buzon_telegram.largo_maximo()
+    assert mandado.endswith(buzon_telegram.MARCA_TRUNCADO)
+    assert buzon_telegram.largo_maximo() == buzon_ordenes.cargar_config()["max_largo_respuesta"]
+
+
+def test_enviar_acepta_el_techo_explicito_y_un_fallo_devuelve_false():
+    enviar = EnviarFalso()
+
+    buzon_telegram.enviar("b" * 100, enviar_fn=enviar, maximo=50)
+
+    assert len(enviar.textos[0]) == 50
+
+    def revienta(_texto):
+        raise RuntimeError(f"no se pudo enviar a http://x/bot{TOKEN_FALSO}/sendMessage")
+
+    assert buzon_telegram.enviar("hola", enviar_fn=revienta) is False
+
+
+def test_el_acuse_no_lleva_el_token():
+    enviar = EnviarFalso()
+
+    buzon_ordenes._pasada_telegram(
+        obtener=lambda **_k: ([_update(50, f"con {TOKEN_FALSO} dentro")], True),
+        enviar_fn=enviar,
+    )
+
+    assert enviar.textos == [buzon_ordenes.ACUSE_RECIBIDO]
+    assert TOKEN_FALSO not in enviar.textos[0]
+
+
+# ------------------------------------------------------------------------------ parsear_rol
+
+
+def test_parsear_rol_con_y_sin_arroba():
+    roles = buzon_telegram.roles_disponibles()
+    assert "documentador" in roles
+
+    assert buzon_telegram.parsear_rol("/rol documentador escribe la bitácora", roles) == (
+        "documentador",
+        "escribe la bitácora",
+    )
+    assert buzon_telegram.parsear_rol("/rol@MiBot programador arregla X", roles) == (
+        "programador",
+        "arregla X",
+    )
+
+
+def test_parsear_rol_sin_prefijo_o_con_rol_desconocido_devuelve_el_texto():
+    roles = buzon_telegram.roles_disponibles()
+    texto = "revisa el backlog y dime algo"
+
+    assert buzon_telegram.parsear_rol(texto, roles) == (None, texto)
+    assert buzon_telegram.parsear_rol("/rol inventado haz algo", roles) == (
+        None,
+        "/rol inventado haz algo",
+    )
+
+
+# ------------------------------------------------------------------------------------ estado
+
+
+def test_estado_solo_publica_booleanos_de_telegram(capsys):
+    buzon_ordenes.main(["estado"])
+
+    salida = capsys.readouterr().out
+    assert '"configurado": true' in salida
+    assert '"chat_configurado": true' in salida
+    assert TOKEN_FALSO not in salida
+    assert CHAT_AUTORIZADO not in salida

@@ -97,3 +97,12 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 
 <a id="s2-29"></a>
 ## S2.29 Costos de agentes en `finops_log` (C3) y purga segura de despachos sin cierre
+
+<a id="s2-30"></a>
+## S2.30 Buzón residente de órdenes (Telegram + CLI)
+
+- 2026-12-15 09:44 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.054796 · tokens 9942159/52035 · [omitido: contenido genealogico] <!-- clave=eb7ad07d0ed23996cda87b81cdca0afc32dba51e141e60970af228247649efa8 costo=0.054795535 -->
+- 2026-12-15 09:58 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.045121 · tokens no registrados · no registrado <!-- clave=4e432bbaf93f47f0d6e332d610459ba60752846ba960faeef5de85f87ccfbe61 costo=0.045121315 -->
+- 2026-12-15 10:05 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.073873 · tokens 17043118/61293 · [omitido: contenido genealogico] <!-- clave=5200f408fed8501d1b60b62d9546daaa237f034c183e3549e1c9972fe1eaf67b costo=0.073873480 -->
+- 2026-12-15 15:26 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.005947 · tokens 703475/3226 · no registrado <!-- clave=c5a4c63fd82605b31d4c06f2acb9bc7639b84cd4abb85ab952adce95c8431bc8 costo=0.005947095 -->
+- 2026-12-15 21:41 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.004140 · tokens 455394/4139 · [omitido: contenido genealogico] <!-- clave=acedcc1c5d783b75f64bc99dae0bd3f3478e7638d199232fd340d32508ebb2f4 costo=0.004139800 -->

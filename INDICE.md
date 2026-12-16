@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 58 documentos con ficha, 31 excluidos de la ficha.
+Total: 60 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -27,8 +27,9 @@ Total: 58 documentos con ficha, 31 excluidos de la ficha.
 | [docs/archivo_despachos.md](docs/archivo_despachos.md) | Archivo de despachos por version | Una seccion por version del changelog, con una linea por despacho cerrado (fecha de Lima, rol, modelo, costo/tokens y respuesta redactada). |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
-| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.28 (higiene estructural y codigo muerto fuera) y bloques A-E de la auditoria con su evidencia. |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.30 (buzon residente de ordenes con Telegram y CLI) y bloques A-E de la auditoria con su evidencia. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
+| [shared/RUNBOOK_BUZON_ORDENES.md](shared/RUNBOOK_BUZON_ORDENES.md) | Runbook: buzon residente de ordenes (Telegram y consola) | Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
 | [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
 | [shared/ontologia_ecosistema.md](shared/ontologia_ecosistema.md) | Ontologia del ecosistema (registro de activos) | Registro de activos con rutas relativas y mapa de navegacion del ecosistema multiagente. |
@@ -49,6 +50,7 @@ Total: 58 documentos con ficha, 31 excluidos de la ficha.
 | [docs/bitacora_cline/34_c3_finops_y_purga.md](docs/bitacora_cline/34_c3_finops_y_purga.md) | C3 finops de agentes y purga de despachos sin cierre | El cierre espeja el costo real del despacho en finops_log (sistema agentes, idempotente, fail-soft) sin doble conteo, y la retencion purga grupos sin cierre viejos y sin proceso vivo. |
 | [docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md](docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md) | Encargo 35b (S2.29b): CI en verde y archivo de despachos | Guardia de la base real determinista en CI y archivo automatico de despachos por version (docs/archivo_despachos.md, celda Corridas y backfill unico de 8 grupos del 6-dic). |
 | [docs/bitacora_cline/35c_lecciones_purga.md](docs/bitacora_cline/35c_lecciones_purga.md) | Encargo 35c (S2.29c): lecciones antes de la purga | Paso semántico antes de purgar (un párrafo por versión con LLM, tope US$ 0,02, fail-closed), genealogía fuera, idempotencia por claves y backfill del 6-dic movido a la etapa anterior MVP. |
+| [docs/bitacora_cline/36_buzon_ordenes.md](docs/bitacora_cline/36_buzon_ordenes.md) | Buzón de órdenes: cola en disco, CLI y topes (S2.30) | Parte 1 de S2.30: cola SQLite idempotente, CLI y despacho con topes. Parte 2: Telegram por long polling sin webhook, respuestas por el bot y autoarranque sin privilegios. |
 
 ## Historico
 

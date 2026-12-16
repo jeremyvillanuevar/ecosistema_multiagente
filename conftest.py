@@ -59,6 +59,11 @@ _TMP_DB = Path(tempfile.mkdtemp(prefix="ecosistema_pytest_db_"))
 # `setdefault`: si el entorno ya define un override explicito, se respeta.
 os.environ.setdefault("ECOSISTEMA_DB_FINOPS", str(_TMP_DB / "ecosistema.db"))
 os.environ.setdefault("ECOSISTEMA_DB_CHECKPOINTS", str(_TMP_DB / "genealogia_checkpoints.db"))
+# La cola del buzon de ordenes (S2.30) tampoco puede tocar la base real: se redirige al mismo
+# temporal de sesion. El codigo la resuelve por FUNCION (`ECOSISTEMA_DB_BUZON`), asi que las
+# pruebas pueden apuntarla ademas a su propio `tmp_path` con `monkeypatch`.
+os.environ.setdefault("ECOSISTEMA_DB_BUZON", str(_TMP_DB / "buzon_ordenes.db"))
+
 
 # Archivo de despachos y changelog REALES (S2.29b): ninguna prueba debe escribirlos.
 DIR_ARCHIVO_REAL = (RAIZ / "docs" / "archivo_despachos.md").resolve()
