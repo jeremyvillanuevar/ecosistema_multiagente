@@ -30,8 +30,15 @@ sello (`src/core/candado_ssot.py`).
 guardada**, que es lo correcto según `src/core/config_llaves.json`.
 
 `global-settings.json`: `autoUpdateEnabled=true`, `telemetryOptOut=false`,
-`tools.web_search.enabled=true`. No existe ningún hook `PreToolUse` configurado (solo el log
-interno `~/.cline/data/logs/hooks.jsonl`).
+`tools.web_search.enabled=true`. No hay ningún archivo de hooks en el repo (`.cline/hooks*.json`)
+ni en el perfil del usuario: lo único que existe es el log interno
+`~/.cline/data/logs/hooks.jsonl`, que registra cada `tool_call`/`tool_result` pero no bloquea
+nada.
+
+Límite de esta auditoría: no se inspeccionó la base de la aplicación de escritorio
+(`~/.cline/data/db/sessions.db`), así que un hook definido solo desde la UI no se descarta;
+lo verificado es que el repo y el perfil de la CLI no declaran ninguno.
+
 
 ### 1.2 SSOT de modelos por rol (`src/core/config_roles_modelos.json`)
 
