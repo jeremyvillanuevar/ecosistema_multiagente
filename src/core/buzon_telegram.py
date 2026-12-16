@@ -82,8 +82,12 @@ MARGEN_TIMEOUT_S = 15
 # `enviar` no dependa de `buzon_ordenes` y no haya importacion circular).
 MARCA_TRUNCADO = "…[truncado]"
 
-# Techo por defecto de una respuesta enviada (el valor real vive en `config_buzon.json`).
-MAX_LARGO_DEFECTO = 900
+# Techo por defecto de UNA parte enviada (el valor real vive en `config_buzon.json`).
+# Telegram rechaza los mensajes de mas de 4096 caracteres: 3900 deja aire para la numeracion.
+MAX_LARGO_DEFECTO = 3900
+
+# Partes maximas de una respuesta completa (configurable en `max_partes_respuesta`).
+MAX_PARTES_DEFECTO = 5
 
 _CONFIG = Path(__file__).resolve().parent / "config_buzon.json"
 
@@ -183,19 +187,34 @@ def _redactar(texto) -> str:
     return redactar_linea(redactar_token(texto))
 
 
-def largo_maximo() -> int:
-    """Techo de caracteres de una respuesta enviada, leido de `config_buzon.json`.
+def _leer_config(clave, defecto) -> int:
+    """Entero positivo de `config_buzon.json` para `clave`, o `defecto` (fail-soft).
 
-    Se lee aqui (y no desde `buzon_ordenes`) para que `enviar` sea autonomo y no haya importacion
-    circular. Un archivo ausente o ilegible cae al valor por defecto del codigo: enviar nunca se
-    queda sin limite.
+    Se lee aqui (y no desde `buzon_ordenes`) para que el envio sea autonomo y no haya importacion
+    circular. Un archivo ausente, ilegible o un valor no numerico cae al default del codigo: enviar
+    nunca se queda sin limite.
     """
     try:
         datos = json.loads(_CONFIG.read_text(encoding="utf-8"))
-        valor = int(datos.get("max_largo_respuesta", MAX_LARGO_DEFECTO))
+        valor = int(datos.get(clave, defecto))
     except (OSError, ValueError, TypeError, AttributeError):
-        return MAX_LARGO_DEFECTO
-    return valor if valor > 0 else MAX_LARGO_DEFECTO
+        return defecto
+    return valor if valor > 0 else defecto
+
+
+def largo_parte_maximo() -> int:
+    """Techo de caracteres de UNA parte enviada (`max_largo_parte`, por defecto 3900)."""
+    return _leer_config("max_largo_parte", MAX_LARGO_DEFECTO)
+
+
+def max_partes() -> int:
+    """Partes maximas de una respuesta completa (`max_partes_respuesta`, por defecto 5)."""
+    return _leer_config("max_partes_respuesta", MAX_PARTES_DEFECTO)
+
+
+def largo_maximo() -> int:
+    """Alias historico de `largo_parte_maximo` (el techo de un mensaje suelto del bot)."""
+    return largo_parte_maximo()
 
 
 def _recortar(texto, maximo) -> str:
@@ -348,6 +367,57 @@ def _enviar_real(texto):  # pragma: no cover - solo se usa con red real
     return enviar_mensaje_telegram(texto)
 
 
+def _punto_de_corte(texto, presupuesto) -> int:
+    """Indice donde cortar `texto` sin pasar de `presupuesto` (salto de linea > espacio > duro)."""
+    ventana = texto[:presupuesto]
+    for separador in ("\n", " "):
+        posicion = ventana.rfind(separador)
+        if posicion > 0:
+            return posicion + 1  # el separador se queda al final de la parte
+    return presupuesto
+
+
+def partir_texto(texto, maximo=None, partes_maximas=None) -> list:
+    """Parte `texto` en trozos de `maximo` caracteres (numerados `1/N` si hay mas de uno).
+
+    Reglas (S2.32; Telegram rechaza mas de 4096 caracteres por mensaje):
+
+    - El corte prefiere el ultimo SALTO DE LINEA, luego el ultimo ESPACIO, y solo si no hay,
+      corta duro. Las partes se concatenan sin perder caracteres: el texto se puede reconstruir
+      quitando la numeracion, asi que no se pierde contenido al dividir.
+    - El presupuesto de cada parte descuenta la numeracion (`N/M `), de modo que NINGUNA parte
+      supera `maximo`.
+    - Si hicieran falta mas de `partes_maximas` partes, se envia ese maximo y la ULTIMA parte
+      termina con la marca de truncado (`…[truncado]`), que cuenta dentro del limite.
+    - Texto vacio => lista vacia (no hay nada que enviar).
+    """
+    maximo = largo_parte_maximo() if maximo is None else int(maximo)
+    partes_maximas = max_partes() if partes_maximas is None else int(partes_maximas)
+    maximo = max(200, int(maximo))
+    partes_maximas = max(1, int(partes_maximas))
+    reserva = len(f"{partes_maximas}/{partes_maximas} ")
+    presupuesto = max(1, maximo - reserva)
+    resto = ("" if texto is None else str(texto)).strip()
+    if not resto:
+        return []
+    partes = []
+    while resto:
+        if len(resto) <= presupuesto:
+            partes.append(resto)
+            break
+        corte = _punto_de_corte(resto, presupuesto)
+        partes.append(resto[:corte])
+        resto = resto[corte:]
+    if len(partes) > partes_maximas:
+        partes = partes[:partes_maximas]
+        ultima = partes[-1].rstrip()
+        partes[-1] = ultima[: max(0, presupuesto - len(MARCA_TRUNCADO))].rstrip() + MARCA_TRUNCADO
+    if len(partes) > 1:
+        total = len(partes)
+        partes = [f"{indice}/{total} {parte}" for indice, parte in enumerate(partes, 1)]
+    return partes
+
+
 def enviar(texto, enviar_fn=None, maximo=None) -> bool:
     """Envia una respuesta corta por el bot. Devuelve True solo si el envio se acepto.
 
@@ -357,12 +427,37 @@ def enviar(texto, enviar_fn=None, maximo=None) -> bool:
     no conteste.
     """
     enviar_fn = _enviar_real if enviar_fn is None else enviar_fn
-    limpio = _recortar(_redactar(texto), largo_maximo() if maximo is None else maximo)
+    limpio = _recortar(_redactar(texto), largo_parte_maximo() if maximo is None else maximo)
     try:
         return bool(enviar_fn(limpio))
     except Exception as exc:  # noqa: BLE001  un aviso fallido no puede tumbar el buzon
         logger.warning(f"Telegram: fallo al enviar ({type(exc).__name__})")
         return False
+
+
+def enviar_completo(texto, enviar_fn=None, maximo=None, partes_maximas=None) -> bool:
+    """Envia el texto COMPLETO, partido en varios mensajes si hace falta (S2.32).
+
+    La redaccion (patrones de clave y token literal) se aplica sobre el texto COMPLETO antes de
+    partir, de modo que ningun secreto puede quedar a caballo entre dos mensajes. Cada parte va en
+    un mensaje distinto (numeradas `1/N` cuando hay varias) y el resultado es True solo si TODAS se
+    aceptaron: un fallo de una parte no impide intentar las demas, pero se reporta.
+    """
+    enviar_fn = _enviar_real if enviar_fn is None else enviar_fn
+    partes = partir_texto(_redactar(texto), maximo=maximo, partes_maximas=partes_maximas)
+    if not partes:
+        return False
+    aceptadas = 0
+    for parte in partes:
+        try:
+            if enviar_fn(parte):
+                aceptadas += 1
+            else:
+                logger.warning(f"Telegram: parte {aceptadas + 1}/{len(partes)} no aceptada")
+        except Exception as exc:  # noqa: BLE001  un aviso fallido no puede tumbar el buzon
+            logger.warning(f"Telegram: fallo al enviar una parte ({type(exc).__name__})")
+    return aceptadas == len(partes)
+
 
 
 # ------------------------------------------------------------------------------- rol explicito

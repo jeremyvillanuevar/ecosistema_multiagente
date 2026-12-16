@@ -159,14 +159,15 @@ MAX_RESPUESTA_COMPACTA = 1200
 _MARCA_TRUNCADO = "…[truncado]"
 
 
-def _respuesta_final(ruta_salida):
-    """Texto final del hijo, acotado y redactado, o None si no hay texto.
+def _respuesta_final(ruta_salida, maximo=MAX_RESPUESTA_COMPACTA):
+    """Texto final del hijo, acotado a `maximo` (None = sin recorte) y redactado.
 
     Fuente fiable: el `text` del ULTIMO `run_result` (cierre del proceso, lo que el hijo entrego
     de verdad); si esa salida antigua no trae `text`, se usa el `texto` del evento `done`
     (`buscar_evento_done` ya prioriza `done` y cae al `run_result` como respaldo).
-    Se recorta a `MAX_RESPUESTA_COMPACTA` caracteres (con `_MARCA_TRUNCADO`) y se pasa por
-    `redactar_linea` para que ningun token/clave acabe en la linea del monitor.
+    Se recorta a `maximo` caracteres (con `_MARCA_TRUNCADO`; `None`/0 = sin recorte, para el buzon
+    de ordenes, que necesita el texto COMPLETO para partirlo en varios mensajes de Telegram) y se
+    pasa por `redactar_linea` para que ningun token/clave acabe en la linea del monitor.
     """
     run_result = buscar_run_result(ruta_salida)
     texto = run_result.get("text") if isinstance(run_result, dict) else None
@@ -176,9 +177,21 @@ def _respuesta_final(ruta_salida):
     texto = (texto or "").strip()
     if not texto:
         return None
-    if len(texto) > MAX_RESPUESTA_COMPACTA:
-        texto = texto[:MAX_RESPUESTA_COMPACTA] + _MARCA_TRUNCADO
+    if maximo and len(texto) > int(maximo):
+        texto = texto[: int(maximo)] + _MARCA_TRUNCADO
     return redactar_linea(texto)
+
+
+def texto_final(ruta_salida, maximo=None):
+    """Texto final COMPLETO del hijo (sin el recorte de 1200 del monitor compacto).
+
+    Mismo origen que `_respuesta_final` (`run_result.text`, respaldo `done.text`), redactado y sin
+    tope por defecto. Lo usa el buzon de ordenes para responder por Telegram lo que el hijo dijo de
+    verdad, partido en varios mensajes (S2.32). Devuelve None si el archivo no existe o no trae
+    texto: quien llama decide el respaldo.
+    """
+    return _respuesta_final(ruta_salida, maximo=maximo)
+
 
 
 def _max_espera_valida(valor):

@@ -55,6 +55,19 @@ METODO_FALLBACK = "fallback"
 _STOPWORDS = frozenset(
     ["a", "al", "algo", "ante", "con", "contra", "cual", "cuales", "como", "cuando", "cuanto", "de", "del", "desde", "donde", "el", "ella", "ellos", "en", "entre", "era", "es", "esa", "ese", "eso", "esta", "este", "esto", "estos", "fue", "ha", "han", "hay", "la", "las", "le", "les", "lo", "los", "me", "mi", "mis", "mas", "muy", "no", "nos", "nuestro", "nuestra", "nuestros", "nuestras", "o", "para", "pero", "por", "porque", "que", "quien", "se", "sea", "ser", "si", "sin", "sobre", "son", "su", "sus", "te", "tu", "tus", "un", "una", "unas", "uno", "unos", "y", "ya", "yo"]
 )
+
+# Ruido CONVERSACIONAL (S2.32, orden 6 del buzon): la cortesia y el meta-lenguaje con el que se
+# pide algo no describen la tarea, y ademas colisionan con vocabulario de rol por el truncado a 5
+# letras («consulta» y «consumo» comparten la raiz `consu`, y eso dejo «disculpa una consulta
+# puedes hacer un sistema» empatado a 0.3568/0.3564 entre arquitecto-ecosistema y control-costos).
+# Quitarlas del vector de la consulta es lo que el indice ya hace con el resto del ruido: no es una
+# tabla palabra->agente ni cambia ninguna descripcion del SSOT.
+_RUIDO_CONVERSACIONAL = (
+    "disculpa", "disculpe", "disculpen", "perdona", "perdon", "favor", "gracias", "saludos",
+    "oye", "hola", "buenas", "consulta", "consultar", "consulto", "pregunta", "preguntar",
+    "puedes", "podrias", "puede", "podria", "ayuda", "ayudame",
+)
+_STOPWORDS = _STOPWORDS | frozenset(_RUIDO_CONVERSACIONAL)
 _PATRON_TOKEN = re.compile(r"[a-z0-9]+")
 _LARGO_RAIZ = 5  # raiz por truncado: une flexiones ("investiga/investigar/investigacion")
 
