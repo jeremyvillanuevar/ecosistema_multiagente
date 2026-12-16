@@ -23,12 +23,19 @@ Decisiones que se sostienen solas:
   errores se registran por tipo (y codigo HTTP), **nunca** con el mensaje de la excepcion ni la URL;
   todo texto que se envia pasa por `redactar_linea` y por la redaccion del propio token.
 - **Todo inyectable.** `get` y `enviar_fn` son parametros: las pruebas no tocan la red y no
-  necesitan `requests` ni `load_dotenv` (el notificador del radar se importa DENTRO de la funcion
-  que lo usa, para que importar este modulo no dispare `load_dotenv` ni abra conexiones).
+  necesitan `requests` (el notificador del radar se importa DENTRO de la funcion que lo usa, para
+  que importar este modulo no abra conexiones).
 
 Variables de entorno (las mismas del radar, `src/systems/radar/notificador_telegram.py`):
 `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`. Se leen con `os.getenv` en el momento de usarlas, nunca al
 importar y nunca se imprimen.
+
+**El `.env` de la raiz lo carga este modulo (S2.30b).** El buzon no importa al notificador del radar
+al arrancar (solo al enviar), asi que sin esto `estado` decia `configurado: false` con un `.env`
+correcto. La carga es **perezosa** (dentro de `token()`/`chat_id()`, jamas al importar), **una sola
+vez** por ruta, con `override=False` (una variable ya presente en el entorno manda) y sin error si el
+archivo falta. `ECOSISTEMA_BUZON_DOTENV` cambia la ruta y `ECOSISTEMA_BUZON_SIN_DOTENV` apaga la
+carga: asi las pruebas no leen nunca el `.env` real.
 """
 
 from __future__ import annotations
@@ -51,6 +58,16 @@ API_BASE = "https://api.telegram.org"
 # Variables de entorno (las mismas del radar: no se inventan nombres nuevos).
 ENV_BOT = "TELEGRAM_BOT_TOKEN"
 ENV_CHAT = "TELEGRAM_CHAT_ID"
+
+# Carga del `.env` (S2.30b): ruta sustituible y apagador explicito para las pruebas.
+ENV_DOTENV = "ECOSISTEMA_BUZON_DOTENV"
+ENV_SIN_DOTENV = "ECOSISTEMA_BUZON_SIN_DOTENV"
+_ROOT = Path(__file__).resolve().parents[2]
+_DOTENV_DEFECTO = _ROOT / ".env"
+
+# Ruta del `.env` ya cargado en este proceso (None = todavia no se cargo). La carga es perezosa y
+# una sola vez por ruta: llamar a `token()` en cada vuelta del bucle no vuelve a leer el archivo.
+_DOTENV_CARGADO = None
 
 # Limites de la Bot API (`getUpdates`): `limit` va de 1 a 100 y `allowed_updates` filtra el tipo.
 LIMITE_MIN = 1
@@ -77,13 +94,60 @@ _PATRON_ROL = re.compile(r"^\s*/rol(?:@\S+)?\s+(\S+)\s*(.*)$", re.IGNORECASE | r
 # ------------------------------------------------------------------------------- configuracion
 
 
+def _sin_dotenv() -> bool:
+    """True si `ECOSISTEMA_BUZON_SIN_DOTENV` apaga la carga (lo usan las pruebas y el CI)."""
+    valor = (os.getenv(ENV_SIN_DOTENV) or "").strip().lower()
+    return valor in ("1", "true", "si", "sí", "yes", "on")
+
+
+def ruta_dotenv() -> Path:
+    """Ruta del `.env` que carga el buzon: `ECOSISTEMA_BUZON_DOTENV` o el de la raiz del repo."""
+    valor = (os.getenv(ENV_DOTENV) or "").strip()
+    return Path(valor) if valor else _DOTENV_DEFECTO
+
+
+def cargar_dotenv(ruta=None) -> bool:
+    """Carga el `.env` una sola vez (perezosa) y devuelve True si lo aplico.
+
+    - **Perezosa**: se llama desde `token()`/`chat_id()`, nunca al importar el modulo, para que
+      importar el cliente de Telegram no toque el entorno de nadie.
+    - **`override=False`**: una variable ya presente en el entorno MANDA sobre el archivo (asi el
+      Programador de tareas o una consola con la variable puesta no queda pisada por el `.env`).
+    - **Fail-soft**: un archivo ausente, `python-dotenv` no instalado o un error de lectura no son
+      errores; se registra el hecho (sin volcar ningun valor) y se sigue con el entorno tal cual.
+    - **Sin secretos**: aqui no se imprime ni se registra ningun valor, solo el nombre del archivo.
+    """
+    global _DOTENV_CARGADO
+    if _sin_dotenv():
+        return False
+    ruta = Path(ruta) if ruta is not None else ruta_dotenv()
+    if _DOTENV_CARGADO == ruta:
+        return False
+    _DOTENV_CARGADO = ruta
+    if not ruta.is_file():
+        logger.info(f"Telegram: sin {ruta.name} en {ruta.parent} (se usa solo el entorno)")
+        return False
+    try:
+        from dotenv import load_dotenv
+    except ImportError:  # pragma: no cover - python-dotenv es dependencia declarada
+        logger.warning("Telegram: python-dotenv no disponible; se usa solo el entorno")
+        return False
+    try:
+        return bool(load_dotenv(ruta, override=False))
+    except Exception as exc:  # noqa: BLE001  un .env ilegible no puede tumbar el buzon
+        logger.warning(f"Telegram: no se pudo leer {ruta.name} ({type(exc).__name__})")
+        return False
+
+
 def token():
     """`TELEGRAM_BOT_TOKEN` o None. Se lee en cada llamada y NUNCA se registra ni se imprime."""
+    cargar_dotenv()
     return os.getenv(ENV_BOT) or None
 
 
 def chat_id():
     """`TELEGRAM_CHAT_ID` o None (el unico chat autorizado a dar ordenes al buzon)."""
+    cargar_dotenv()
     return os.getenv(ENV_CHAT) or None
 
 

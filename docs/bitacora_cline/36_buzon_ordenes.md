@@ -293,5 +293,81 @@ sin llamadas a Telegram). Los topes del buzón siguen en US$ 0,05 por orden y US
 `shared/db/ecosistema.db` o en `docs/archivo_despachos.md`; el cierre automático compite con la guardia de
 `conftest` y produce un ERROR de teardown que no dice nada sobre la calidad del código.
 
+## 36f — el buzón carga el `.env` y registra la causa real de un fallo (S2.30b)
+
+### Tarea
+
+Dos hallazgos de la prueba de humo del 15-dic (21:49/21:50): `buzon_ordenes estado` decía
+`telegram: {configurado: false, chat_configurado: false}` con un `.env` correcto, y un despacho que
+murió con «Authentication Fails (governor)» quedó en la cola como `error`/`sin_cierre_en_espera`
+con la respuesta «La orden sigue en curso» (que era falsa).
+
+### Archivos
+
+| Archivo | Cambio |
+| :--- | :--- |
+| `src/core/buzon_telegram.py` | carga perezosa del `.env` de la raíz en `token()`/`chat_id()` |
+| `src/core/buzon_ordenes.py` | `ESTADOS_FALLIDOS`, `RESPUESTA_FALLIDO` y `_respuesta_fallo` |
+| `src/core/test_buzon_telegram.py` | 6 pruebas de la carga del `.env` + aislamiento en la fixture |
+| `src/core/test_buzon_ordenes.py` | 5 pruebas del fallo terminal + aislamiento en la fixture |
+| `shared/RUNBOOK_BUZON_ORDENES.md` | cómo se leen las variables y el nuevo estado `fallido` |
+| `docs/bitacora_cline/36_buzon_ordenes.md`, `INDICE.md` | esta sección y su línea |
+
+### Arreglo A — el `.env` lo carga el buzón
+
+`buzon_telegram.cargar_dotenv()` usa `python-dotenv` (ya en `requirements.txt`, sin dependencias
+nuevas) y se llama **desde `token()` y `chat_id()`**, nunca al importar: importar el cliente de
+Telegram no toca el entorno de nadie. Detalles que importan:
+
+- **Una sola vez por ruta**: `_DOTENV_CARGADO` guarda la ruta ya cargada, así que las vueltas del
+  bucle (que leen el token en cada `getUpdates`) no releen el archivo.
+- **`override=False`**: una variable ya presente en el entorno **manda** sobre el archivo (consola o
+  Programador de tareas con la variable puesta).
+- **Fail-soft**: si el `.env` no existe se registra el hecho (nombre y carpeta, nunca valores) y se
+  sigue con el entorno; `python-dotenv` ausente o un archivo ilegible tampoco son errores.
+- **Aislamiento de las pruebas**: `ECOSISTEMA_BUZON_DOTENV` cambia la ruta y
+  `ECOSISTEMA_BUZON_SIN_DOTENV` apaga la carga. Las fixtures de los dos archivos de prueba apagan la
+  carga y reinician la marca, y las pruebas del arreglo usan un `.env` FALSO en `tmp_path`: ninguna
+  prueba lee el `.env` real.
+
+### Arreglo B — la causa real de un despacho fallido
+
+`monitorizar_compacto` devuelve `estado` igual al del cierre (`cierre.py`): además de `completado`,
+`detenido_por_tope` y `detenido_por_iteraciones`, existe el estado terminal **`fallido`** (y
+`procedencia_rechazada`). `_procesar_orden` solo distinguía los tres primeros y todo lo demás caía en
+`sin_cierre_en_espera`. Ahora:
+
+| `estado` del monitor | Cierre de la orden | Respuesta |
+| :--- | :--- | :--- |
+| `completado` | `cerrada` | texto del hijo (redactado y truncado) |
+| `detenido_por_tope` / `detenido_por_iteraciones` | `error` + ese detalle | «Despacho detenido por tope/iteraciones.» |
+| **`fallido`** / **`procedencia_rechazada`** | `error` + ese detalle | **la causa real** del monitor, redactada por `redactar_linea` y truncada a `max_largo_respuesta`; sin texto, «Despacho fallido.» |
+| `en_curso` / `sin_salida` (espera vencida) | `error` + `sin_cierre_en_espera` | «La orden sigue en curso; el cierre real queda en el ledger.» |
+
+`sin_cierre_en_espera` queda **solo** para la espera vencida con el despacho realmente en curso. Para
+`consulta-genealogia` no se copia texto del hijo: la respuesta es «Despacho fallido.» (misma regla de
+contenido que en el cierre normal).
+
+### Pruebas antes y después
+
+| Compuerta | Antes | Después |
+| :--- | :--- | :--- |
+| `pytest -q` (completo) | 751 passed, 1 skipped | **761 passed, 1 skipped** |
+| `ruff check .` | limpio | limpio |
+| `audit_secrets` | 0 | 0 |
+
+Nuevas: `.env` falso deja `estado` en `configurado`/`chat_configurado` true (solo booleanos, sin el
+valor); sin archivo y sin variables, false; una variable del entorno gana al archivo; la carga es una
+sola vez por ruta; el apagador deja solo el entorno; fallo con causa → `error`/`fallido` con la causa;
+causa con algo que parece secreto → redactada y truncada; fallo sin causa → «Despacho fallido.»;
+`procedencia_rechazada` → `error` con su causa; fallo de genealogía → sin contenido; espera vencida con
+`en_curso` → `sin_cierre_en_espera` (como antes).
+
+### Costo estimado
+
+≈ **US$ 0,01** de la corrida del programador (una sesión, dos arreglos acotados, sin despachos reales
+ni llamadas a Telegram).
+
+
 
 

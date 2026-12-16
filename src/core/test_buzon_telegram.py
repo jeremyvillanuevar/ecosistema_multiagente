@@ -19,11 +19,19 @@ CHAT_AJENO = "999888777"
 
 @pytest.fixture(autouse=True)
 def entorno(tmp_path, monkeypatch):
-    """Cola y PID en `tmp_path`; token y chat falsos en el entorno; sin profundidad heredada."""
+    """Cola y PID en `tmp_path`; token y chat falsos en el entorno; sin profundidad heredada.
+
+    S2.30b: la carga del `.env` queda APAGADA (`ECOSISTEMA_BUZON_SIN_DOTENV`) y la marca de carga se
+    reinicia en cada prueba, para que ninguna lea el `.env` REAL del repo. Las pruebas del `.env`
+    falso encienden la carga con `ECOSISTEMA_BUZON_DOTENV` apuntando a `tmp_path`.
+    """
     monkeypatch.setenv("ECOSISTEMA_DB_BUZON", str(tmp_path / "buzon_ordenes.db"))
     monkeypatch.setenv("ECOSISTEMA_BUZON_PID", str(tmp_path / "buzon_ordenes.pid"))
     monkeypatch.setenv(buzon_telegram.ENV_BOT, TOKEN_FALSO)
     monkeypatch.setenv(buzon_telegram.ENV_CHAT, CHAT_AUTORIZADO)
+    monkeypatch.setenv(buzon_telegram.ENV_SIN_DOTENV, "1")
+    monkeypatch.delenv(buzon_telegram.ENV_DOTENV, raising=False)
+    monkeypatch.setattr(buzon_telegram, "_DOTENV_CARGADO", None)
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     return tmp_path
 
@@ -377,3 +385,81 @@ def test_estado_solo_publica_booleanos_de_telegram(capsys):
     assert '"chat_configurado": true' in salida
     assert TOKEN_FALSO not in salida
     assert CHAT_AUTORIZADO not in salida
+
+
+# ------------------------------------------------------------- carga del .env (S2.30b, 36f)
+
+TOKEN_DOTENV = "999000:AAF-FALSO-en-archivo-111"  # token FALSO escrito en el `.env` de prueba
+
+
+def _escribir_dotenv(tmp_path, token=TOKEN_DOTENV, chat=CHAT_AUTORIZADO):
+    """Escribe un `.env` FALSO en `tmp_path` (nunca el real) y devuelve su ruta."""
+    ruta = tmp_path / ".env"
+    lineas = [f"{buzon_telegram.ENV_BOT}={token}", f"{buzon_telegram.ENV_CHAT}={chat}"]
+    ruta.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+    return ruta
+
+
+def _activar_dotenv(monkeypatch, ruta):
+    """Enciende la carga del `.env` apuntando a `ruta` y deja las variables fuera del entorno."""
+    monkeypatch.delenv(buzon_telegram.ENV_SIN_DOTENV, raising=False)
+    monkeypatch.setenv(buzon_telegram.ENV_DOTENV, str(ruta))
+    monkeypatch.delenv(buzon_telegram.ENV_BOT, raising=False)
+    monkeypatch.delenv(buzon_telegram.ENV_CHAT, raising=False)
+    monkeypatch.setattr(buzon_telegram, "_DOTENV_CARGADO", None)
+
+
+def test_un_dotenv_con_token_y_chat_deja_el_estado_configurado(tmp_path, monkeypatch, capsys):
+    _activar_dotenv(monkeypatch, _escribir_dotenv(tmp_path))
+
+    assert buzon_telegram.token() == TOKEN_DOTENV
+    assert buzon_telegram.chat_id() == CHAT_AUTORIZADO
+    assert buzon_telegram.configurado() is True
+    assert buzon_telegram.chat_configurado() is True
+
+    assert buzon_ordenes.main(["estado"]) == buzon_ordenes.RC_OK
+    salida = capsys.readouterr().out
+    assert '"configurado": true' in salida
+    assert '"chat_configurado": true' in salida
+    # Solo booleanos: ni el token del archivo ni el chat salen por consola.
+    assert TOKEN_DOTENV not in salida
+    assert CHAT_AUTORIZADO not in salida
+
+
+def test_sin_dotenv_y_sin_variables_el_estado_no_esta_configurado(tmp_path, monkeypatch):
+    _activar_dotenv(monkeypatch, tmp_path / "no_existe.env")
+
+    assert buzon_telegram.cargar_dotenv() is False
+    assert buzon_telegram.token() is None
+    assert buzon_telegram.chat_id() is None
+    assert buzon_telegram.configurado() is False
+    assert buzon_telegram.chat_configurado() is False
+
+
+def test_una_variable_del_entorno_manda_sobre_el_dotenv(tmp_path, monkeypatch):
+    _activar_dotenv(monkeypatch, _escribir_dotenv(tmp_path))
+    monkeypatch.setenv(buzon_telegram.ENV_BOT, TOKEN_FALSO)
+    monkeypatch.setenv(buzon_telegram.ENV_CHAT, CHAT_AJENO)
+
+    assert buzon_telegram.token() == TOKEN_FALSO
+    assert buzon_telegram.chat_id() == CHAT_AJENO
+    assert buzon_telegram.chat_id() != CHAT_AUTORIZADO  # el archivo no pisa el entorno
+
+
+def test_la_carga_del_dotenv_es_una_sola_vez_por_ruta(tmp_path, monkeypatch):
+    ruta = _escribir_dotenv(tmp_path)
+    _activar_dotenv(monkeypatch, ruta)
+
+    assert buzon_telegram.cargar_dotenv() is True
+    assert buzon_telegram._DOTENV_CARGADO == ruta
+    assert buzon_telegram.cargar_dotenv() is False  # segunda vez: no se vuelve a leer
+
+
+def test_el_apagador_del_dotenv_deja_solo_el_entorno(tmp_path, monkeypatch):
+    _activar_dotenv(monkeypatch, _escribir_dotenv(tmp_path))
+    monkeypatch.setenv(buzon_telegram.ENV_SIN_DOTENV, "1")
+
+    assert buzon_telegram.cargar_dotenv() is False
+    assert buzon_telegram.token() is None
+    assert buzon_telegram.chat_configurado() is False
+

@@ -22,12 +22,19 @@ CHAT_AUTORIZADO = "555000111"
 
 @pytest.fixture(autouse=True)
 def entorno(tmp_path, monkeypatch):
-    """Cola y PID en `tmp_path`; sin profundidad de delegación ni Telegram heredados del entorno."""
+    """Cola y PID en `tmp_path`; sin profundidad de delegación ni Telegram heredados del entorno.
+
+    S2.30b: la carga del `.env` queda APAGADA y la marca de carga reiniciada, para que ninguna prueba
+    lea el `.env` REAL del repo (el estado de Telegram se prueba con variables falsas).
+    """
     monkeypatch.setenv("ECOSISTEMA_DB_BUZON", str(tmp_path / "buzon_ordenes.db"))
     monkeypatch.setenv("ECOSISTEMA_BUZON_PID", str(tmp_path / "buzon_ordenes.pid"))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.delenv(buzon_telegram.ENV_BOT, raising=False)
     monkeypatch.delenv(buzon_telegram.ENV_CHAT, raising=False)
+    monkeypatch.setenv(buzon_telegram.ENV_SIN_DOTENV, "1")
+    monkeypatch.delenv(buzon_telegram.ENV_DOTENV, raising=False)
+    monkeypatch.setattr(buzon_telegram, "_DOTENV_CARGADO", None)
     return tmp_path
 
 
@@ -239,6 +246,94 @@ def test_sin_cierre_en_la_espera_no_inventa_el_cierre(entorno):
     assert cerrada["estado"] == buzon_cola.ERROR
     assert cerrada["detalle"] == buzon_ordenes.DETALLE_SIN_CIERRE
     assert cerrada["costo_usd"] == pytest.approx(0.03)
+    assert "sigue en curso" in cerrada["respuesta"]
+
+
+# ------------------------------------------------- fallo terminal del despacho (S2.30b, 36f)
+
+
+def _orden_con_monitor(monitor, rol=None, texto="revisa el backlog"):
+    """Procesa una orden con el monitor doble indicado y devuelve la fila cerrada."""
+    orden = _orden_pendiente(texto=texto, rol=rol)
+    return buzon_ordenes._procesar_orden(
+        orden,
+        despachar=DespachadorFalso(),
+        monitorear=monitor,
+        enrutar_fn=lambda _texto: _decision(rol or "documentador"),
+    )
+
+
+def test_un_despacho_fallido_cierra_con_la_causa_real(entorno):
+    monitor = MonitorFalso(
+        {
+            "completado": False,
+            "estado": "fallido",
+            "costo_usd": 0.0,
+            "respuesta": "Authentication Fails (governor) (request_id: cf4a93d7-2256)",
+        }
+    )
+
+    cerrada = _orden_con_monitor(monitor)
+
+    assert cerrada["estado"] == buzon_cola.ERROR
+    assert cerrada["detalle"] == "fallido"
+    assert "Authentication Fails" in cerrada["respuesta"]
+    assert "sigue en curso" not in cerrada["respuesta"]
+
+
+def test_la_causa_de_un_fallo_se_redacta_y_se_trunca(entorno):
+    config = buzon_ordenes.cargar_config()
+    monitor = MonitorFalso(
+        {
+            "completado": False,
+            "estado": "fallido",
+            "respuesta": f"401 api_key={FALSA} rechazada " + "b" * 5000,
+        }
+    )
+
+    cerrada = _orden_con_monitor(monitor)
+
+    respuesta = cerrada["respuesta"]
+    assert FALSA not in respuesta
+    assert "api_key=***" in respuesta
+    assert len(respuesta) <= config["max_largo_respuesta"]
+    assert respuesta.endswith(buzon_ordenes.MARCA_TRUNCADO)
+
+
+def test_un_fallo_sin_causa_no_dice_que_sigue_en_curso(entorno):
+    cerrada = _orden_con_monitor(MonitorFalso({"completado": False, "estado": "fallido"}))
+
+    assert cerrada["estado"] == buzon_cola.ERROR
+    assert cerrada["detalle"] == "fallido"
+    assert cerrada["respuesta"] == buzon_ordenes.RESPUESTA_FALLIDO
+
+
+def test_procedencia_rechazada_tambien_cierra_con_su_causa(entorno):
+    monitor = MonitorFalso(
+        {
+            "completado": False,
+            "estado": "procedencia_rechazada",
+            "respuesta": "modelo real distinto del declarado",
+        }
+    )
+
+    cerrada = _orden_con_monitor(monitor)
+
+    assert cerrada["estado"] == buzon_cola.ERROR
+    assert cerrada["detalle"] == "procedencia_rechazada"
+    assert "modelo real distinto" in cerrada["respuesta"]
+
+
+def test_un_despacho_fallido_de_genealogia_no_copia_texto_del_hijo(entorno):
+    monitor = MonitorFalso(
+        {"completado": False, "estado": "fallido", "respuesta": "nombre y fecha del acta"}
+    )
+
+    cerrada = _orden_con_monitor(monitor, rol="consulta-genealogia")
+
+    assert cerrada["estado"] == buzon_cola.ERROR
+    assert cerrada["respuesta"] == buzon_ordenes.RESPUESTA_FALLIDO
+
 
 
 # ------------------------------------------------------------- lock, profundidad y bucle
