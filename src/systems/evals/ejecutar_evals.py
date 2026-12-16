@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -60,9 +61,195 @@ _CLAVES_CONFIG = (
     "dir_clones",
 )
 
+_MODELO_ROL_RE = re.compile(
+    r"^(@?[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._:-]*\Z"
+)
+_ETIQUETA_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")
+_ROLES_EXCLUIDOS_MODELO = frozenset({"consulta-genealogia"})
+_RUTA_SSOT_REL = Path("src") / "core" / "config_roles_modelos.json"
+_RUTA_ALLOWLIST_REL = Path("src") / "core" / "config_guardrails_llm.json"
+
 
 class ErrorConfiguracion(RuntimeError):
     """Configuracion del banco invalida (fail-closed, sin gastar)."""
+
+
+def validar_modelo_rol(modelo: str) -> str:
+    """Valida el identificador de modelo para `--modelo-rol` (fail-closed)."""
+    if (
+        not isinstance(modelo, str)
+        or not modelo
+        or any(ch.isspace() for ch in modelo)
+        or ".." in modelo
+        or "\\" in modelo
+        or not _MODELO_ROL_RE.fullmatch(modelo)
+    ):
+        raise ErrorConfiguracion(f"Modelo invalido para --modelo-rol: {modelo!r}")
+    return modelo
+
+
+def validar_etiqueta(etiqueta: str) -> str:
+    """Valida la etiqueta de corrida (solo letras, numeros, guion y guion bajo)."""
+    if not isinstance(etiqueta, str) or not _ETIQUETA_RE.fullmatch(etiqueta):
+        raise ErrorConfiguracion(
+            f"Etiqueta invalida {etiqueta!r}: usa solo letras, numeros, '-' y '_'."
+        )
+    return etiqueta
+
+
+def seleccionar_casos_por_ids(casos: list[dict], ids_texto: str) -> list[dict]:
+    """Filtra y ordena casos de tipo `tarea` segun `--ids`, rechazando duplicados o invalidos."""
+    if not isinstance(ids_texto, str) or not ids_texto.strip():
+        raise ErrorConfiguracion("La lista de --ids no puede estar vacia.")
+    crudos = [parte.strip() for parte in ids_texto.split(",")]
+    if any(not cid for cid in crudos):
+        raise ErrorConfiguracion(f"Lista de --ids mal formada (elementos vacios): {ids_texto!r}")
+
+    vistos: set[str] = set()
+    por_id = {c["id"]: c for c in casos if isinstance(c, dict) and "id" in c}
+    seleccionados: list[dict] = []
+    for cid in crudos:
+        if cid in vistos:
+            raise ErrorConfiguracion(f"ID repetido en --ids: {cid}")
+        vistos.add(cid)
+        caso = por_id.get(cid)
+        if caso is None:
+            raise ErrorConfiguracion(f"ID inexistente en el dataset: {cid}")
+        if caso.get("tipo") != "tarea":
+            raise ErrorConfiguracion(
+                f"El caso {cid} no es de tipo 'tarea' (tipo={caso.get('tipo')!r})."
+            )
+        seleccionados.append(caso)
+    return seleccionados
+
+
+def validar_clon_para_modelo(
+    clon: Path,
+    dir_clones: Path,
+    raiz: Path | None = None,
+) -> Path:
+    """Exige que el clon resuelto viva dentro de `dir_clones` y nunca sea la raiz principal."""
+    clon_res = Path(clon).resolve()
+    dir_clones_res = Path(dir_clones).resolve()
+    raices_prohibidas = {RAIZ_PRINCIPAL.resolve()}
+    if raiz is not None:
+        raices_prohibidas.add(Path(raiz).resolve())
+    for prohibida in raices_prohibidas:
+        if clon_res == prohibida or clon_res.is_relative_to(prohibida):
+            raise ErrorConfiguracion(
+                f"Prohibido aplicar --modelo-rol en la raiz principal: {clon_res}"
+            )
+    if clon_res == dir_clones_res or not clon_res.is_relative_to(dir_clones_res):
+        raise ErrorConfiguracion(
+            f"El clon {clon_res} esta fuera de dir_clones ({dir_clones_res}); abortado."
+        )
+    return clon_res
+
+
+def _leer_json_dict(ruta: Path, etiqueta: str) -> dict:
+    if not ruta.is_file():
+        raise ErrorConfiguracion(f"Falta {etiqueta} en el clon: {ruta}")
+    try:
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ErrorConfiguracion(f"No se pudo leer {etiqueta} ({ruta}): {exc}") from exc
+    if not isinstance(datos, dict):
+        raise ErrorConfiguracion(f"{etiqueta} no es un objeto JSON valido: {ruta}")
+    return datos
+
+
+def aplicar_modelo_rol_en_clon(
+    clon: Path,
+    caso: dict,
+    modelo: str,
+    *,
+    dir_clones: Path,
+    raiz: Path | None = None,
+) -> None:
+    """Reescribe solo `roles[rol_esperado]` y la allowlist dentro del clon de forma idempotente."""
+    modelo = validar_modelo_rol(modelo)
+    clon_res = validar_clon_para_modelo(clon, dir_clones, raiz=raiz)
+    rol = caso.get("rol_esperado")
+    if not rol or not isinstance(rol, str):
+        raise ErrorConfiguracion("El caso no define rol_esperado valido.")
+    if rol in _ROLES_EXCLUIDOS_MODELO:
+        raise ErrorConfiguracion(
+            f"El rol '{rol}' no admite --modelo-rol (conserva su modelo)."
+        )
+
+    ruta_ssot = clon_res / _RUTA_SSOT_REL
+    ruta_allowlist = clon_res / _RUTA_ALLOWLIST_REL
+    ssot = _leer_json_dict(ruta_ssot, "SSOT de roles/modelos")
+    allowlist = _leer_json_dict(ruta_allowlist, "allowlist de guardrails")
+
+    roles = ssot.get("roles")
+    if not isinstance(roles, dict) or not isinstance(roles.get(rol), dict):
+        raise ErrorConfiguracion(f"El rol '{rol}' no existe en el SSOT del clon: {ruta_ssot}")
+    modelos = allowlist.get("modelos")
+    if not isinstance(modelos, dict):
+        raise ErrorConfiguracion(f"Falta el mapa 'modelos' en la allowlist del clon: {ruta_allowlist}")
+
+    cfg_rol = roles[rol]
+    ssot_cambiado = cfg_rol.get("model") != modelo or (
+        "provider" in cfg_rol and cfg_rol.get("provider") != "openrouter"
+    )
+    cfg_rol["model"] = modelo
+    if "provider" in cfg_rol:
+        cfg_rol["provider"] = "openrouter"
+
+    allowlist_cambiada = modelo not in modelos
+    if allowlist_cambiada:
+        modelos[modelo] = "openrouter"
+
+    if ssot_cambiado:
+        ruta_ssot.write_text(json.dumps(ssot, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+    if allowlist_cambiada:
+        ruta_allowlist.write_text(
+            json.dumps(allowlist, ensure_ascii=False, indent=4) + "\n", encoding="utf-8"
+        )
+
+
+def crear_hook_modelo_rol(
+    modelo: str,
+    *,
+    dir_clones: Path,
+    raiz: Path | None = None,
+):
+    """Construye el `hook_clon(clon, caso)` para evaluar un rol con modelo alternativo."""
+    modelo_validado = validar_modelo_rol(modelo)
+    dir_clones_path = Path(dir_clones)
+
+    def _hook(clon: Path, caso: dict) -> None:
+        aplicar_modelo_rol_en_clon(
+            clon, caso, modelo_validado, dir_clones=dir_clones_path, raiz=raiz
+        )
+
+    return _hook
+
+
+def _leer_modelo_rol_ssot(base: Path | None, rol: str | None) -> str | None:
+    if base is None or not rol:
+        return None
+    ruta = Path(base) / _RUTA_SSOT_REL
+    if not ruta.is_file():
+        return None
+    try:
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    roles = datos.get("roles") if isinstance(datos, dict) else None
+    cfg_rol = roles.get(rol) if isinstance(roles, dict) else None
+    modelo = cfg_rol.get("model") if isinstance(cfg_rol, dict) else None
+    return str(modelo) if modelo else None
+
+
+def _resolver_modelo_evaluado(clon: Path | None, raiz: Path, rol: str | None) -> str | None:
+    """Lee `roles[rol].model` del SSOT del clon (tras hook) o del SSOT principal si falta."""
+    for base in (clon, raiz, RAIZ_PRINCIPAL):
+        modelo = _leer_modelo_rol_ssot(base, rol)
+        if modelo is not None:
+            return modelo
+    return None
 
 
 def cargar_config(ruta: Path | None = None) -> dict:
@@ -284,11 +471,14 @@ def _resultado_base(caso: dict, **extra) -> dict:
         "tipo": caso["tipo"],
         "consulta": caso["consulta"],
         "rol_esperado": caso["rol_esperado"],
+        "modelo_evaluado": None,
         "estado": "pendiente",
         "puntaje": None,
         "cumple_criterios": None,
         "justificacion": "",
         "cierre": None,
+        "cierre_estado": None,
+        "procedencia_veredicto": None,
         "rc": None,
         "costo_agente_usd": 0.0,
         "costo_juez_usd": 0.0,
@@ -318,9 +508,11 @@ def _juicio_error(exc: Exception) -> dict:
 def _linea_tarea(resultado: dict) -> str:
     puntaje = resultado.get("puntaje")
     puntaje_txt = "sin puntaje" if puntaje is None else f"{puntaje:g}"
+    modelo = resultado.get("modelo_evaluado") or "desconocido"
     return (
-        f"{resultado['id']} {resultado['rol_esperado']} | estado={resultado['estado']} "
-        f"| puntaje={puntaje_txt} | {resultado['justificacion'][:120]}"
+        f"{resultado['id']} {resultado['rol_esperado']} | modelo={modelo} "
+        f"| estado={resultado['estado']} | puntaje={puntaje_txt} "
+        f"| {resultado['justificacion'][:120]}"
     )
 
 
@@ -573,11 +765,15 @@ def ejecutar_tareas(
                 huellas_hook = {
                     ruta: _huella_ruta_clon(clon, ruta) for ruta in sorted(rutas_hook)
                 }
+            modelo_evaluado = _resolver_modelo_evaluado(
+                clon, raiz, caso.get("rol_esperado")
+            )
             try:
                 despacho = despachar(clon, caso["rol_esperado"], caso["consulta"], timeout_s)
             except Exception as exc:  # noqa: BLE001  un despacho roto no tumba la corrida
                 resultado = _resultado_base(
                     caso,
+                    modelo_evaluado=modelo_evaluado,
                     estado="error_despacho",
                     puntaje=0.0,
                     justificacion=f"El despacho fallo: {type(exc).__name__}: {exc}",
@@ -590,10 +786,18 @@ def ejecutar_tareas(
             alcance_sucio = bool(violaciones)
             costo_agente = float(despacho.get("costo_usd") or 0.0)
             acumulado += costo_agente
+            cierre = despacho.get("cierre")
+            cierre_estado = cierre.get("estado") if isinstance(cierre, dict) else None
+            procedencia_veredicto = (
+                cierre.get("procedencia") if isinstance(cierre, dict) else None
+            )
             resultado = _resultado_base(
                 caso,
+                modelo_evaluado=modelo_evaluado,
                 rc=despacho.get("rc"),
-                cierre=despacho.get("cierre"),
+                cierre=cierre,
+                cierre_estado=cierre_estado,
+                procedencia_veredicto=procedencia_veredicto,
                 costo_agente_usd=round(costo_agente, 6),
                 duracion_s=despacho.get("duracion_s"),
             )
@@ -726,7 +930,7 @@ def _correr_ruteo(casos: list[dict]) -> int:
 
 
 def main(argv=None) -> int:
-    """Entrada del CLI. Sin `--tareas` (o con `--solo-ruteo`) nunca se gasta dinero."""
+    """Entrada del CLI. Sin `--tareas` ni `--ids` (o con `--solo-ruteo`) nunca se gasta dinero."""
     habilitar_utf8()
     parser = argparse.ArgumentParser(
         description="Banco de evaluacion del ecosistema (ruteo determinista + juez LLM)."
@@ -739,6 +943,24 @@ def main(argv=None) -> int:
         type=int,
         metavar="N",
         help="Corre el ruteo y los primeros N casos de tipo tarea (gasta dinero).",
+    )
+    parser.add_argument(
+        "--ids",
+        type=str,
+        metavar="ID1,ID2",
+        help="Lista de IDs de casos de tipo tarea, en ese orden (manda sobre --tareas).",
+    )
+    parser.add_argument(
+        "--modelo-rol",
+        type=str,
+        metavar="MODEL",
+        help="Sobreescribe en el clon el modelo del rol evaluado (no permitido para consulta-genealogia).",
+    )
+    parser.add_argument(
+        "--etiqueta",
+        type=str,
+        metavar="TEXTO",
+        help="Etiqueta opcional (letras, numeros, '-' y '_') para nombrar la corrida.",
     )
     parser.add_argument(
         "--tope", type=float, metavar="USD", help="Sobreescribe tope_usd de config_evals.json."
@@ -760,19 +982,48 @@ def main(argv=None) -> int:
         if juez_tipo == "agy"
         else config["modelo_juez"]
     )
-    print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {juez_etiqueta}")
 
-    if args.tareas is None:
+    if args.tareas is None and args.ids is None:
+        if args.modelo_rol is not None or args.etiqueta is not None:
+            print(
+                "ERROR: --modelo-rol y --etiqueta requieren --tareas o --ids (abortado sin gastar).",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {juez_etiqueta}")
         if not args.solo_ruteo:
             print("Sin --tareas se corre solo el ruteo: nunca se gasta sin pedirlo.")
         return _correr_ruteo(casos)
+
     if args.solo_ruteo:
+        print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {juez_etiqueta}")
         print("AVISO: --solo-ruteo tiene prioridad; no se gastara nada.", file=sys.stderr)
         return _correr_ruteo(casos)
-    tareas = casos_de(casos, "tarea")
-    if not 1 <= args.tareas <= len(tareas):
-        print(f"ERROR: --tareas debe estar entre 1 y {len(tareas)}.", file=sys.stderr)
+
+    try:
+        etiqueta = validar_etiqueta(args.etiqueta) if args.etiqueta is not None else None
+        modelo_rol = validar_modelo_rol(args.modelo_rol) if args.modelo_rol is not None else None
+        if args.ids is not None:
+            tareas_seleccionadas = seleccionar_casos_por_ids(casos, args.ids)
+            ids_cabecera: list[str] | None = [c["id"] for c in tareas_seleccionadas]
+        else:
+            tareas = casos_de(casos, "tarea")
+            if not 1 <= args.tareas <= len(tareas):
+                print(f"ERROR: --tareas debe estar entre 1 y {len(tareas)}.", file=sys.stderr)
+                return 1
+            tareas_seleccionadas = tareas[: args.tareas]
+            ids_cabecera = None
+        if modelo_rol is not None:
+            for caso in tareas_seleccionadas:
+                if caso.get("rol_esperado") in _ROLES_EXCLUIDOS_MODELO:
+                    raise ErrorConfiguracion(
+                        f"El caso {caso['id']} usa '{caso['rol_esperado']}', "
+                        "que no admite --modelo-rol."
+                    )
+    except ErrorConfiguracion as exc:
+        print(f"ERROR de configuracion: {exc}", file=sys.stderr)
         return 1
+
     if os.environ.get("ECOSISTEMA_DELEGATION_DEPTH"):
         print(
             "ERROR: ECOSISTEMA_DELEGATION_DEPTH ya esta definida en el entorno; el banco "
@@ -784,8 +1035,13 @@ def main(argv=None) -> int:
     print(f"Tope vigente: US$ {config['tope_usd']:.4f} | juez: {juez_etiqueta}")
     ruteo = evaluar_ruteo(casos)
     _imprimir_ruteo(ruteo)
+    hook_clon = (
+        crear_hook_modelo_rol(modelo_rol, dir_clones=Path(config["dir_clones"]))
+        if modelo_rol is not None
+        else None
+    )
     try:
-        resultado = ejecutar_tareas(tareas[: args.tareas], config)
+        resultado = ejecutar_tareas(tareas_seleccionadas, config, hook_clon=hook_clon)
     except (ErrorConfiguracion, clon_mod.ClonError) as exc:
         print(f"ERROR de configuracion: {exc}", file=sys.stderr)
         return 1
@@ -798,6 +1054,9 @@ def main(argv=None) -> int:
             "juez": juez_tipo,
             "modelo_juez": config["modelo_juez"],
             "modelo_juez_agy": config.get("modelo_juez_agy", MODELO_JUEZ_AGY_DEFAULT),
+            "modelo_rol": modelo_rol,
+            "ids": ids_cabecera,
+            "etiqueta": etiqueta,
         },
         "ruteo": {
             clave: ruteo[clave]
