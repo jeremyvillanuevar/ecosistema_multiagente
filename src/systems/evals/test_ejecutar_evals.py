@@ -950,3 +950,361 @@ def test_main_usa_juez_default_agy_si_config_omite_juez(monkeypatch, tmp_path):
     assert guardados["cabecera"]["juez"] == juez_mod.JUEZ_DEFAULT == "agy"
 
 
+# --- Evals con --ids, --modelo-rol y --etiqueta (S2.38 / 36u-a) ---
+
+
+def _crear_clon_falso_ssot(clon: Path, *, con_provider: bool = True) -> tuple[Path, Path]:
+    """Crea SSOT y allowlist falsos dentro de un clon temporal."""
+    prog = {"model": "@preset/ejecutor-cohere-fp8", "prioridad": "mid", "enrutable": True}
+    if con_provider:
+        prog["provider"] = "openrouter"
+    ssot = {
+        "_tiers": {"mid": {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash"}},
+        "roles": {
+            "programador": prog,
+            "documentador": {
+                "provider": "openrouter",
+                "model": "@preset/ejecutor-cohere-fp8",
+                "prioridad": "mid",
+            },
+            "consulta-genealogia": {
+                "provider": "openrouter",
+                "model": "deepseek/deepseek-v4.1-flash",
+                "prioridad": "mid",
+            },
+        },
+    }
+    allowlist = {
+        "timeout_minimo": 5,
+        "modelos": {
+            "@preset/ejecutor-cohere-fp8": "openrouter",
+            "deepseek-flash": "deepseek",
+        },
+    }
+    ruta_ssot = clon / "src" / "core" / "config_roles_modelos.json"
+    ruta_allow = clon / "src" / "core" / "config_guardrails_llm.json"
+    ruta_ssot.parent.mkdir(parents=True, exist_ok=True)
+    ruta_ssot.write_text(json.dumps(ssot, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+    ruta_allow.write_text(
+        json.dumps(allowlist, ensure_ascii=False, indent=4) + "\n", encoding="utf-8"
+    )
+    return ruta_ssot, ruta_allow
+
+
+def _parchear_main_sin_gasto(monkeypatch, tmp_path, casos, *, config=None, capturar=None):
+    cfg = dict(config or {**CONFIG, "dir_clones": str(tmp_path / "clones")})
+    monkeypatch.setattr(runner, "cargar_config", lambda: dict(cfg))
+    monkeypatch.setattr(runner, "cargar_casos", lambda: list(casos))
+    monkeypatch.setattr(
+        runner,
+        "evaluar_ruteo",
+        lambda _c: {
+            "aciertos": 1,
+            "total": 1,
+            "exactitud": 1.0,
+            "misroutes": [],
+            "aciertos_por_fallback": 0,
+        },
+    )
+    monkeypatch.setattr(runner, "_imprimir_ruteo", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "_commit_actual", lambda: "abc1234")
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+
+    def fake_ejecutar(tareas_sel, _cfg, **kwargs):
+        if capturar is not None:
+            capturar["tareas"] = tareas_sel
+            capturar["hook_clon"] = kwargs.get("hook_clon")
+        return {
+            "casos": [],
+            "tope_usd": cfg["tope_usd"],
+            "detenido_por_tope": False,
+            "principal_modificado": False,
+            "costo_agentes_usd": 0.0,
+            "costo_juez_usd": 0.0,
+            "costo_total_usd": 0.0,
+            "sin_respuesta": 0,
+            "timeout": 0,
+            "puntaje_medio": None,
+            "calibracion": None,
+        }
+
+    guardados = {}
+    monkeypatch.setattr(runner, "ejecutar_tareas", fake_ejecutar)
+    monkeypatch.setattr(
+        runner,
+        "_guardar_resultados",
+        lambda datos, *a, **k: guardados.update(datos) or (tmp_path / "r.json"),
+    )
+    return guardados
+
+
+def test_seleccionar_casos_por_ids_filtra_ordena_y_valida():
+    casos = [
+        {"id": "R01", "tipo": "ruteo", "consulta": "r", "rol_esperado": "programador"},
+        *_casos(4),
+    ]
+    seleccion = runner.seleccionar_casos_por_ids(casos, "T04, T01, T03")
+    assert [c["id"] for c in seleccion] == ["T04", "T01", "T03"]
+
+    with pytest.raises(runner.ErrorConfiguracion, match="inexistente"):
+        runner.seleccionar_casos_por_ids(casos, "T01,T99")
+    with pytest.raises(runner.ErrorConfiguracion, match="tarea"):
+        runner.seleccionar_casos_por_ids(casos, "R01")
+    with pytest.raises(runner.ErrorConfiguracion, match="repetido"):
+        runner.seleccionar_casos_por_ids(casos, "T01,T01")
+    with pytest.raises(runner.ErrorConfiguracion):
+        runner.seleccionar_casos_por_ids(casos, "")
+    with pytest.raises(runner.ErrorConfiguracion):
+        runner.seleccionar_casos_por_ids(casos, "T01,,T02")
+
+
+def test_cli_ids_manda_sobre_tareas_y_guarda_cabecera(monkeypatch, tmp_path):
+    casos = _casos(5)
+    captura = {}
+    guardados = _parchear_main_sin_gasto(monkeypatch, tmp_path, casos, capturar=captura)
+
+    rc = runner.main(
+        [
+            "--tareas",
+            "1",
+            "--ids",
+            "T05,T02",
+            "--modelo-rol",
+            "qwen/qwen3-coder:free",
+            "--etiqueta",
+            "exp_qwen-01",
+        ]
+    )
+    assert rc == 0
+    assert [c["id"] for c in captura["tareas"]] == ["T05", "T02"]
+    assert callable(captura["hook_clon"])
+    assert guardados["cabecera"]["modelo_rol"] == "qwen/qwen3-coder:free"
+    assert guardados["cabecera"]["ids"] == ["T05", "T02"]
+    assert guardados["cabecera"]["etiqueta"] == "exp_qwen-01"
+
+
+def test_cli_ids_sin_tareas_funciona_y_sin_ids_deja_cabecera_none(monkeypatch, tmp_path):
+    casos = _casos(3)
+    captura = {}
+    guardados = _parchear_main_sin_gasto(monkeypatch, tmp_path, casos, capturar=captura)
+
+    assert runner.main(["--ids", "T03,T01"]) == 0
+    assert [c["id"] for c in captura["tareas"]] == ["T03", "T01"]
+    assert guardados["cabecera"]["ids"] == ["T03", "T01"]
+    assert guardados["cabecera"]["modelo_rol"] is None
+    assert guardados["cabecera"]["etiqueta"] is None
+
+    guardados.clear()
+    assert runner.main(["--tareas", "2"]) == 0
+    assert [c["id"] for c in captura["tareas"]] == ["T01", "T02"]
+    assert guardados["cabecera"]["ids"] is None
+
+
+def test_cli_opciones_nuevas_sin_tareas_ni_ids_fallan_sin_gastar(monkeypatch, tmp_path):
+    casos = _casos(2)
+    _parchear_main_sin_gasto(monkeypatch, tmp_path, casos)
+
+    def prohibido(*_a, **_k):
+        raise AssertionError("no debe ejecutar tareas")
+
+    monkeypatch.setattr(runner, "ejecutar_tareas", prohibido)
+    assert runner.main(["--modelo-rol", "deepseek/deepseek-v4.1-flash"]) == 1
+    assert runner.main(["--etiqueta", "prueba_1"]) == 1
+    assert runner.main(["--solo-ruteo", "--modelo-rol", "deepseek/deepseek-v4.1-flash"]) == 1
+    assert runner.main(["--ids", "T01", "--etiqueta", "mala etiqueta!"]) == 1
+    assert runner.main(["--ids", "T01", "--modelo-rol", "modelo con espacios"]) == 1
+
+
+def test_cli_rechaza_consulta_genealogia_con_modelo_rol_sin_gastar(monkeypatch, tmp_path):
+    casos = [
+        {"id": "T01", "tipo": "tarea", "consulta": "p1", "rol_esperado": "programador"},
+        {"id": "T03", "tipo": "tarea", "consulta": "g1", "rol_esperado": "consulta-genealogia"},
+    ]
+    _parchear_main_sin_gasto(monkeypatch, tmp_path, casos)
+
+    def prohibido(*_a, **_k):
+        raise AssertionError("no debe ejecutar tareas con consulta-genealogia")
+
+    monkeypatch.setattr(runner, "ejecutar_tareas", prohibido)
+    assert runner.main(["--ids", "T01,T03", "--modelo-rol", "qwen/qwen3-coder:free"]) == 1
+
+
+def test_hook_modelo_rol_reescribe_solo_rol_allowlist_y_es_idempotente(tmp_path):
+    dir_clones = tmp_path / "clones"
+    clon = dir_clones / "T01_stamp"
+    ruta_ssot, ruta_allow = _crear_clon_falso_ssot(clon)
+    caso = {"id": "T01", "tipo": "tarea", "rol_esperado": "programador"}
+    modelo = "qwen/qwen3-coder:free"
+    hook = runner.crear_hook_modelo_rol(modelo, dir_clones=dir_clones, raiz=tmp_path / "principal")
+
+    hook(clon, caso)
+    ssot_1 = ruta_ssot.read_text(encoding="utf-8")
+    allow_1 = ruta_allow.read_text(encoding="utf-8")
+
+    datos_ssot = json.loads(ssot_1)
+    assert datos_ssot["roles"]["programador"]["model"] == modelo
+    assert datos_ssot["roles"]["programador"]["provider"] == "openrouter"
+    assert datos_ssot["roles"]["programador"]["prioridad"] == "mid"
+    assert datos_ssot["roles"]["documentador"]["model"] == "@preset/ejecutor-cohere-fp8"
+    assert datos_ssot["roles"]["consulta-genealogia"]["model"] == "deepseek/deepseek-v4.1-flash"
+    assert datos_ssot["_tiers"]["mid"]["model"] == "deepseek/deepseek-v4.1-flash"
+
+    datos_allow = json.loads(allow_1)
+    assert datos_allow["modelos"][modelo] == "openrouter"
+    assert datos_allow["modelos"]["deepseek-flash"] == "deepseek"
+
+    # Idempotente: segunda ejecucion deja archivos identicos.
+    hook(clon, caso)
+    assert ruta_ssot.read_text(encoding="utf-8") == ssot_1
+    assert ruta_allow.read_text(encoding="utf-8") == allow_1
+
+
+def test_hook_modelo_rol_no_agrega_provider_si_rol_no_lo_tiene(tmp_path):
+    dir_clones = tmp_path / "clones"
+    clon = dir_clones / "T01_sin_prov"
+    ruta_ssot, _ = _crear_clon_falso_ssot(clon, con_provider=False)
+    hook = runner.crear_hook_modelo_rol(
+        "deepseek/deepseek-v4.1-flash", dir_clones=dir_clones, raiz=tmp_path / "principal"
+    )
+    hook(clon, {"id": "T01", "tipo": "tarea", "rol_esperado": "programador"})
+    rol_cfg = json.loads(ruta_ssot.read_text(encoding="utf-8"))["roles"]["programador"]
+    assert rol_cfg["model"] == "deepseek/deepseek-v4.1-flash"
+    assert "provider" not in rol_cfg
+
+
+def test_hook_modelo_rol_rechaza_rutas_inseguras_modelos_invalidos_y_genealogia(tmp_path):
+    dir_clones = tmp_path / "clones"
+    raiz = tmp_path / "principal"
+    clon_valido = dir_clones / "T01_ok"
+    ruta_ssot, ruta_allow = _crear_clon_falso_ssot(clon_valido)
+    ssot_antes = ruta_ssot.read_text(encoding="utf-8")
+    allow_antes = ruta_allow.read_text(encoding="utf-8")
+    caso_prog = {"id": "T01", "tipo": "tarea", "rol_esperado": "programador"}
+    caso_gen = {"id": "T03", "tipo": "tarea", "rol_esperado": "consulta-genealogia"}
+
+    # Modelos invalidos
+    for malo in ("", "con espacios", "org/mod..1", "org\\mod", "-malo", "a/b/c", "ok/m\n"):
+        with pytest.raises(runner.ErrorConfiguracion):
+            runner.crear_hook_modelo_rol(malo, dir_clones=dir_clones, raiz=raiz)
+
+    hook = runner.crear_hook_modelo_rol(
+        "qwen/qwen3-coder:free", dir_clones=dir_clones, raiz=raiz
+    )
+
+    # Rechaza consulta-genealogia sin tocar archivos del clon
+    with pytest.raises(runner.ErrorConfiguracion, match="consulta-genealogia"):
+        hook(clon_valido, caso_gen)
+    assert ruta_ssot.read_text(encoding="utf-8") == ssot_antes
+    assert ruta_allow.read_text(encoding="utf-8") == allow_antes
+
+    # Rechaza raiz principal (real y simulada)
+    with pytest.raises(runner.ErrorConfiguracion):
+        hook(runner.RAIZ_PRINCIPAL, caso_prog)
+    _crear_clon_falso_ssot(raiz)
+    with pytest.raises(runner.ErrorConfiguracion):
+        hook(raiz, caso_prog)
+
+    # Rechaza ruta fuera de dir_clones y dir_clones mismo
+    fuera = tmp_path / "otro" / "clon"
+    ruta_ssot_fuera, _ = _crear_clon_falso_ssot(fuera)
+    ssot_fuera_antes = ruta_ssot_fuera.read_text(encoding="utf-8")
+    with pytest.raises(runner.ErrorConfiguracion):
+        hook(fuera, caso_prog)
+    assert ruta_ssot_fuera.read_text(encoding="utf-8") == ssot_fuera_antes
+
+    with pytest.raises(runner.ErrorConfiguracion):
+        hook(dir_clones, caso_prog)
+
+
+def test_resultados_guardan_modelo_evaluado_cierre_procedencia_y_linea(tmp_path):
+    dir_clones = tmp_path / "clones"
+    raiz = tmp_path / "principal"
+    _crear_clon_falso_ssot(raiz)
+    modelo_alt = "qwen/qwen3-coder:free"
+    impresos: list[str] = []
+
+    def preparar(destino):
+        d = Path(destino)
+        _crear_clon_falso_ssot(d)
+        return d
+
+    def despachar(_clon, _rol, _consulta, _timeout):
+        return {
+            "rc": 0,
+            "estado": "ok",
+            "texto": "respuesta",
+            "costo_usd": 0.001,
+            "cierre": {"estado": "procedencia_rechazada", "procedencia": "UNKNOWN"},
+            "duracion_s": 1.2,
+        }
+
+    def git_status(ruta):
+        if Path(ruta) == raiz:
+            return ""
+        return (
+            " M src/core/config_roles_modelos.json\n"
+            " M src/core/config_guardrails_llm.json"
+        )
+
+    hook = runner.crear_hook_modelo_rol(modelo_alt, dir_clones=dir_clones, raiz=raiz)
+    res_con_hook = runner.ejecutar_tareas(
+        _casos(1),
+        {**CONFIG, "juez": "agy", "muestra_calibracion": 0.0},
+        despachar=despachar,
+        juzgar_agy=lambda *a, **k: {
+            "estado": "ok",
+            "puntaje": 9.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "ok",
+            "costo_usd": 0.0,
+        },
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        hook_clon=hook,
+        git_status_fn=git_status,
+        raiz=raiz,
+        dir_clones=dir_clones,
+        stamp="con_hook",
+        imprimir=impresos.append,
+    )
+    caso_hook = res_con_hook["casos"][0]
+    assert caso_hook["estado"] == "ok"
+    assert caso_hook["modelo_evaluado"] == modelo_alt
+    assert caso_hook["cierre_estado"] == "procedencia_rechazada"
+    assert caso_hook["procedencia_veredicto"] == "UNKNOWN"
+    assert f"modelo={modelo_alt}" in impresos[0]
+
+    impresos.clear()
+    res_sin_hook = runner.ejecutar_tareas(
+        _casos(1),
+        {**CONFIG, "juez": "agy", "muestra_calibracion": 0.0},
+        despachar=lambda *a: {
+            "rc": 0,
+            "estado": "ok",
+            "texto": "respuesta",
+            "costo_usd": 0.001,
+            "cierre": {"estado": "completado", "procedencia": "MATCH"},
+            "duracion_s": 1.0,
+        },
+        juzgar_agy=lambda *a, **k: {
+            "estado": "ok",
+            "puntaje": 8.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "ok",
+            "costo_usd": 0.0,
+        },
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        git_status_fn=lambda _r: "",
+        raiz=raiz,
+        dir_clones=dir_clones,
+        stamp="sin_hook",
+        imprimir=impresos.append,
+    )
+    caso_sin = res_sin_hook["casos"][0]
+    assert caso_sin["modelo_evaluado"] == "@preset/ejecutor-cohere-fp8"
+    assert caso_sin["cierre_estado"] == "completado"
+    assert caso_sin["procedencia_veredicto"] == "MATCH"
+    assert "modelo=@preset/ejecutor-cohere-fp8" in impresos[0]
+
+

@@ -9,4 +9,4 @@ Herramienta a demanda (no es un rol del SSOT ni un skill de cada tarea):
 El banco MIDE; no arregla. Los misroutes conocidos (H-3) se reportan, no se ocultan.
 """
 
-__all__ = ["casos", "clon", "ejecutar_evals", "juez", "ruteo"]
+__all__ = ["casos", "clon", "comparar_modelos", "ejecutar_evals", "juez", "ruteo"]
