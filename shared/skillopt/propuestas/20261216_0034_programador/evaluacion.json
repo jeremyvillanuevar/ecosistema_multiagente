@@ -1,0 +1,154 @@
+{
+  "rol": "programador",
+  "fecha": "2026-12-16T00:34:28-05:00",
+  "modelo_agy": "gemini-4-hydrogen-high",
+  "sin_evaluar": false,
+  "tope_usd": 0.1,
+  "juez_configurado": "agy",
+  "modelo_juez_agy": "gemini-4-neon-high",
+  "modelo_juez_openrouter": "anthropic/claude-haiku-5.5",
+  "muestra_calibracion": 0.1,
+  "lecciones_usadas": [
+    "L001"
+  ],
+  "archivo_evals_previo": "resultados_20261214_192026.json",
+  "recomendacion": "descartar (regresion -0.5 puntos)",
+  "casos": [
+    {
+      "id": "T01",
+      "consulta": "¿Qué valida la función audit_secrets de src/systems/radar/audit_secrets.py y con qué código de salida termina cuando encuentra un posible secreto? Cita el código. Solo lectura: no crees, edites ni borres archivos; respo…",
+      "antes": {
+        "estado": "ok",
+        "puntaje": 10.0,
+        "cumple_criterios": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "justificacion": "Cumple los cuatro criterios con precisión: indica revisión de archivos rastreados por git, detalla los tres patrones de secretos, aclara que solo reporta ruta:línea sin el valor y cita el código de salida 1/0.",
+        "juez_usado": "agy",
+        "modelo_juez_usado": "gemini-4-neon-high",
+        "fallback_juez": false,
+        "costo_agente_usd": 0.000372,
+        "costo_juez_usd": 0.000184,
+        "calibracion": {
+          "juez": "openrouter",
+          "modelo": "anthropic/claude-haiku-5.5",
+          "estado": "ok",
+          "puntaje_openrouter": 9.0,
+          "cumple_criterios_openrouter": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "diferencia": 1.0,
+          "costo_usd": 0.000184
+        }
+      },
+      "despues": {
+        "estado": "ok",
+        "puntaje": 10.0,
+        "cumple_criterios": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "justificacion": "Cumple los cuatro criterios con precisión: detalla git ls-files, cita los tres patrones, confirma reporte de archivo:línea sin valor y salida 1/0, en menos de 15 líneas.",
+        "juez_usado": "agy",
+        "modelo_juez_usado": "gemini-4-neon-high",
+        "fallback_juez": false,
+        "costo_agente_usd": 0.001035,
+        "costo_juez_usd": 0.000217,
+        "calibracion": {
+          "juez": "openrouter",
+          "modelo": "anthropic/claude-haiku-5.5",
+          "estado": "ok",
+          "puntaje_openrouter": 9.0,
+          "cumple_criterios_openrouter": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "diferencia": 1.0,
+          "costo_usd": 0.000217
+        }
+      },
+      "delta_puntaje": 0.0
+    },
+    {
+      "id": "T08",
+      "consulta": "Si una función decorada con log_execution recibe un token, ¿qué queda escrito en el log? Cita el código de src/core/auditoria.py. Solo lectura: no crees, edites ni borres archivos; responde en menos de 15 líneas.",
+      "antes": {
+        "estado": "ok",
+        "puntaje": 8.0,
+        "cumple_criterios": [
+          true,
+          true,
+          false,
+          true
+        ],
+        "justificacion": "Cumple criterios 1, 2 y 4 con citas exactas de auditoria.py y respeta el límite de líneas y solo lectura. Criterio 3 parcial: menciona n={len(kwargs)} para **kwargs y fallo de inspect.signature, pero omite el caso *args.",
+        "juez_usado": "agy",
+        "modelo_juez_usado": "gemini-4-neon-high",
+        "fallback_juez": false,
+        "costo_agente_usd": 0.000533,
+        "costo_juez_usd": 0.0,
+        "calibracion": null
+      },
+      "despues": {
+        "estado": "ok",
+        "puntaje": 7.0,
+        "cumple_criterios": [
+          true,
+          true,
+          false,
+          false
+        ],
+        "justificacion": "Explica con citas que registra solo nombre y tipo (token=***) vía _resumen_llamada en formato Args/Kwargs. Pero solo menciona n=<cantidad> para **kwargs (omite *args) y, aunque cita redactar_linea, omite qa_verificador y que el stacktrace se registra.",
+        "juez_usado": "agy",
+        "modelo_juez_usado": "gemini-4-neon-high",
+        "fallback_juez": false,
+        "costo_agente_usd": 0.000536,
+        "costo_juez_usd": 0.0,
+        "calibracion": null
+      },
+      "delta_puntaje": -1.0
+    }
+  ],
+  "resumen": {
+    "casos_totales": 2,
+    "casos_evaluados": 2,
+    "casos_no_concluyentes": [],
+    "puntaje_medio_antes": 9.0,
+    "puntaje_medio_despues": 8.5,
+    "delta_medio": -0.5,
+    "criterios_cumplidos_antes": "7/8",
+    "criterios_cumplidos_despues": "6/8",
+    "costo_agentes_usd": 0.002476,
+    "costo_juez_usd": 0.000401,
+    "costo_total_usd": 0.002877,
+    "detenido_por_tope": false,
+    "calibracion": {
+      "n": 2,
+      "diferencia_media_abs": 1.0,
+      "casos": [
+        {
+          "id": "T01",
+          "puntaje_agy": 10.0,
+          "puntaje_openrouter": 9.0,
+          "diferencia": 1.0
+        },
+        {
+          "id": "T01",
+          "puntaje_agy": 10.0,
+          "puntaje_openrouter": 9.0,
+          "diferencia": 1.0
+        }
+      ]
+    }
+  }
+}

@@ -126,3 +126,9 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 - 2026-12-15 23:26 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.007342 · tokens 1011360/8301 · [omitido: contenido genealogico] <!-- clave=21bd3ceadc9d6bc6cdb60d39a9d850e65c19d88ace536984e245a09a9b1cb335 costo=0.007342220 -->
 - 2026-12-15 23:39 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.000551 · tokens 24351/656 · [omitido: contenido genealogico] <!-- clave=3975f721427948e4bb5c809c5f7f6f79b815985fa9758834c6eebe4cae9164a2 costo=0.000550625 -->
 - 2026-12-16 00:00 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.001556 · tokens 98532/2127 · Submission recorded (verified): Consulta conversacional: el usuario pidió mi opinión sobre agy (Antigravity CLI). Cargué la skill `agy-antigravity`, revisé `scripts/revisar_con_agy.ps1`, `.cline/rule… <!-- clave=7f1c752a4cc7725f79e6a6994f640340592f847fcd107cb832f566fbcf494525 costo=0.001556060 -->
+
+<a id="s2-33"></a>
+## S2.33 SkillOpt, lecciones revisadas y juez agy seleccionable
+
+- 2026-12-16 00:19 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.000552 · tokens 24249/943 · Submission recorded (verified): Consulta de solo lectura respondida citando el código de `src/systems/radar/audit_secrets.py`. Pre-flight cumplido: leí `shared/ontologia_ecosistema.md` y `shared/REGI… <!-- clave=636b85a6445c8fc67c8bbc7c13f2caaf089ef6306ed8704ff3d4390be5b7a29d costo=0.000551555 -->
+- 2026-12-16 00:21 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.000640 · tokens 43772/1172 · Submission recorded (verified): Consulta de solo lectura respondida con evidencia del código. Pre-flight: leídos `shared/ontologia_ecosistema.md` y `shared/REGISTRO_ROLES.md`; confirmado directorio d… <!-- clave=e6765c9378e0b9495f4694ce3036002503d4c239c8c9a4e5b50380080f041f7e costo=0.000639980 -->
