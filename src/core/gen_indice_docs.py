@@ -44,9 +44,8 @@ EXCLUSIONES: dict[str, str] = {
     "shared/RADAR_TECNOLOGICO.md": "tabla editada y leida por la etapa 4 del radar (artefacto derivado)",
     # Punto de entrada; el encargo de la tarea 20 indica no tocarlo.
     "README.md": "punto de entrada del repositorio; la tarea 20 indica no tocarlo",
-    # Skills de rol: se cargan como system prompt (delegacion / ejecutor_bionic).
+    # Skills de rol: se cargan como system prompt (delegacion).
     "src/skills/arquitecto-ecosistema/SKILL.md": "system prompt del rol (src.core.delegacion)",
-    "src/skills/asistente-escritorio/SKILL.md": "system prompt del rol (src.core.delegacion y ejecutor_bionic)",
     "src/skills/consulta-genealogia/SKILL.md": "system prompt del rol; test_delegacion verifica su contenido embebido",
     "src/skills/control-costos/SKILL.md": "system prompt del rol (src.core.delegacion)",
     "src/skills/despachador/SKILL.md": "system prompt del rol (src.core.delegacion)",

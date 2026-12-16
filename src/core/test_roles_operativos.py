@@ -16,7 +16,7 @@ CONFIG_ROLES = RAIZ / "src" / "core" / "config_roles_modelos.json"
 SKILLS_ROL = RAIZ / "src" / "skills"
 SKILLS_ESPECIALISTA = RAIZ / ".cline" / "skills"
 
-# Mapa aprobado por Jeremy el 9-dic-2026 (aplicado el 12-dic), en el orden del SSOT.
+# Mapa aprobado por Jeremy el 9-dic-2026 (aplicado el 12-dic; asistente-escritorio retirado en S2.40).
 NOMBRES = [
     "despachador",
     "arquitecto-ecosistema",
@@ -25,11 +25,10 @@ NOMBRES = [
     "investigador-ia",
     "control-costos",
     "consulta-genealogia",
-    "asistente-escritorio",
 ]
 
 PRESET = "@preset/ejecutor-cohere-fp8"
-# Los seis roles del mapa que pasan al preset (genealogia y escritorio no cambian).
+# Los seis roles del mapa que pasan al preset (consulta-genealogia no cambia).
 ROLES_PRESET = [
     "despachador",
     "arquitecto-ecosistema",
@@ -52,7 +51,7 @@ def _roles_ssot() -> dict:
     return json.loads(CONFIG_ROLES.read_text(encoding="utf-8"))["roles"]
 
 
-def test_hay_exactamente_los_ocho_roles_definitivos():
+def test_hay_exactamente_los_siete_roles_definitivos():
     assert list(_roles()) == NOMBRES
 
 

@@ -177,62 +177,72 @@ def test_fallback_despacha_al_arquitecto_y_lo_marca(entorno):
 
 
 def test_un_rol_no_despachable_no_se_lanza(entorno):
-    """asistente-escritorio sigue con la autenticacion DeepSeek rota: el buzon no lo despacha."""
-    orden = _orden_pendiente(texto="crea una carpeta en el Escritorio", rol="asistente-escritorio")
+    """Mecanismo `roles_no_despachables`: un rol configurado ahi no se despacha."""
+    config = {**buzon_ordenes.cargar_config(), "roles_no_despachables": ["consulta-genealogia"]}
+    orden = _orden_pendiente(texto="consulta genealogia", rol="consulta-genealogia")
     despachador = DespachadorFalso()
 
     cerrada = buzon_ordenes._procesar_orden(
-        orden, despachar=despachador, monitorear=MonitorFalso()
+        orden, config=config, despachar=despachador, monitorear=MonitorFalso()
     )
 
     assert despachador.llamadas == []
     assert cerrada["estado"] == buzon_cola.BLOQUEADA
     assert cerrada["detalle"] == buzon_ordenes.DETALLE_ROL_NO_DESPACHABLE
-    assert "asistente-escritorio" in cerrada["respuesta"]
+    assert "consulta-genealogia" in cerrada["respuesta"]
 
 
 def test_si_el_fallback_cae_en_un_rol_no_despachable_no_despacha(entorno):
     """Fail-closed: el respaldo tampoco se lanza si esta en `roles_no_despachables`."""
+    config = {**buzon_ordenes.cargar_config(), "roles_no_despachables": ["consulta-genealogia"]}
     orden = _orden_pendiente(texto="haz algo abierto")
     despachador = DespachadorFalso()
 
     cerrada = buzon_ordenes._procesar_orden(
         orden,
+        config=config,
         despachar=despachador,
         monitorear=MonitorFalso(),
-        enrutar_fn=lambda _texto: _decision("asistente-escritorio", METODO_FALLBACK),
+        enrutar_fn=lambda _texto: _decision("consulta-genealogia", METODO_FALLBACK),
     )
 
     assert despachador.llamadas == []
     assert cerrada["estado"] == buzon_cola.BLOQUEADA
     assert cerrada["detalle"] == buzon_ordenes.DETALLE_FALLBACK
     assert cerrada["respuesta"].startswith(
-        buzon_ordenes.PREFIJO_FALLBACK.format(rol="asistente-escritorio")
+        buzon_ordenes.PREFIJO_FALLBACK.format(rol="consulta-genealogia")
     )
     assert "/rol" in cerrada["respuesta"]
 
 
-def test_la_lista_de_no_despachables_no_se_relaja_con_basura(tmp_path):
+def test_config_real_tiene_roles_no_despachables_vacio():
+    """Tras retirar asistente-escritorio (S2.40), la lista vigente queda vacia."""
+    assert buzon_ordenes.cargar_config()["roles_no_despachables"] == []
+
+
+def test_la_lista_de_no_despachables_no_se_relaja_con_basura(tmp_path, monkeypatch):
     """Un valor ausente o vacio en la config vuelve al default: nunca deja pasar el rol."""
+    monkeypatch.setitem(buzon_ordenes._DEFECTOS, "roles_no_despachables", ["consulta-genealogia"])
     archivo = tmp_path / "config_buzon.json"
     archivo.write_text(json.dumps({"roles_no_despachables": []}), encoding="utf-8")
 
     config = buzon_ordenes.cargar_config(archivo)
 
-    assert config["roles_no_despachables"] == ["asistente-escritorio"]
+    assert config["roles_no_despachables"] == ["consulta-genealogia"]
 
 
 @pytest.mark.parametrize(
     "basura", [[None], [False], [0], [{}], [None, False, 0, {}, "  "], [["x"]]]
 )
-def test_la_lista_con_valores_no_cadena_vuelve_al_default(tmp_path, basura):
+def test_la_lista_con_valores_no_cadena_vuelve_al_default(tmp_path, monkeypatch, basura):
     """Hallazgo (a): `[null]` no puede convertirse en `[None]` ni relajar la regla."""
+    monkeypatch.setitem(buzon_ordenes._DEFECTOS, "roles_no_despachables", ["consulta-genealogia"])
     archivo = tmp_path / "config_buzon.json"
     archivo.write_text(json.dumps({"roles_no_despachables": basura}), encoding="utf-8")
 
     config = buzon_ordenes.cargar_config(archivo)
 
-    assert config["roles_no_despachables"] == ["asistente-escritorio"]
+    assert config["roles_no_despachables"] == ["consulta-genealogia"]
 
 
 def test_la_lista_filtra_solo_cadenas_y_conserva_las_validas(tmp_path):

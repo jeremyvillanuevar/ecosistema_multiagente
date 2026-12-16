@@ -47,19 +47,22 @@ Cada propuesta se guarda en `shared/skillopt/propuestas/<AAAAMMDD_HHMM>_<rol>/`:
 - `evaluacion.json`: notas antes/después por caso, juez usado, calibración y costos.
 - `resumen.md`: lecciones usadas, puntajes, recomendación y comando de aprobación (`estado: pendiente de aprobación`).
 
-## 3. Revisar, listar y aplicar con aprobación
+## 3. Revisar, listar, aplicar o rechazar propuestas
 
-Nada se aplica automáticamente. El único camino para copiar un `SKILL.propuesto.md` al repositorio exige `--aprobado-por Jeremy|Nexo` y vuelve a validar `MODELO REQUERIDO`:
+Nada se aplica automáticamente. El único camino para copiar un `SKILL.propuesto.md` al repositorio exige `--aprobado-por Jeremy|Nexo` y vuelve a validar `MODELO REQUERIDO`. Para descartar una propuesta sin tocar ningún `SKILL.md`, usa `rechazar` con `--rechazado-por Jeremy|Nexo` y `--motivo`:
 
 ```powershell
-# Listar propuestas y su estado
+# Listar propuestas y su estado (pendiente | aprobada | rechazada)
 & .venv\Scripts\python.exe -m src.systems.skillopt.listar
 
 # Aplicar (NO hace commit ni sella el SSOT)
 & .venv\Scripts\python.exe -m src.systems.skillopt.aplicar --propuesta shared\skillopt\propuestas\<AAAAMMDD_HHMM>_<rol> --aprobado-por Jeremy
+
+# Rechazar/descartar una propuesta pendiente (NO modifica ningun SKILL.md)
+& .venv\Scripts\python.exe -m src.systems.skillopt.rechazar --propuesta shared\skillopt\propuestas\<AAAAMMDD_HHMM>_<rol> --rechazado-por Jeremy --motivo "Motivo del descarte"
 ```
 
-Sin `--aprobado-por`, `aplicar` no modifica ningún archivo. Como `MODELO REQUERIDO` no puede cambiar, `src/core/config_roles_modelos.json` (SSOT) y `candado_ssot` no se ven afectados; si en otra tarea cambiara el SSOT, el sellado corresponde únicamente a `arquitecto-ecosistema` por la vía de `delegacion`.
+Sin `--aprobado-por`, `aplicar` no modifica ningún archivo. Una propuesta aprobada no puede rechazarse y una rechazada no puede aplicarse (fail-closed). Como `MODELO REQUERIDO` no puede cambiar, `src/core/config_roles_modelos.json` (SSOT) y `candado_ssot` no se ven afectados; si en otra tarea cambiara el SSOT, el sellado corresponde únicamente a `arquitecto-ecosistema` por la vía de `delegacion`.
 
 ## 4. Juez agy seleccionable, fallback y costos
 

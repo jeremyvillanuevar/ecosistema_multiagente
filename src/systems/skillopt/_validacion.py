@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 
+from src.core import roles_repo
 from src.systems.radar.audit_secrets import SECRET_PATTERNS
 
 RAIZ_REPO = Path(__file__).resolve().parents[3]
@@ -184,9 +185,7 @@ def validar_skill_propuesto(actual: str, propuesto: str, rol: str) -> list[str]:
     return errores
 
 
-def leer_aprobacion(propuesta_dir: Path) -> dict | None:
-    """Lee `aprobacion.json` de una carpeta de propuesta, o None si aun no esta aprobada."""
-    ruta = Path(propuesta_dir) / "aprobacion.json"
+def _leer_json_dict(ruta: Path) -> dict | None:
     if not ruta.exists():
         return None
     try:
@@ -194,3 +193,58 @@ def leer_aprobacion(propuesta_dir: Path) -> dict | None:
         return dato if isinstance(dato, dict) else None
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def leer_aprobacion(propuesta_dir: Path) -> dict | None:
+    """Lee `aprobacion.json` de una carpeta de propuesta, o None si aun no esta aprobada."""
+    return _leer_json_dict(Path(propuesta_dir) / "aprobacion.json")
+
+
+def leer_rechazo(propuesta_dir: Path) -> dict | None:
+    """Lee `rechazo.json` de una carpeta de propuesta, o None si no esta rechazada."""
+    return _leer_json_dict(Path(propuesta_dir) / "rechazo.json")
+
+
+def leer_evaluacion(propuesta_dir: Path) -> dict | None:
+    """Lee `evaluacion.json` o devuelve None si no existe; falla si es ilegible."""
+    ev_path = Path(propuesta_dir) / "evaluacion.json"
+    if not ev_path.exists():
+        return None
+    try:
+        datos = json.loads(ev_path.read_text(encoding="utf-8"))
+        return datos if isinstance(datos, dict) else None
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ErrorPropuesta(f"evaluacion.json ilegible en {propuesta_dir}: {exc}") from exc
+
+
+def resolver_rol_propuesta(propuesta_dir: Path, evaluacion: dict | None = None) -> str:
+    """Resuelve el rol operativo de una carpeta de propuesta SkillOpt."""
+    datos = evaluacion if evaluacion is not None else leer_evaluacion(propuesta_dir)
+    if datos:
+        rol = datos.get("rol")
+        if rol:
+            return str(rol)
+    nombre = Path(propuesta_dir).name
+    if "_" in nombre:
+        _, _, candidato = nombre.partition("_")
+        # Para carpetas YYYYMMDD_HHMM_<rol>[_N], quitar el HHMM_ si quedo
+        partes = nombre.split("_")
+        if len(partes) >= 3 and len(partes[0]) == 8 and len(partes[1]) == 4:
+            candidato = partes[2]
+        rol_norm = roles_repo.normalizar_rol(candidato)
+        if rol_norm in roles_repo.cargar_roles_operativos():
+            return rol_norm
+    raise ErrorPropuesta(f"No se pudo determinar el rol de la propuesta en {propuesta_dir}")
+
+
+def marcar_estado_resumen(resumen_path: Path, linea_nueva: str) -> None:
+    """Actualiza la linea `- **Estado:**` en `resumen.md` si el archivo existe."""
+    if not resumen_path.exists():
+        return
+    texto = normalizar_lf(resumen_path.read_text(encoding="utf-8"))
+    patron_estado = re.compile(r"^- \*\*Estado:\*\*.*$", re.MULTILINE)
+    if patron_estado.search(texto):
+        texto = patron_estado.sub(lambda _m: linea_nueva, texto, count=1)
+    else:
+        texto += f"\n{linea_nueva}\n"
+    resumen_path.write_text(texto, encoding="utf-8", newline="\n")

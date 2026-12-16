@@ -12,7 +12,6 @@
         "investigador-ia": {"tope_usd": 0.05, "max_iteraciones": 60},
         "control-costos": {"tope_usd": 0.05, "max_iteraciones": 60},
         "consulta-genealogia": {"tope_usd": 0.05, "max_iteraciones": 60},
-        "asistente-escritorio": {"tope_usd": 0.05, "max_iteraciones": 60},
         "_otros": {"tope_usd": 0.05, "max_iteraciones": 60}
     }
 }

@@ -1,7 +1,7 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-15
+fecha: 2026-12-16
 tema: Runbook: buzon residente de ordenes (Telegram y consola)
 resumen: Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico.
 
@@ -27,8 +27,8 @@ del rol) y se cierra en la cola con su costo real.
 **No hace** (a propósito):
 
 - **No ejecuta shell**: el único destino de una orden es un rol del SSOT; un id desconocido no
-  despacha nada y un rol de `roles_no_despachables` tampoco (hoy `asistente-escritorio`, mientras su
-  autenticación DeepSeek falle).
+  despacha nada y un rol de `roles_no_despachables` tampoco (actualmente lista vacía `[]`, tras
+  retirar `asistente-escritorio` en S2.40).
 - **No ejecuta órdenes antiguas**: al arrancar descarta el backlog (`offset=-1` ⇒ último update) y
   arranca en `último + 1`. Un mensaje que quedó esperando con el proceso apagado **no** se ejecuta.
 - **No responde a chats ajenos**: solo el chat de `TELEGRAM_CHAT_ID`; cualquier otro se ignora y se
@@ -128,7 +128,7 @@ por tope.
 | Por orden | **US$ 0,05** | `src/core/config_buzon.json` → `tope_orden_usd` |
 | Diario del buzón | **US$ 0,25** | `src/core/config_buzon.json` → `tope_diario_usd` |
 | Flujo diario | `buzon-<fecha de Lima>` | `config_buzon.json` → `flujo_diario` |
-| Roles no despachables | `asistente-escritorio` | `config_buzon.json` → `roles_no_despachables` |
+| Roles no despachables | `[]` (vacía en S2.40; mecanismo activo) | `config_buzon.json` → `roles_no_despachables` |
 
 El tope por orden viaja como `tope_usd` del despacho y el diario como `tope_flujo_usd` del flujo del
 día; además se comprueba **antes** de despachar (`buzon_cola.gasto_del_dia`). Si ya está agotado, la
@@ -198,7 +198,7 @@ Debe encolar (`creada: true`), cerrar la orden como `cerrada`/`simulado` con cos
    atendió el rol de respaldo (arquitecto-ecosistema): no es un fallo. Para forzar otro rol, repite
    la orden con `/rol <id> <texto>`.
 9. Si una orden dice `detalle = rol_no_despachable`, el rol elegido está en
-   `roles_no_despachables` (hoy `asistente-escritorio`, por su autenticación DeepSeek): elige otro rol
+   `roles_no_despachables` (configurado en `config_buzon.json`): elige otro rol
    con `/rol <id> <texto>`.
 
 

@@ -8,7 +8,7 @@ resumen: SkillOpt programador: antes 9.0 -> despues 8.5 (US$ 0.0029). Pendiente.
 
 # Propuesta SkillOpt — `programador`
 
-- **Estado:** pendiente de aprobación
+- **Estado:** rechazada (Jeremy, 2026-12-16T15:02:57-05:00) — empeora puntaje 9.0→8.5, descartada por Jeremy 16-dic
 - **Fecha (Lima):** 2026-12-16T00:34:28-05:00
 - **Rol:** `programador`
 - **Modelo generador (agy):** `gemini-4-hydrogen-high`

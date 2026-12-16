@@ -104,7 +104,7 @@ from src.systems.radar import cliente_openrouter
 
 
 def test_auditoria_estatica_los_clientes_exigen_la_allowlist():
-    for ruta in ("src/systems/radar/cliente_openrouter.py", "src/core/ejecutor_bionic.py"):
+    for ruta in ("src/systems/radar/cliente_openrouter.py",):
         with open(ruta, "r", encoding="utf-8") as f:
             assert "exigir_modelo_permitido" in f.read(), ruta
 

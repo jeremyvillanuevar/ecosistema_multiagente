@@ -215,3 +215,39 @@ def test_ignora_placeholders_url_y_dotenv_en_evidencia():
         ".cline/hooks/PreToolUse.py",
         ".github/workflows/ci.yml",
     ]
+
+
+def test_hecho_con_nota_de_propuesta_no_propone_cerrar_y_motivo_coincide_con_estado(tmp_path):
+    backlog_md = """## Prioridad
+| ID | Qué | Estado | Evidencia / hallazgo |
+| :--- | :--- | :--- | :--- |
+| ITER-RAIZ | Tope de iteraciones | **hecho** (PR #25; propuesta de skill 36q no aplicada por redundante) | `docs/bitacora_cline/36q_iter_raiz.md` |
+| EN-CURSO-REAL | Tarea realmente en curso | **en curso** | `docs/bitacora_cline/99_en_curso.md` |
+| PARCIAL-1 | Parcial sin finalizar | parcial (al final) | `docs/bitacora_cline/99_parcial.md` |
+| HER-NO-APLICA | Heredado cerrado | no aplica por ahora (aprobado por Jeremy 16-dic-2026) | no hay workflow |
+"""
+    estado_md = """| Tarea | Estado | Evidencia | Corridas |
+| :--- | :--- | :--- | :--- |
+| S2.35 ITER-RAIZ | Finalizado (PR #25; propuesta no aplicada) | `docs/bitacora_cline/36q_iter_raiz.md` | |
+| S2.99 EN-CURSO-REAL | Finalizado | `docs/bitacora_cline/99_en_curso.md` | |
+| S2.98 PARCIAL-1 | Finalizado | `docs/bitacora_cline/99_parcial.md` | |
+"""
+    _crear_repo_doble(tmp_path, backlog_md, estado_md=estado_md)
+    for nombre in ("36q_iter_raiz.md", "99_en_curso.md", "99_parcial.md"):
+        (tmp_path / "docs" / "bitacora_cline" / nombre).write_text("# bitacora\n", encoding="utf-8")
+
+    reporte, _destino, _markdown = br.ejecutar_revision(raiz=tmp_path)
+    por_id = {p["id"]: p for p in reporte["propuestas"]}
+
+    assert por_id["ITER-RAIZ"]["sugerencia"] == "mantener"
+    assert "en curso" not in por_id["ITER-RAIZ"]["motivo"].lower()
+
+    assert por_id["EN-CURSO-REAL"]["sugerencia"] == "proponer cerrar"
+
+    assert por_id["PARCIAL-1"]["sugerencia"] == "proponer cerrar"
+    assert "en curso" not in por_id["PARCIAL-1"]["motivo"].lower()
+    assert "parcial" in por_id["PARCIAL-1"]["motivo"].lower()
+
+    assert por_id["HER-NO-APLICA"]["sugerencia"] == "mantener"
+    assert "no aplica" in por_id["HER-NO-APLICA"]["motivo"].lower()
+

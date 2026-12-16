@@ -53,7 +53,7 @@ METODO_FALLBACK = "fallback"
 # Palabras funcionales del espanol: no portan intencion. NO son disparadores de rol:
 # es ruido generico que se IGNORA (independiente de los roles).
 _STOPWORDS = frozenset(
-    ["a", "al", "algo", "ante", "con", "contra", "cual", "cuales", "como", "cuando", "cuanto", "de", "del", "desde", "donde", "el", "ella", "ellos", "en", "entre", "era", "es", "esa", "ese", "eso", "esta", "este", "esto", "estos", "fue", "ha", "han", "hay", "la", "las", "le", "les", "lo", "los", "me", "mi", "mis", "mas", "muy", "no", "nos", "nuestro", "nuestra", "nuestros", "nuestras", "o", "para", "pero", "por", "porque", "que", "quien", "se", "sea", "ser", "si", "sin", "sobre", "son", "su", "sus", "te", "tu", "tus", "un", "una", "unas", "uno", "unos", "y", "ya", "yo"]
+    ["a", "al", "algo", "ante", "con", "contra", "cual", "cuales", "como", "cuando", "cuanto", "de", "del", "desde", "donde", "el", "ella", "ellos", "en", "entre", "era", "es", "esa", "esas", "ese", "eso", "esos", "esta", "estas", "este", "esto", "estos", "fue", "ha", "han", "hay", "la", "las", "le", "les", "lo", "los", "me", "mi", "mis", "mas", "muy", "no", "nos", "nuestro", "nuestra", "nuestros", "nuestras", "o", "para", "pero", "por", "porque", "que", "quien", "se", "sea", "ser", "si", "sin", "sobre", "son", "su", "sus", "te", "tu", "tus", "un", "una", "unas", "uno", "unos", "y", "ya", "yo"]
 )
 
 # Ruido CONVERSACIONAL (S2.32, orden 6 del buzon): la cortesia y el meta-lenguaje con el que se

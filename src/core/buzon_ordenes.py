@@ -130,9 +130,9 @@ _DEFECTOS = {
     "max_largo_respuesta_guardada": 20000,
     "max_largo_parte": 3900,
     "max_partes_respuesta": 5,
-    # Roles del SSOT que el buzon NO despacha (S2.32): asistente-escritorio sigue con su
-    # autenticacion DeepSeek fallando, asi que una orden que acabe en el no se lanza.
-    "roles_no_despachables": ["asistente-escritorio"],
+    # Roles del SSOT que el buzon NO despacha (mecanismo S2.32; vacio en S2.40 tras retirar
+    # asistente-escritorio).
+    "roles_no_despachables": [],
     # Telegram (parte 2): segundos de long polling por consulta, updates por consulta y el
     # interruptor que apaga el polling desde configuracion sin tocar codigo.
     "long_poll_s": 20.0,

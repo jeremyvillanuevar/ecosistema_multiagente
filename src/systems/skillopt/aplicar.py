@@ -20,53 +20,15 @@ from src.systems.skillopt._validacion import (
     DIR_SKILLS,
     ErrorPropuesta,
     leer_aprobacion,
+    leer_evaluacion,
+    leer_rechazo,
+    marcar_estado_resumen,
     normalizar_lf,
+    resolver_rol_propuesta,
     sha256_texto,
     validar_skill_propuesto,
 )
 from src.systems.skillopt.lecciones import REVISORES_VALIDOS, ahora_lima_iso
-
-
-def _leer_evaluacion(propuesta_dir: Path) -> dict | None:
-    ev_path = propuesta_dir / "evaluacion.json"
-    if not ev_path.exists():
-        return None
-    try:
-        datos = json.loads(ev_path.read_text(encoding="utf-8"))
-        return datos if isinstance(datos, dict) else None
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ErrorPropuesta(f"evaluacion.json ilegible en {propuesta_dir}: {exc}") from exc
-
-
-def _resolver_rol_propuesta(propuesta_dir: Path, evaluacion: dict | None = None) -> str:
-    datos = evaluacion if evaluacion is not None else _leer_evaluacion(propuesta_dir)
-    if datos:
-        rol = datos.get("rol")
-        if rol:
-            return str(rol)
-    nombre = propuesta_dir.name
-    if "_" in nombre:
-        _, _, candidato = nombre.partition("_")
-        # Para carpetas YYYYMMDD_HHMM_<rol>[_N], quitar el HHMM_ si quedo
-        partes = nombre.split("_")
-        if len(partes) >= 3 and len(partes[0]) == 8 and len(partes[1]) == 4:
-            candidato = partes[2]
-        rol_norm = roles_repo.normalizar_rol(candidato)
-        if rol_norm in roles_repo.cargar_roles_operativos():
-            return rol_norm
-    raise ErrorPropuesta(f"No se pudo determinar el rol de la propuesta en {propuesta_dir}")
-
-
-def _marcar_resumen_aprobado(resumen_path: Path, aprobado_por: str, fecha_iso: str) -> None:
-    if not resumen_path.exists():
-        return
-    texto = normalizar_lf(resumen_path.read_text(encoding="utf-8"))
-    linea_nueva = f"- **Estado:** aprobada ({aprobado_por}, {fecha_iso})"
-    if "- **Estado:** pendiente de aprobación" in texto:
-        texto = texto.replace("- **Estado:** pendiente de aprobación", linea_nueva, 1)
-    elif "- **Estado:**" not in texto:
-        texto += f"\n{linea_nueva}\n"
-    resumen_path.write_text(texto, encoding="utf-8", newline="\n")
 
 
 def aplicar_propuesta(
@@ -97,8 +59,16 @@ def aplicar_propuesta(
             f"el {ya_aprobada.get('fecha_aprobacion')}."
         )
 
-    evaluacion = _leer_evaluacion(carpeta)
-    rol = _resolver_rol_propuesta(carpeta, evaluacion)
+    ya_rechazada = leer_rechazo(carpeta)
+    if ya_rechazada is not None:
+        raise ErrorPropuesta(
+            f"La propuesta fue rechazada previamente por {ya_rechazada.get('rechazado_por')} "
+            f"el {ya_rechazada.get('fecha_rechazo')} ({ya_rechazada.get('motivo')}). "
+            "No se puede aplicar."
+        )
+
+    evaluacion = leer_evaluacion(carpeta)
+    rol = resolver_rol_propuesta(carpeta, evaluacion)
     rol_norm = roles_repo.normalizar_rol(rol)
     if rol_norm not in roles_repo.cargar_roles_operativos():
         raise ErrorPropuesta(f"Rol desconocido en la propuesta: {rol!r}")
@@ -145,7 +115,10 @@ def aplicar_propuesta(
         encoding="utf-8",
         newline="\n",
     )
-    _marcar_resumen_aprobado(carpeta / "resumen.md", aprobado_por, fecha_iso)
+    marcar_estado_resumen(
+        carpeta / "resumen.md",
+        f"- **Estado:** aprobada ({aprobado_por}, {fecha_iso})",
+    )
     return aprobacion
 
 

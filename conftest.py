@@ -72,9 +72,11 @@ _TMP_DOCS = Path(tempfile.mkdtemp(prefix="ecosistema_pytest_docs_"))
 os.environ.setdefault("ECOSISTEMA_ARCHIVO_DESPACHOS", str(_TMP_DOCS / "archivo_despachos.md"))
 os.environ.setdefault("ECOSISTEMA_ESTADO_PROYECTO", str(_TMP_DOCS / "ESTADO_PROYECTO.md"))
 
-# Log de la aplicacion REAL (`logs/ecosistema.log`) y avisos Telegram de MISMATCH (S2.34):
-# ninguna prueba debe escribir en `logs/ecosistema.log` real ni enviar Telegram real.
+# Log de la aplicacion REAL (`logs/ecosistema.log`), procedencia (`logs/model_provenance.jsonl`)
+# y avisos Telegram de MISMATCH (S2.34): ninguna prueba debe escribir en los logs reales
+# ni enviar Telegram real.
 LOG_REAL = (RAIZ / "logs" / "ecosistema.log").resolve()
+LOG_PROCEDENCIA_REAL = (RAIZ / "logs" / "model_provenance.jsonl").resolve()
 _TMP_LOGS = Path(tempfile.mkdtemp(prefix="ecosistema_pytest_logs_"))
 os.environ.setdefault("ECOSISTEMA_LOG_DIR", str(_TMP_LOGS))
 os.environ.setdefault("ECOSISTEMA_LOG_FILE", str(_TMP_LOGS / "ecosistema.log"))
@@ -225,3 +227,26 @@ def _limpiar_temporal_logs():
                 logger_obj.removeHandler(handler)
                 handler.close()
     shutil.rmtree(_TMP_LOGS, ignore_errors=True)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def aislar_log_procedencia_real():
+    """Redirige `gate_modelos._LOG_PROCEDENCIA` al temporal de sesion y verifica la huella real."""
+    from src.core import gate_modelos
+
+    original = gate_modelos._LOG_PROCEDENCIA
+    gate_modelos._LOG_PROCEDENCIA = _TMP_LOGS / "model_provenance.jsonl"
+    assert gate_modelos._LOG_PROCEDENCIA.resolve() != LOG_PROCEDENCIA_REAL, (
+        "gate_modelos._LOG_PROCEDENCIA apunta al logs/model_provenance.jsonl REAL dentro de pytest"
+    )
+    antes = _huella_doc(LOG_PROCEDENCIA_REAL)
+    try:
+        yield
+    finally:
+        gate_modelos._LOG_PROCEDENCIA = original
+    despues = _huella_doc(LOG_PROCEDENCIA_REAL)
+    assert despues == antes, (
+        "una corrida de pytest toco el log REAL de procedencia logs/model_provenance.jsonl: "
+        f"huella antes={antes} despues={despues}. "
+        "Ninguna prueba debe escribir en el log de procedencia real; usa tmp_path + monkeypatch."
+    )

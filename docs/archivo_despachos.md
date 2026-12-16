@@ -156,3 +156,8 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 - 2026-12-16 10:26 (Lima) · documentador · @preset/ejecutor-cohere-fp8 · US$0.001083 · tokens 42358/1492 · Submission recorded (verified): Tarea de solo lectura (documentador): identificar dónde vive el estado de los pendientes y el estado actual del proyecto. Pre-flight obligatorio ejecutado y confirmado… <!-- clave=f956af4ae4f12e7c594fb1fa4929fb4b1a4b83aecae2ce164493bae4d7efbe2f costo=0.001083260 -->
 - 2026-12-16 10:29 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.002298 · tokens 116194/1892 · Submission recorded (verified): Tarea de solo lectura: propuse el plan de partición de `src/core/presupuesto.py` (873 líneas reales, rama `semana2`). Pre-flight: leí `shared/ontologia_ecosistema.md`… <!-- clave=be183c648ef69c0f81487f711230d13b15c8aca66c6ca563aae894c258f48b39 costo=0.002298420 -->
 - 2026-12-16 10:33 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.002811 · tokens 121113/4083 · [omitido: contenido genealogico] <!-- clave=9f6a03065a5a0f06ba600bc12211640d3b9b2885b7c676e14244ebd9456e790c costo=0.002810645 -->
+
+<a id="s2-39"></a>
+## S2.39 Backlog autocorregible (solo propuestas), diagnóstico MENORES y propuesta HEREDADOS
+
+- 2026-12-16 15:09 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.001641 · tokens 115515/1993 · Submission recorded (verified): Encargo 36w-b (S2.40) ejecutado en C:\Proyectos\Ecosistema_Multiagente, rama semana2 (verificada con git branch --show-current). 1) Búsqueda de menciones: en src/core/… <!-- clave=db133a4484fd9eb5d1c5069694b48f10f673605a5ecd9d023c50d2d57fdfe06c costo=0.001641255 -->

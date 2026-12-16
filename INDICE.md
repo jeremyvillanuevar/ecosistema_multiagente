@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 77 documentos con ficha, 32 excluidos de la ficha.
+Total: 78 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -27,7 +27,7 @@ Total: 77 documentos con ficha, 32 excluidos de la ficha.
 | [docs/archivo_despachos.md](docs/archivo_despachos.md) | Archivo de despachos por version | Una seccion por version del changelog, con una linea por despacho cerrado (fecha de Lima, rol, modelo, costo/tokens y respuesta redactada). |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
-| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.39 (backlog_revision solo propuestas, propuesta MENORES y propuesta HEREDADOS) y bloques A-E cerrados. |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.40 (retiro de asistente-escritorio, rechazo SkillOpt, cierre HEREDADOS y limpieza) y bloques A-E cerrados. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_BUZON_ORDENES.md](shared/RUNBOOK_BUZON_ORDENES.md) | Runbook: buzon residente de ordenes (Telegram y consola) | Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico. |
 | [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
@@ -62,6 +62,7 @@ Total: 77 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/36t_f2_barrera_hook.md](docs/bitacora_cline/36t_f2_barrera_hook.md) | F2-BARRERA hook PreToolUse de Cline | Hook PreToolUse.py fail-closed con barrera_comandos.py, cierre detenido_por_barrera, prueba real en clon y pruebas con dobles. |
 | [docs/bitacora_cline/36u_f3_evals_modelo_rol.md](docs/bitacora_cline/36u_f3_evals_modelo_rol.md) | F3 evals por modelo-rol y comparador | Opciones --ids/--modelo-rol/--etiqueta en ejecutar_evals (solo clon) y comparador comparar_modelos.py con tabla Markdown por rol y modelo. |
 | [docs/bitacora_cline/36v_backlog_autocorregible_menores_heredados.md](docs/bitacora_cline/36v_backlog_autocorregible_menores_heredados.md) | Backlog autocorregible, diagnostico MENORES y HEREDADOS | Modulo stdlib src/core/backlog_revision.py (solo propuestas, lectura local, redaccion), diagnostico docs/propuesta_menores.md y registro de propuesta HEREDADOS en BACKLOG.md. |
+| [docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md](docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md) | S2.40: retiro asistente-escritorio, SkillOpt y HEREDADOS | Retiro de asistente-escritorio (SSOT sellado por arquitecto-ecosistema), limpieza de referencias y ejecutor_bionic, rechazo SkillOpt 20261216_0034_programador y cierre HEREDADOS. |
 
 ### auditoria
 
@@ -149,7 +150,6 @@ Total: 77 documentos con ficha, 32 excluidos de la ficha.
 | `shared/REGISTRO_ROLES.md` | generado por src.core.gen_registro_roles (paridad exacta en test_paridad_roles_modelos) |
 | `shared/skillopt/propuestas/20261216_0034_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
 | `src/skills/arquitecto-ecosistema/SKILL.md` | system prompt del rol (src.core.delegacion) |
-| `src/skills/asistente-escritorio/SKILL.md` | system prompt del rol (src.core.delegacion y ejecutor_bionic) |
 | `src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md` | leido como texto por test_config_ssot (candado genealogico) |
 | `src/skills/consulta-genealogia/OPERACIONES.md` | leido como texto por test_config_ssot (candado genealogico) |
 | `src/skills/consulta-genealogia/SKILL.md` | system prompt del rol; test_delegacion verifica su contenido embebido |

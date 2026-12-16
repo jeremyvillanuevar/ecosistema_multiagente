@@ -167,19 +167,6 @@
                 "con quién se casó el hermano de mi abuelo y cuántos nietos tuvo",
                 "en qué parroquia bautizaron a mi antepasado"
             ]
-        },
-        "asistente-escritorio": {
-            "provider": "deepseek",
-            "model": "deepseek-flash",
-            "prioridad": "low",
-            "descripcion": "Ejecución de tareas automáticas de escritorio.",
-            "enrutable": true,
-            "ejemplos": [
-                "crea una carpeta nueva en el Escritorio y mueve estos archivos",
-                "ejecuta una tarea automática de escritorio en la terminal",
-                "abre la aplicación y lista los archivos del Escritorio",
-                "propón la acción de escritorio para renombrar estos documentos"
-            ]
         }
     }
 }

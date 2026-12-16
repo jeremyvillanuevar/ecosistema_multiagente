@@ -449,11 +449,25 @@ def _contiene_token(texto: str, token: str) -> bool:
 
 def _clasificar_estado(estado: str) -> str:
     norm = _normalizar_texto(estado)
-    if "abierto" in norm:
+    principal = norm.split("(", 1)[0].split("—", 1)[0].replace("*", "").strip()
+    objetivo = principal or norm.replace("*", "").strip()
+    if "abierto" in objetivo:
         return "abierto"
-    if any(p in norm for p in ("en curso", "propuesta", "salvo", "parcial", "pendiente")):
+    if any(p in objetivo for p in ("en curso", "salvo", "parcial", "pendiente", "propuesta")):
         return "en_curso"
-    if any(p in norm for p in ("cerrado", "hecho", "finalizado", "implementado")):
+    if any(
+        p in objetivo
+        for p in (
+            "cerrado",
+            "hecho",
+            "finalizado",
+            "implementado",
+            "no aplica",
+            "resuelto",
+            "descartado",
+            "rechazado",
+        )
+    ):
         return "cerrado"
     return "otro"
 
@@ -515,42 +529,66 @@ def _evaluar_fila(
         for p in ("decision de jeremy", "aprobacion de jeremy", "pendiente de", "propuesta registrada")
     )
 
+    estado_legible = " ".join(fila["estado"].replace("**", "").split()).strip()
+    es_no_aplica = "no aplica" in _normalizar_texto(fila["estado"]).split("(", 1)[0].split("—", 1)[0]
+
     if rutas_faltantes:
         sugerencia = "evidencia faltante"
         motivo = f"Faltan en disco rutas citadas en evidencia: {', '.join(rutas_faltantes)}."
     elif estado_backlog == "abierto":
         if hay_estado_finalizado and (bitacoras_por_id or rutas_existentes):
             sugerencia = "proponer cerrar"
-            motivo = "BACKLOG.md lo marca abierto, pero shared/ESTADO_PROYECTO.md ya registra Finalizado con evidencia local."
+            motivo = (
+                f"BACKLOG.md indica '{estado_legible}', pero shared/ESTADO_PROYECTO.md "
+                "ya registra Finalizado con evidencia local."
+            )
         elif hay_estado_en_curso and bitacoras_titulo_id:
             sugerencia = "revisar estado"
-            motivo = "BACKLOG.md lo marca abierto, pero ya existe bitácora propia y figura 'En curso' en shared/ESTADO_PROYECTO.md."
+            motivo = (
+                f"BACKLOG.md indica '{estado_legible}', pero ya existe bitácora propia y "
+                "figura 'En curso' en shared/ESTADO_PROYECTO.md."
+            )
         else:
             sugerencia = "mantener"
-            motivo = "Pendiente abierto sin evidencia contradictoria de cierre."
+            motivo = f"Estado '{estado_legible}' en BACKLOG.md sin evidencia contradictoria de cierre."
     elif estado_backlog == "en_curso":
         if hay_estado_finalizado and not es_pendiente_humano:
             sugerencia = "proponer cerrar"
-            motivo = "Estado en curso en BACKLOG.md, pero shared/ESTADO_PROYECTO.md lo marca Finalizado."
+            motivo = (
+                f"BACKLOG.md indica '{estado_legible}', pero shared/ESTADO_PROYECTO.md "
+                "lo marca Finalizado."
+            )
         elif hay_estado_finalizado and es_pendiente_humano:
             sugerencia = "revisar estado"
-            motivo = "Aún espera decisión/aprobación humana en BACKLOG.md mientras shared/ESTADO_PROYECTO.md marca Finalizado."
+            motivo = (
+                f"Aún espera decisión/aprobación humana en BACKLOG.md ('{estado_legible}') "
+                "mientras shared/ESTADO_PROYECTO.md marca Finalizado."
+            )
         else:
             sugerencia = "mantener"
-            motivo = "Estado en curso/parcial coherente con la evidencia local."
+            motivo = f"Estado '{estado_legible}' en BACKLOG.md coherente con la evidencia local."
     elif estado_backlog == "cerrado":
         if hay_estado_en_curso and not hay_estado_finalizado:
             sugerencia = "revisar estado"
-            motivo = "BACKLOG.md lo marca cerrado/hecho, pero shared/ESTADO_PROYECTO.md todavía indica 'En curso'."
+            motivo = (
+                f"BACKLOG.md indica '{estado_legible}', pero shared/ESTADO_PROYECTO.md "
+                "todavía indica 'En curso'."
+            )
+        elif es_no_aplica:
+            sugerencia = "mantener"
+            motivo = f"Cerrado como '{estado_legible}' en BACKLOG.md."
         elif not rutas_existentes and not bitacoras_por_id:
             sugerencia = "evidencia faltante"
-            motivo = "Marcado cerrado/hecho sin rutas verificadas en disco ni bitácora local asociada."
+            motivo = (
+                f"Estado '{estado_legible}' en BACKLOG.md sin rutas verificadas en disco "
+                "ni bitácora local asociada."
+            )
         else:
             sugerencia = "mantener"
-            motivo = "Cierre respaldado por evidencia local existente."
+            motivo = f"Cierre ('{estado_legible}') respaldado por evidencia local existente."
     else:
         sugerencia = "revisar estado"
-        motivo = "Estado no estándar en BACKLOG.md; requiere revisión manual."
+        motivo = f"Estado no estándar ('{estado_legible}') en BACKLOG.md; requiere revisión manual."
 
     return {
         "seccion": fila["seccion"],
