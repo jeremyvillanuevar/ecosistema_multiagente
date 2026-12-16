@@ -152,26 +152,78 @@ def test_tope_diario_bloquea_sin_despachar(entorno):
     assert despachador.llamadas == []
 
 
-def test_fallback_no_despacha_y_pide_el_rol(entorno):
-    orden = _orden_pendiente()
+def test_fallback_despacha_al_arquitecto_y_lo_marca(entorno):
+    """S2.32: una orden sin rol seguro ya no se queda sin atender; la atiende el rol de respaldo."""
+    orden = _orden_pendiente(texto="disculpa una consulta puedes hacer un sistema")
     despachador = DespachadorFalso()
-    ranking = [("arquitecto-ecosistema", 0.2), ("documentador", 0.1), ("programador", 0.05)]
+    ranking = [("arquitecto-ecosistema", 0.35), ("control-costos", 0.35), ("documentador", 0.05)]
+
+    cerrada = buzon_ordenes._procesar_orden(
+        orden,
+        despachar=despachador,
+        monitorear=MonitorFalso({"completado": True, "estado": "completado",
+                                 "costo_usd": 0.01, "respuesta": "propuesta de sistema"}),
+        enrutar_fn=lambda _texto: _decision("arquitecto-ecosistema", METODO_FALLBACK, ranking),
+    )
+
+    assert despachador.llamadas[0]["rol"] == "arquitecto-ecosistema"
+    assert despachador.llamadas[0]["texto"] == "disculpa una consulta puedes hacer un sistema"
+    assert cerrada["estado"] == buzon_cola.CERRADA
+    assert cerrada["detalle"] == buzon_ordenes.DETALLE_FALLBACK_ASIGNADO
+    assert cerrada["respuesta"].startswith(
+        buzon_ordenes.PREFIJO_FALLBACK.format(rol="arquitecto-ecosistema")
+    )
+    assert "propuesta de sistema" in cerrada["respuesta"]
+
+
+def test_un_rol_no_despachable_no_se_lanza(entorno):
+    """asistente-escritorio sigue con la autenticacion DeepSeek rota: el buzon no lo despacha."""
+    orden = _orden_pendiente(texto="crea una carpeta en el Escritorio", rol="asistente-escritorio")
+    despachador = DespachadorFalso()
+
+    cerrada = buzon_ordenes._procesar_orden(
+        orden, despachar=despachador, monitorear=MonitorFalso()
+    )
+
+    assert despachador.llamadas == []
+    assert cerrada["estado"] == buzon_cola.BLOQUEADA
+    assert cerrada["detalle"] == buzon_ordenes.DETALLE_ROL_NO_DESPACHABLE
+    assert "asistente-escritorio" in cerrada["respuesta"]
+
+
+def test_si_el_fallback_cae_en_un_rol_no_despachable_no_despacha(entorno):
+    """Fail-closed: el respaldo tampoco se lanza si esta en `roles_no_despachables`."""
+    orden = _orden_pendiente(texto="haz algo abierto")
+    despachador = DespachadorFalso()
 
     cerrada = buzon_ordenes._procesar_orden(
         orden,
         despachar=despachador,
         monitorear=MonitorFalso(),
-        enrutar_fn=lambda _texto: _decision("arquitecto-ecosistema", METODO_FALLBACK, ranking),
+        enrutar_fn=lambda _texto: _decision("asistente-escritorio", METODO_FALLBACK),
     )
 
+    assert despachador.llamadas == []
     assert cerrada["estado"] == buzon_cola.BLOQUEADA
     assert cerrada["detalle"] == buzon_ordenes.DETALLE_FALLBACK
-    assert despachador.llamadas == []
-    assert "arquitecto-ecosistema, documentador, programador" in cerrada["respuesta"]
+    assert cerrada["respuesta"].startswith(
+        buzon_ordenes.PREFIJO_FALLBACK.format(rol="asistente-escritorio")
+    )
     assert "/rol" in cerrada["respuesta"]
 
 
-def test_respuesta_se_redacta_y_se_trunca(entorno):
+def test_la_lista_de_no_despachables_no_se_relaja_con_basura(tmp_path):
+    """Un valor ausente o vacio en la config vuelve al default: nunca deja pasar el rol."""
+    archivo = tmp_path / "config_buzon.json"
+    archivo.write_text(json.dumps({"roles_no_despachables": []}), encoding="utf-8")
+
+    config = buzon_ordenes.cargar_config(archivo)
+
+    assert config["roles_no_despachables"] == ["asistente-escritorio"]
+
+
+def test_respuesta_se_redacta_y_se_guarda_completa(entorno):
+    """S2.32: se guarda el texto completo (hasta el techo de seguridad), no el recorte de 900."""
     config = buzon_ordenes.cargar_config()
     orden = _orden_pendiente()
     monitor = MonitorFalso(
@@ -193,8 +245,57 @@ def test_respuesta_se_redacta_y_se_trunca(entorno):
     respuesta = cerrada["respuesta"]
     assert FALSA not in respuesta
     assert "api_key=***" in respuesta
-    assert len(respuesta) <= config["max_largo_respuesta"]
-    assert respuesta.endswith(buzon_ordenes.MARCA_TRUNCADO)
+    assert len(respuesta) > config["max_largo_parte"]  # ya no cabe en un solo mensaje
+    assert len(respuesta) <= config["max_largo_respuesta_guardada"]
+    assert not respuesta.endswith(buzon_ordenes.MARCA_TRUNCADO)
+
+
+def test_el_techo_de_guardado_sigue_truncando_textos_enormes(entorno):
+    config = buzon_ordenes.cargar_config()
+    config["max_largo_respuesta_guardada"] = 500
+
+    cerrada = buzon_ordenes._procesar_orden(
+        _orden_pendiente(),
+        config=config,
+        despachar=DespachadorFalso(),
+        monitorear=MonitorFalso({"completado": True, "estado": "completado",
+                                 "costo_usd": 0.0, "respuesta": "c" * 5000}),
+        enrutar_fn=lambda _texto: _decision("documentador"),
+    )
+
+    assert len(cerrada["respuesta"]) <= 500
+    assert cerrada["respuesta"].endswith(buzon_ordenes.MARCA_TRUNCADO)
+
+
+def test_la_respuesta_sale_del_out_json_completo_y_no_del_compacto(entorno, tmp_path):
+    """El monitor recorta a 1200; la cola guarda el texto COMPLETO que hay en el out.json."""
+    salida = tmp_path / "deleg_abc123abc123.out.json"
+    completo = "informe completo\n" + "x" * 9000
+    salida.write_text(
+        json.dumps({"type": "run_result", "text": completo}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    despachador = DespachadorFalso(
+        {"completado": False, "salida": str(salida), "clave": "clave-ledger", "pid": 4242}
+    )
+    monitor = MonitorFalso(
+        {
+            "completado": True,
+            "estado": "completado",
+            "costo_usd": 0.01,
+            "respuesta": "informe completo\n" + "x" * 1000 + buzon_ordenes.MARCA_TRUNCADO,
+        }
+    )
+
+    cerrada = buzon_ordenes._procesar_orden(
+        _orden_pendiente(),
+        despachar=despachador,
+        monitorear=monitor,
+        enrutar_fn=lambda _texto: _decision("documentador"),
+    )
+
+    assert cerrada["respuesta"] == completo
+    assert len(cerrada["respuesta"]) > 1200
 
 
 def test_genealogia_no_devuelve_contenido(entorno):
@@ -287,7 +388,7 @@ def test_la_causa_de_un_fallo_se_redacta_y_se_trunca(entorno):
         {
             "completado": False,
             "estado": "fallido",
-            "respuesta": f"401 api_key={FALSA} rechazada " + "b" * 5000,
+            "respuesta": f"401 api_key={FALSA} rechazada " + "b" * 25000,
         }
     )
 
@@ -296,7 +397,7 @@ def test_la_causa_de_un_fallo_se_redacta_y_se_trunca(entorno):
     respuesta = cerrada["respuesta"]
     assert FALSA not in respuesta
     assert "api_key=***" in respuesta
-    assert len(respuesta) <= config["max_largo_respuesta"]
+    assert len(respuesta) <= config["max_largo_respuesta_guardada"]
     assert respuesta.endswith(buzon_ordenes.MARCA_TRUNCADO)
 
 
@@ -582,7 +683,8 @@ def _pasada_con_aviso(config, enviar, monitor=None, texto="ordena esto", **kwarg
     )
 
 
-def test_la_respuesta_del_cierre_se_envia_redactada_y_truncada(entorno):
+def test_la_respuesta_del_cierre_se_envia_completa_y_redactada(entorno):
+    """S2.32: lo enviado es el texto completo, partido en mensajes de <= 3900 caracteres."""
     config = buzon_ordenes.cargar_config()
     enviar = EnviarFalso()
     monitor = MonitorFalso(
@@ -599,11 +701,30 @@ def test_la_respuesta_del_cierre_se_envia_redactada_y_truncada(entorno):
     )
 
     assert pasada["procesadas"] == 1
-    assert len(enviar.textos) == 1
-    enviado = enviar.textos[0]
-    assert FALSA not in enviado
-    assert "api_key=***" in enviado
-    assert len(enviado) <= config["max_largo_respuesta"]
+    assert len(enviar.textos) > 1  # 5000 caracteres no caben en un mensaje de 3900
+    assert len(enviar.textos) <= config["max_partes_respuesta"]
+    for parte in enviar.textos:
+        assert len(parte) <= config["max_largo_parte"]
+        assert FALSA not in parte
+    assert enviar.textos[0].startswith("1/")
+    assert "api_key=***" in enviar.textos[0]
+
+
+def test_un_texto_corto_del_cierre_va_en_un_solo_mensaje(entorno):
+    config = buzon_ordenes.cargar_config()
+    enviar = EnviarFalso()
+
+    _pasada_con_aviso(
+        config,
+        enviar,
+        monitor=MonitorFalso({"completado": True, "estado": "completado",
+                              "costo_usd": 0.0, "respuesta": "hecho"}),
+        origen="telegram",
+        update_id=903,
+        chat_id=CHAT_AUTORIZADO,
+    )
+
+    assert enviar.textos == ["hecho"]
 
 
 def test_genealogia_solo_dice_cerrado_ver_localmente(entorno):
@@ -742,6 +863,12 @@ def test_una_pasada_descarta_el_backlog_y_arranca_despues(entorno, monkeypatch, 
         buzon_telegram,
         "enviar",
         lambda texto, enviar_fn=None, maximo=None: enviar(texto),
+    )
+    # S2.32: el cierre de una orden se responde con `enviar_completo` (texto partido en mensajes).
+    monkeypatch.setattr(
+        buzon_telegram,
+        "enviar_completo",
+        lambda texto, enviar_fn=None, maximo=None, partes_maximas=None: enviar(texto),
     )
 
     rc = buzon_ordenes.main(["iniciar", "--una-pasada", "--simulado"])

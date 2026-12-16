@@ -224,3 +224,37 @@ def test_la_gobernanza_exige_declarar_el_fallback_visible():
         assert "aviso_fallback" in texto
         assert "Fallback visible" in texto
 
+
+# --- S2.32: el ruido conversacional no puede decidir el rol -------------------------------
+
+# Consultas abiertas reales (orden 6 del buzon: «disculpa una consulta puedes hacer un sistema»).
+# La cortesia y el meta-lenguaje («disculpa», «consulta», «puedes») no son intencion de rol.
+_CONVERSACIONAL = [
+    "disculpa una consulta puedes hacer un sistema",
+    "oye, una consulta sobre el sistema de despacho",
+    "disculpa, me puedes revisar el sistema multiagente",
+]
+
+
+@pytest.mark.parametrize("consulta", _CONVERSACIONAL)
+def test_el_ruido_conversacional_no_gana_el_ruteo(consulta):
+    """Antes empataban «consulta»/«consumo» (raiz `consu`) y caia en fallback sin necesidad."""
+    d = enrutar(consulta)
+    assert d.rol == "arquitecto-ecosistema", f"{consulta!r} -> {d.rol} ({d.metodo})"
+
+
+def test_el_meta_lenguaje_no_aporta_al_vector_de_la_consulta():
+    """`disculpa`, `consulta` y `puedes` son ruido: no quedan raices de la consulta."""
+    assert tokenizar("disculpa una consulta puedes hacer un sistema") == ["hacer", "siste"]
+
+
+def test_la_cortesia_no_cambia_el_rol_de_una_consulta_con_intencion():
+    """Con intencion clara, el ruido conversacional no altera el destino."""
+    for consulta, esperado in (
+        ("disculpa, revisa los costos de la API", "control-costos"),
+        ("oye, arregla el bug del enrutador", "programador"),
+        ("por favor, busca el acta de nacimiento de mi bisabuelo", "consulta-genealogia"),
+    ):
+        assert enrutar(consulta).rol == esperado, consulta
+
+

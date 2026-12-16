@@ -318,7 +318,71 @@ def test_enviar_redacta_trunca_y_nunca_manda_el_token():
     assert "token=***" in mandado
     assert len(mandado) <= buzon_telegram.largo_maximo()
     assert mandado.endswith(buzon_telegram.MARCA_TRUNCADO)
-    assert buzon_telegram.largo_maximo() == buzon_ordenes.cargar_config()["max_largo_respuesta"]
+    assert buzon_telegram.largo_maximo() == buzon_ordenes.cargar_config()["max_largo_parte"]
+
+
+# ----------------------------------------------- respuesta completa partida (S2.32)
+
+
+def _reconstruir(partes):
+    """Concatena las partes quitando la numeracion `N/M ` de cada una."""
+    trozos = []
+    for parte in partes:
+        cabecera, _, resto = parte.partition(" ")
+        assert "/" in cabecera  # numeracion presente cuando hay varias partes
+        trozos.append(resto)
+    return "".join(trozos)
+
+
+def test_un_texto_de_10000_caracteres_se_parte_en_trozos_reconstruibles():
+    texto = "".join(f"linea {i} de relleno\n" for i in range(500))  # ~10 000 caracteres
+    assert len(texto) >= 10000
+
+    partes = buzon_telegram.partir_texto(texto)
+
+    assert 1 < len(partes) <= buzon_telegram.max_partes()
+    assert all(len(parte) <= buzon_telegram.largo_parte_maximo() for parte in partes)
+    assert _reconstruir(partes) == texto.strip()
+
+
+def test_con_mas_de_cinco_partes_se_trunca_con_marca():
+    texto = "x" * 40000
+
+    partes = buzon_telegram.partir_texto(texto)
+
+    assert len(partes) == buzon_telegram.max_partes()
+    assert all(len(parte) <= buzon_telegram.largo_parte_maximo() for parte in partes)
+    assert partes[-1].endswith(buzon_telegram.MARCA_TRUNCADO)
+
+
+def test_enviar_completo_parte_y_redacta_el_secreto_del_medio():
+    enviar = EnviarFalso()
+    texto = "a" * 3000 + f" token={TOKEN_FALSO} " + "b" * 3000
+
+    assert buzon_telegram.enviar_completo(texto, enviar_fn=enviar) is True
+
+    assert len(enviar.textos) > 1
+    for parte in enviar.textos:
+        assert TOKEN_FALSO not in parte
+        assert len(parte) <= buzon_telegram.largo_parte_maximo()
+    assert "token=***" in "".join(enviar.textos)
+
+
+def test_enviar_completo_con_texto_corto_manda_un_solo_mensaje():
+    enviar = EnviarFalso()
+
+    assert buzon_telegram.enviar_completo("respuesta corta", enviar_fn=enviar) is True
+
+    assert enviar.textos == ["respuesta corta"]
+
+
+def test_enviar_completo_sin_texto_no_manda_nada():
+    enviar = EnviarFalso()
+
+    assert buzon_telegram.enviar_completo("   ", enviar_fn=enviar) is False
+
+    assert enviar.textos == []
+
 
 
 def test_enviar_acepta_el_techo_explicito_y_un_fallo_devuelve_false():

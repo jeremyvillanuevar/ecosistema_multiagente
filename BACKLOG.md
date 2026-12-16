@@ -38,6 +38,26 @@ evidencia`: si no hay archivo de bitácora en el repositorio, la fila no se marc
 | S2.29c | Lecciones semánticas antes de la purga (un párrafo por versión, tope US$ 0,02, fail-closed, genealogía fuera) y backfill del 6-dic corregido a la etapa anterior (`MVP`) | **cerrado** | `src/core/lecciones_purga.py` · `src/core/retencion_logs.py` (`--solo-lecciones`) · `docs/archivo_despachos.md#mvp` · `docs/bitacora_cline/35c_lecciones_purga.md` |
 | NAYF-20 | Buzón residente de órdenes (Telegram + CLI → despachador): long polling sin webhook, allowlist del chat, respuestas por el bot, autoarranque en el Programador de tareas y runbook | **hecho salvo la prueba de humo de Telegram** (la hace Nexo) | `src/core/buzon_ordenes.py` · `src/core/buzon_telegram.py` · `shared/RUNBOOK_BUZON_ORDENES.md` · `docs/bitacora_cline/36_buzon_ordenes.md` |
 | NAYF-15 | Llaves de OpenRouter por propósito: el banco de evaluación, el juez y las pruebas de modelos en clones desechables no deben gastar la llave del trabajo diario | **cerrado** | `src/core/config_llaves.json` · `src/core/llaves_proposito.py` · `shared/RUNBOOK_LLAVES_POR_PROPOSITO.md` · `docs/bitacora_cline/36g_llaves_por_proposito.md` |
+| NAYF-31 | Buzón: fallback al arquitecto en vez de bloquear, respuestas completas partidas por Telegram, exclusión de roles no despachables y ruteo de consultas abiertas | **cerrado** | `src/core/buzon_ordenes.py` · `src/core/buzon_telegram.py` · `src/core/enrutador.py` · `src/core/monitor.py` · `shared/RUNBOOK_BUZON_ORDENES.md` · `docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md` |
+
+### Prioridad aprobada por Jeremy (auditoría de perfiles del 16-dic)
+
+Orden aprobado y **actualizado por pedido de Jeremy del 15-dic 23:11** (SkillOpt como primera prioridad con
+el registro de lecciones revisadas como su entrada, y el backlog autocorregible al final de los
+prioritarios); la fuente de cada fila es `docs/auditorias/2026-12-16_auditoria_perfiles_cline.md`.
+
+| ID | Qué | Estado | Evidencia / hallazgo |
+| :--- | :--- | :--- | :--- |
+| SKILLOPT (b) | SkillOpt, con el registro de lecciones revisadas como entrada: las lecciones de `lecciones_purga` y los puntajes del banco/juez alimentan propuestas de cambio a los `SKILL.md`; los cambios a skills los aprueban solo Jeremy o Nexo; evals y juez con la llave `pruebas-juez` | **abierto** | P7 de la auditoría; `src/core/lecciones_purga.py` ya escribe lecciones por versión, falta la revisión humana y el ciclo de propuestas |
+| SEC-HOOKS | Revisión de secretos en `~/.cline/data/logs/hooks.jsonl`: el log guarda en claro entradas y salidas completas de cada herramienta (17 856 líneas medidas) | **abierto — lo hace Nexo** | F2 de la auditoría del 16-dic: cualquier secreto que pase por un comando queda escrito en el perfil del usuario |
+| F1 | Verificabilidad del modelo cobrado: un MISMATCH (el rol declaró `@preset/ejecutor-cohere-fp8` y Cline cobró `anthropic/claude-haiku-5.5`, US$ 0.02) debe **cortar y alertar**, no solo registrarse | **abierto** | F1 + P1 de la auditoría; `src/core/gate_modelos.py` no puede probar qué modelo hay detrás de un `@preset` (resolución fuera del repo) |
+| ITER-RAIZ | El arquitecto raíz llega a 100 iteraciones: revisar el tope y el patrón de trabajo que las consume | **abierto** | F7/P7 de la auditoría: el gasto lo manda iteraciones × salida, no el precio del token |
+| F5-F6 | Presupuesto `por_rol` para los 8 roles (hoy 2 de 8; el resto hereda `_otros` 0.05/60) y precios por modelo en el SSOT (el `_comentario` los promete y no existen) | **abierto** | F5, F6, P4 y P6 de la auditoría; exige cambio del SSOT (despacho autorizado + sello) |
+| F2-BARRERA | Barrera **previa** a la ejecución de comandos: la CLI no tiene allowlist, `--auto-approve` es `true` por defecto y no hay hook `PreToolUse` (verificar primero los hooks oficiales de Cline) | **abierto** | F2 y P5 de la auditoría: hoy la única barrera son reglas en prosa |
+| F3 | Diferenciación real de modelo por rol basada en evals (con la llave `pruebas-juez`) en vez de la escalera nominal de `prioridad` | **abierto** | F3 y P2 de la auditoría: 6 de 8 roles comparten modelo y el 99.99% del gasto va a uno solo |
+| MENORES | Auth DeepSeek de `asistente-escritorio` (o retirar el rol); configuración muerta (`_tiers` con los tres niveles al mismo modelo, perfil `cline-free/nemotron-3.5-super-vl` huérfano); menores del radar | **abierto** | F4 y F7 de la auditoría, P3 y P5; el buzón ya no despacha `asistente-escritorio` (`roles_no_despachables`, S2.32) |
+| HEREDADOS | Proponer cerrar «GitHub Secrets» y «pydantic-settings» como **«no aplica por ahora»**; dejar los health checks previos al final; el evento `NUEVA_GENEALOGIA_DETECTADA` depende de Admin | **abierto — propuesta de cierre de dos filas** | Filas de «Heredado de las fases 1–3» de este mismo archivo |
+| BACKLOG-AUTOCORREGIBLE | Backlog autocorregible: un rol (arquitecto) revisa periódicamente `BACKLOG.md` contra el ledger, evals y bitácoras y **propone** reordenar, cerrar o agregar ítems; Jeremy o Nexo aprueban. Depende de SkillOpt | **abierto** | Nuevo, al final de los prioritarios (pedido de Jeremy del 15-dic 23:11) |
 
 ## Brechas conocidas del circuito
 
@@ -66,15 +86,20 @@ comprobado en el repositorio (no se borran: un backlog vivo que pierde pendiente
 | :--- | :--- | :--- |
 | Migración a GitHub | hecho | rama `semana2` y `main` con PR #1 y #2 (`shared/ESTADO_PROYECTO.md`, Hitos) |
 | CI/CD con GitHub Actions (ruff y pytest) | hecho | `.github/workflows/ci.yml`, corre en `main` y `semana2` (S2.15) |
-| Gestión de secretos con GitHub Secrets | **abierto** | no hay workflow que consuma secretos; los valores viven en `.env`, que nunca se sube |
+| Gestión de secretos con GitHub Secrets | **abierto** (propuesta: cerrar como «no aplica por ahora», ver HEREDADOS) | no hay workflow que consuma secretos; los valores viven en `.env`, que nunca se sube |
 | Event Bus | hecho | `src/core/event_bus.py` |
-| Evento `NUEVA_GENEALOGIA_DETECTADA` | **abierto** | no aparece en `src/` (`git grep`) |
-| Configuración dinámica con pydantic-settings | **abierto** | `pydantic` está instalado; la migración de JSON a variables de entorno no se hizo |
+| Evento `NUEVA_GENEALOGIA_DETECTADA` | **abierto** — depende de Admin | no aparece en `src/` (`git grep`) |
+| Configuración dinámica con pydantic-settings | **abierto** (propuesta: cerrar como «no aplica por ahora», ver HEREDADOS) | `pydantic` está instalado; la migración de JSON a variables de entorno no se hizo |
 | Logger centralizado | hecho | `src/core/logging_config.py` con rotación acotada (E3, encargo 25) |
-| Health checks previos a la ejecución | parcial | `src/core/qa_verificador.py::bionic_health` existe, pero es manual: no hay autodiagnóstico previo automático |
+| Health checks previos a la ejecución | parcial (al final, ver HEREDADOS) | `src/core/qa_verificador.py::bionic_health` existe, pero es manual: no hay autodiagnóstico previo automático |
 
 ## Cerrado recientemente
 
+- S2.32 · NAYF-31 · buzón de órdenes: una consulta abierta ya no se queda sin atender (fallback al
+  arquitecto, marcado en la respuesta), la respuesta enviada por Telegram es el texto **completo**
+  del hijo partido en mensajes de ≤ 3900 caracteres, `asistente-escritorio` deja de despacharse
+  mientras su autenticación falle y el ruteo ignora el ruido conversacional («disculpa», «consulta»,
+  «puedes»), que era la causa del empate → `docs/bitacora_cline/36i_buzon_fallback_y_respuestas.md`
 - S2.31 · NAYF-15 · llaves de OpenRouter por propósito: `diario` (perfil por defecto, sin cambios)
   y `pruebas-juez` (perfil por propósito con `--config` y llave solo en el entorno del hijo,
   fail-closed si falta); el juez y el banco usan la llave de pruebas y FinOps sigue sumando todas

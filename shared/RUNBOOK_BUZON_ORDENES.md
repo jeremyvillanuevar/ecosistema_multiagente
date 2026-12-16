@@ -26,12 +26,55 @@ del rol) y se cierra en la cola con su costo real.
 
 **No hace** (a propósito):
 
-- **No ejecuta shell**: el único destino de una orden es un rol del SSOT; un id desconocido o un
-  enrutamiento sin confianza (fallback) no despacha nada.
+- **No ejecuta shell**: el único destino de una orden es un rol del SSOT; un id desconocido no
+  despacha nada y un rol de `roles_no_despachables` tampoco (hoy `asistente-escritorio`, mientras su
+  autenticación DeepSeek falle).
 - **No ejecuta órdenes antiguas**: al arrancar descarta el backlog (`offset=-1` ⇒ último update) y
   arranca en `último + 1`. Un mensaje que quedó esperando con el proceso apagado **no** se ejecuta.
 - **No responde a chats ajenos**: solo el chat de `TELEGRAM_CHAT_ID`; cualquier otro se ignora y se
   registra `chat no autorizado (id_hash=..., largo=...)`, nunca el texto ajeno.
+
+### 1.1 Fallback: la consulta abierta la atiende el arquitecto (S2.32)
+
+Si el texto no trae rol explícito (`/rol <id>`) y el enrutador no puede decidir con margen
+(`metodo == "fallback"`), la orden **ya no se bloquea**: se despacha al `rol_fallback` del SSOT
+(`arquitecto-ecosistema`) con los mismos topes (por orden y diario) y el mismo cortacircuito
+(profundidad 1, hijo terminal). La respuesta guardada y enviada empieza con la marca
+
+```
+[asignada por fallback al arquitecto-ecosistema] …
+```
+
+y la orden queda con `detalle = fallback_asignado` (columna `detalle` de la cola: no hay columna
+nueva). El «fallback visible» del `--auto` de `delegacion` no cambia.
+
+Sigue **en cerrado** (no se despacha nada): rol explícito desconocido, profundidad no permitida,
+tope diario o de flujo agotado, rol resuelto dentro de `roles_no_despachables`
+(`detalle = rol_no_despachable`) y despacho que termina con **procedencia rechazada** (la orden queda
+`error`, nunca `cerrada`).
+
+Si hace falta forzar el rol, el prefijo `/rol <id> <texto>` manda sobre cualquier inferencia.
+
+### 1.2 Respuestas completas partidas en varios mensajes (S2.32)
+
+Lo que Jeremy recibe por Telegram es el **texto final completo** del hijo, tomado de su `out.json`
+(último `run_result.text`, respaldo `done.text`) y **no** el recorte de 1200 caracteres del monitor
+compacto:
+
+| Parámetro (`config_buzon.json`) | Valor | Qué hace |
+| :--- | :--- | :--- |
+| `max_largo_respuesta_guardada` | 20000 | Techo de seguridad de lo que se guarda en la cola (con marca `…[truncado]`) |
+| `max_largo_parte` | 3900 | Tamaño máximo de cada mensaje (el límite de la Bot API es 4096) |
+| `max_partes_respuesta` | 5 | Partes máximas; solo si hicieran falta más se trunca, con marca al final de la última |
+
+- El corte prefiere el último **salto de línea**, luego el último **espacio** y solo si no hay corta
+  duro; las partes van numeradas (`1/3`, `2/3`, …) y el texto se puede reconstruir quitando esa
+  numeración (no se pierde contenido al dividir).
+- La **redacción** de secretos (`redactar_linea` + token literal) se aplica sobre el texto completo
+  **antes** de partir, así que un secreto no queda a caballo entre dos mensajes.
+- La regla de genealogía no cambia: `consulta-genealogia` responde solo «cerrado, ver localmente».
+- El **acuse** de recibo sigue siendo un mensaje corto («recibido, en cola»).
+
 
 ## 2. Variables de entorno
 
@@ -85,10 +128,13 @@ por tope.
 | Por orden | **US$ 0,05** | `src/core/config_buzon.json` → `tope_orden_usd` |
 | Diario del buzón | **US$ 0,25** | `src/core/config_buzon.json` → `tope_diario_usd` |
 | Flujo diario | `buzon-<fecha de Lima>` | `config_buzon.json` → `flujo_diario` |
+| Roles no despachables | `asistente-escritorio` | `config_buzon.json` → `roles_no_despachables` |
 
 El tope por orden viaja como `tope_usd` del despacho y el diario como `tope_flujo_usd` del flujo del
 día; además se comprueba **antes** de despachar (`buzon_cola.gasto_del_dia`). Si ya está agotado, la
-orden queda `bloqueada` y no se llama al despachador.
+orden queda `bloqueada` y no se llama al despachador. `roles_no_despachables` es una lista de ids del
+SSOT que el buzón no lanza aunque el enrutamiento los elija; una lista ausente o vacía vuelve al
+default del código (nunca relaja la regla).
 
 ## 5. Autoarranque (Programador de tareas)
 
@@ -145,4 +191,14 @@ Debe encolar (`creada: true`), cerrar la orden como `cerrada`/`simulado` con cos
 6. Si una orden quedó `error`/`fallido` (o `procedencia_rechazada`), el despacho **sí terminó mal**:
    la respuesta guarda la causa real que reportó el monitor, redactada y truncada (p. ej. un rechazo
    del proveedor). Ya no se reporta como «sigue en curso» (S2.30b).
+7. Si una respuesta llegó por Telegram en varios mensajes, es lo esperado desde S2.32: el texto
+   completo del hijo se parte en trozos de ≤ 3900 caracteres numerados `1/N`. Si llega con
+   `…[truncado]` al final, el texto pasaba de `max_partes_respuesta` partes (5 por defecto).
+8. Si una orden dice `detalle = fallback_asignado`, el enrutador no pudo decidir con margen y la
+   atendió el rol de respaldo (arquitecto-ecosistema): no es un fallo. Para forzar otro rol, repite
+   la orden con `/rol <id> <texto>`.
+9. Si una orden dice `detalle = rol_no_despachable`, el rol elegido está en
+   `roles_no_despachables` (hoy `asistente-escritorio`, por su autenticación DeepSeek): elige otro rol
+   con `/rol <id> <texto>`.
+
 

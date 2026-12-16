@@ -15,6 +15,11 @@ Que NO hace (a proposito):
   re-delegar, asi que el buzon se lanza desde una consola local (o desde el Programador de tareas).
 - No habla con chats ajenos: la allowlist vive en `buzon_telegram` (solo `TELEGRAM_CHAT_ID`) y una
   orden de Telegram no ejecuta nada que no quepa en un rol del SSOT.
+- Desde S2.32 una orden cuyo enrutamiento cae en `fallback` SI se atiende: se despacha al
+  `rol_fallback` del SSOT (arquitecto-ecosistema) y la respuesta empieza con
+  `[asignada por fallback al <rol>]`. Sigue en cerrado todo lo que protege el gasto y el perimetro:
+  rol explicito desconocido, profundidad no permitida, tope diario/flujo, `roles_no_despachables`
+  y procedencia rechazada.
 
 Codigos de salida: 0 correcto, 2 error de uso/estado, 3 ya hay otro proceso, 4 bloqueado por tope.
 """
@@ -39,7 +44,7 @@ from src.core.cortacircuito import (
 )
 from src.core.enrutador import METODO_FALLBACK, enrutar
 from src.core.logging_config import get_logger
-from src.core.monitor import monitorizar_compacto
+from src.core.monitor import monitorizar_compacto, texto_final
 from src.core.qa_verificador import redactar_linea
 from src.core.roles_repo import RolDesconocidoError, normalizar_rol
 from src.core.runner import lanzar_agente_rol
@@ -61,11 +66,13 @@ _ENV_PID = "ECOSISTEMA_BUZON_PID"
 _PID_DEFAULT = _ROOT / "logs" / "buzon_ordenes.pid"
 
 # Respuesta guardada en la cola: marca de truncado (cuenta DENTRO del limite de caracteres, para
-# que `max_largo_respuesta` sea un techo real de lo que se escribe en disco).
+# que el tope de guardado sea un techo real de lo que se escribe en disco).
 MARCA_TRUNCADO = "…[truncado]"
 
 # Detalles cortos y estables que se guardan en `ordenes.detalle` (nunca texto largo ni datos).
 DETALLE_FALLBACK = "fallback_sin_rol"
+DETALLE_FALLBACK_ASIGNADO = "fallback_asignado"
+DETALLE_ROL_NO_DESPACHABLE = "rol_no_despachable"
 DETALLE_TOPE_DIARIO = "tope_diario"
 DETALLE_TOPE_FLUJO = "tope_flujo"
 DETALLE_OMITIDO = "omitido"
@@ -73,6 +80,11 @@ DETALLE_SIN_CIERRE = "sin_cierre_en_espera"
 DETALLE_SIMULADO = "simulado"
 DETALLE_ROL_DESCONOCIDO = "rol_desconocido"
 DETALLE_PROFUNDIDAD = "profundidad_no_permitida"
+
+# Marca que encabeza la respuesta de una orden despachada por FALLBACK (S2.32): Jeremy debe ver en
+# el primer renglon que el rol no se infirio con seguridad y que la atendio el rol de respaldo.
+PREFIJO_FALLBACK = "[asignada por fallback al {rol}]"
+
 
 # Estados TERMINALES de fallo que devuelve el monitor (los escribe `cierre.py`): la orden se cierra
 # como error con la causa real, nunca como "sigue en curso" (S2.30b: en la prueba de humo el
@@ -109,7 +121,16 @@ _DEFECTOS = {
     "intervalo_cola_s": 5.0,
     "espera_maxima_orden_s": 600.0,
     "intervalo_monitor_s": 2.0,
-    "max_largo_respuesta": 900,
+    # Respuesta (S2.32): el texto guardado en la cola admite varias partes de Telegram; lo que se
+    # envia se parte en trozos de `max_largo_parte` (3900 < 4096, el limite de la Bot API) y como
+    # mucho `max_partes_respuesta` partes. `max_largo_respuesta_guardada` es solo el techo de
+    # seguridad de lo que se escribe en disco.
+    "max_largo_respuesta_guardada": 20000,
+    "max_largo_parte": 3900,
+    "max_partes_respuesta": 5,
+    # Roles del SSOT que el buzon NO despacha (S2.32): asistente-escritorio sigue con su
+    # autenticacion DeepSeek fallando, asi que una orden que acabe en el no se lanza.
+    "roles_no_despachables": ["asistente-escritorio"],
     # Telegram (parte 2): segundos de long polling por consulta, updates por consulta y el
     # interruptor que apaga el polling desde configuracion sin tocar codigo.
     "long_poll_s": 20.0,
@@ -124,6 +145,22 @@ def _numero(valor, defecto) -> float:
         return float(valor)
     except (TypeError, ValueError):
         return float(defecto)
+
+
+def _lista(valor, defecto) -> list:
+    """Lista de textos no vacios de config; `defecto` si no es una lista usable.
+
+    Se usa para `roles_no_despachables`: un valor ausente, vacio o con basura NO relaja la regla
+    (se vuelve al default del codigo), para que un error de edicion no deje el buzon despachando
+    un rol que hoy no puede autenticarse.
+    """
+    if isinstance(valor, str):
+        valor = [valor]
+    if not isinstance(valor, (list, tuple)):
+        return list(defecto)
+    limpios = [str(item).strip() for item in valor if str(item).strip()]
+    return limpios if limpios else list(defecto)
+
 
 
 def _booleano(valor, defecto) -> bool:
@@ -155,13 +192,17 @@ def cargar_config(ruta=None) -> dict:
     for clave, defecto in _DEFECTOS.items():
         if isinstance(defecto, bool):
             config[clave] = _booleano(datos.get(clave, defecto), defecto)
+        elif isinstance(defecto, list):
+            config[clave] = _lista(datos.get(clave, defecto), defecto)
         elif isinstance(defecto, str):
             valor = datos.get(clave, defecto)
             config[clave] = valor if isinstance(valor, str) and valor else defecto
         else:
             config[clave] = _numero(datos.get(clave, defecto), defecto)
     config["max_iteraciones_orden"] = int(config["max_iteraciones_orden"])
-    config["max_largo_respuesta"] = int(config["max_largo_respuesta"])
+    config["max_largo_respuesta_guardada"] = int(config["max_largo_respuesta_guardada"])
+    config["max_largo_parte"] = int(config["max_largo_parte"])
+    config["max_partes_respuesta"] = int(config["max_partes_respuesta"])
     config["limite_updates"] = int(config["limite_updates"])
     return config
 
@@ -272,8 +313,10 @@ def _rol_de_orden(orden, enrutar_fn=None) -> dict:
     1. `rol` de la propia orden (lo pone `encolar --rol`; en Telegram sera `/rol <id>`).
     2. Prefijo en el texto: `/rol <id> <resto>` (o `/rol@<bot> <id> <resto>`), que ademas RECORTA el
        prefijo para que el hijo no reciba la orden de enrutamiento como parte de la tarea.
-    3. `enrutar(texto)` (SSOT semantico). Si devuelve `metodo == "fallback"` el llamador NO despacha
-       (regla B3): el buzon nunca adivina un rol.
+    3. `enrutar(texto)` (SSOT semantico). Si devuelve `metodo == "fallback"`, el rol es el
+       `rol_fallback` del SSOT (arquitecto-ecosistema): S2.32 lo DESPACHA igual, marcando la
+       respuesta, porque Jeremy pidio que una consulta abierta no se quede sin atender; el
+       llamador decide con `decision["metodo"]` si marca la orden como fallback.
     """
     enrutar_fn = enrutar if enrutar_fn is None else enrutar_fn
     texto = orden.get("texto") or ""
@@ -307,7 +350,7 @@ def _rol_de_orden(orden, enrutar_fn=None) -> dict:
 def _texto_respuesta(texto, maximo) -> str:
     """Respuesta apta para la cola: redactada y truncada a `maximo` caracteres EN TOTAL.
 
-    La marca de truncado cuenta dentro del limite (no lo desborda), para que `max_largo_respuesta`
+    La marca de truncado cuenta dentro del limite (no lo desborda), para que el tope de guardado
     sea un techo real de lo que se escribe en disco.
     """
     limpio = redactar_linea((texto or "").strip())
@@ -327,11 +370,32 @@ def _respuesta_fallback(decision) -> str:
     )
 
 
+def _marcar_fallback(texto, rol, por_fallback) -> str:
+    """Encabeza la respuesta con la marca de fallback cuando la orden se atendio por respaldo."""
+    if not por_fallback:
+        return texto
+    marca = PREFIJO_FALLBACK.format(rol=rol)
+    return f"{marca} {texto}" if texto else marca
+
+
+def _respuesta_rol_no_despachable(rol, decision, por_fallback) -> str:
+    """Explica por que no se despacha un rol de la lista `roles_no_despachables`."""
+    if por_fallback:
+        return (
+            f"El rol de respaldo '{rol}' no se despacha por el buzon (su autenticacion no esta "
+            f"disponible): no se despacho nada. {_respuesta_fallback(decision)}"
+        )
+    return (
+        f"El rol '{rol}' no se despacha por el buzon (su autenticacion no esta disponible): no se "
+        "despacho nada. Indica otro rol, p.ej. '/rol documentador <texto>'."
+    )
+
+
 def _respuesta_orden(rol, texto, config) -> str:
     """Respuesta que se guarda para una orden cerrada: genealogia NO devuelve contenido."""
     if rol == ROL_SIN_CONTENIDO:
         return RESPUESTA_GENEALOGIA
-    return _texto_respuesta(texto, config["max_largo_respuesta"])
+    return _texto_respuesta(texto, config["max_largo_respuesta_guardada"])
 
 
 def _respuesta_fallo(rol, monitor, config) -> str:
@@ -345,7 +409,27 @@ def _respuesta_fallo(rol, monitor, config) -> str:
     if rol == ROL_SIN_CONTENIDO:
         return RESPUESTA_FALLIDO
     causa = monitor.get("respuesta") or monitor.get("motivo") or ""
-    return _texto_respuesta(causa, config["max_largo_respuesta"]) or RESPUESTA_FALLIDO
+    return _texto_respuesta(causa, config["max_largo_respuesta_guardada"]) or RESPUESTA_FALLIDO
+
+
+def _texto_completo(salida, monitor) -> str:
+    """Texto final COMPLETO del hijo (su `out.json`), sin el recorte de 1200 del monitor compacto.
+
+    El monitor acota su `respuesta` para que la linea JSON sea barata; aqui se lee el MISMO origen
+    (ultimo `run_result.text`, respaldo `done.text`) sin ese recorte, que es lo que Jeremy pide ver
+    por Telegram (S2.32). Si el archivo no existe, no se puede leer o no trae texto, se usa lo que
+    trajo el monitor: obtener el texto completo NUNCA hace fallar el cierre de la orden.
+    """
+    if salida:
+        try:
+            completo = texto_final(salida)
+        except Exception as exc:  # noqa: BLE001  leer la salida no puede tumbar el buzon
+            logger.warning(f"Buzon: no se pudo leer el texto completo ({type(exc).__name__})")
+            completo = None
+        if completo:
+            return completo
+    return monitor.get("respuesta") or ""
+
 
 
 
@@ -383,8 +467,9 @@ def _procesar_orden(
     """Atiende UNA orden ya tomada de la cola y devuelve su fila cerrada.
 
     Orden de comprobaciones (fail-closed; ninguna gasta dinero antes de decidir):
-    1. Rol: explicito o `enrutar`; si el enrutamiento cae en `fallback`, la orden queda `bloqueada`
-       (`fallback_sin_rol`) y NO se despacha (regla B3).
+    1. Rol: explicito o `enrutar`. Si el enrutamiento cae en `fallback`, se despacha al rol de
+       respaldo del SSOT (`arquitecto-ecosistema`) marcando la orden (S2.32): Jeremy pidio que una
+       consulta abierta no se quede sin atender. Un rol de `roles_no_despachables` no se lanza.
     2. Tope diario: si el gasto del dia ya alcanzo `tope_diario_usd`, `bloqueada` (`tope_diario`) y
        no se despacha. El tope por orden viaja como `tope_usd` y el diario como `tope_flujo_usd` del
        flujo del dia: el mecanismo de topes que ya existe hace de segundo seguro.
@@ -393,6 +478,9 @@ def _procesar_orden(
        (`fallido`, `procedencia_rechazada`) cierra como `error` con esa causa real (S2.30b). Solo si
        la espera vence con el despacho aun en curso la orden queda `error`/`sin_cierre_en_espera`: el
        cierre real sigue en el ledger y no se inventa.
+
+    La respuesta de una orden cerrada es el texto COMPLETO del hijo (su `out.json`), no el recorte
+    de 1200 del monitor (S2.32); el truncado de seguridad queda en `max_largo_respuesta_guardada`.
 
     `despachar`, `monitorear` y `enrutar_fn` son inyectables: las pruebas los sustituyen por dobles
     (cero red, cero procesos, cero gasto).
@@ -403,16 +491,23 @@ def _procesar_orden(
     orden_id = int(orden["id"])
 
     decision = _rol_de_orden(orden, enrutar_fn=enrutar_fn)
-    if decision["metodo"] == METODO_FALLBACK:
-        logger.warning(f"Buzon: orden {orden_id} sin rol seguro (fallback); no se despacha")
+    por_fallback = decision["metodo"] == METODO_FALLBACK
+    rol = decision["rol"]
+    if por_fallback:
+        logger.info(
+            f"Buzon: orden {orden_id} asignada por fallback a '{rol}' ({decision['motivo']})"
+        )
+    if rol in config["roles_no_despachables"]:
+        logger.warning(f"Buzon: orden {orden_id} resuelta al rol no despachable '{rol}'")
         return buzon_cola.cerrar(
             orden_id,
             buzon_cola.BLOQUEADA,
-            detalle=DETALLE_FALLBACK,
-            respuesta=_respuesta_fallback(decision),
+            detalle=DETALLE_FALLBACK if por_fallback else DETALLE_ROL_NO_DESPACHABLE,
+            respuesta=_marcar_fallback(
+                _respuesta_rol_no_despachable(rol, decision, por_fallback), rol, por_fallback
+            ),
             ahora=ahora,
         )
-    rol = decision["rol"]
 
     gasto = buzon_cola.gasto_del_dia(ahora=ahora)
     if gasto >= config["tope_diario_usd"]:
@@ -489,10 +584,12 @@ def _procesar_orden(
     monitor = _esperar_orden(salida, resultado.get("clave"), resultado, config, monitorear)
     costo = float(monitor.get("costo_usd") or 0.0)
     if monitor.get("completado"):
+        texto = _texto_completo(salida or monitor.get("salida"), monitor)
         return buzon_cola.cerrar(
             orden_id,
             buzon_cola.CERRADA,
-            respuesta=_respuesta_orden(rol, monitor.get("respuesta"), config),
+            detalle=DETALLE_FALLBACK_ASIGNADO if por_fallback else None,
+            respuesta=_marcar_fallback(_respuesta_orden(rol, texto, config), rol, por_fallback),
             costo_usd=costo,
             pid=pid,
             salida=salida,
@@ -504,7 +601,11 @@ def _procesar_orden(
             orden_id,
             buzon_cola.ERROR,
             detalle=estado_monitor,
-            respuesta=f"Despacho detenido por {estado_monitor.replace('detenido_por_', '')}.",
+            respuesta=_marcar_fallback(
+                f"Despacho detenido por {estado_monitor.replace('detenido_por_', '')}.",
+                rol,
+                por_fallback,
+            ),
             costo_usd=costo,
             pid=pid,
             salida=salida,
@@ -518,7 +619,9 @@ def _procesar_orden(
             orden_id,
             buzon_cola.ERROR,
             detalle=estado_monitor,
-            respuesta=_respuesta_fallo(rol, monitor, config),
+            respuesta=_marcar_fallback(
+                _respuesta_fallo(rol, monitor, config), rol, por_fallback
+            ),
             costo_usd=costo,
             pid=pid,
             salida=salida,
@@ -529,7 +632,9 @@ def _procesar_orden(
         orden_id,
         buzon_cola.ERROR,
         detalle=DETALLE_SIN_CIERRE,
-        respuesta="La orden sigue en curso; el cierre real queda en el ledger.",
+        respuesta=_marcar_fallback(
+            "La orden sigue en curso; el cierre real queda en el ledger.", rol, por_fallback
+        ),
         costo_usd=costo,
         pid=pid,
         salida=salida,
@@ -622,11 +727,14 @@ def debe_notificar(orden) -> bool:
 
 
 def _notificar_cierre(orden, config=None, enviar_fn=None) -> bool:
-    """Manda al chat la respuesta de una orden cerrada (`redactar` + truncado dentro de `enviar`).
+    """Manda al chat la respuesta COMPLETA de una orden cerrada, partida en varios mensajes.
 
-    La `respuesta` guardada ya viene redactada y truncada por `_respuesta_orden`, y para
-    `consulta-genealogia` es «cerrado, ver localmente»: aqui se vuelve a forzar ese texto por si la
-    orden trae el rol guardado, de modo que NINGUN contenido de genealogia sale de la maquina.
+    La `respuesta` guardada ya viene redactada (y acotada por `max_largo_respuesta_guardada`, un
+    techo de seguridad, no el recorte de 900 de antes); `buzon_telegram.enviar_completo` vuelve a
+    redactar el texto completo y lo parte en trozos de `max_largo_parte` (3900 < 4096) con un
+    maximo de `max_partes_respuesta` partes, marcando el truncado si hiciera falta (S2.32). Para
+    `consulta-genealogia` se fuerza «cerrado, ver localmente»: NINGUN contenido de genealogia sale
+    de la maquina.
     """
     config = cargar_config() if config is None else config
     if not debe_notificar(orden):
@@ -636,7 +744,12 @@ def _notificar_cierre(orden, config=None, enviar_fn=None) -> bool:
         texto = RESPUESTA_GENEALOGIA
     else:
         texto = orden.get("respuesta") or "orden cerrada sin respuesta"
-    return buzon_telegram.enviar(texto, enviar_fn=enviar_fn, maximo=config["max_largo_respuesta"])
+    return buzon_telegram.enviar_completo(
+        texto,
+        enviar_fn=enviar_fn,
+        maximo=config["max_largo_parte"],
+        partes_maximas=config["max_partes_respuesta"],
+    )
 
 
 # ------------------------------------------------------------------------- bucle y comandos

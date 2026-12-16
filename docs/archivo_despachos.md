@@ -118,3 +118,9 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 
 - 2026-12-15 22:50 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.060408 · tokens no registrados · no registrado <!-- clave=dd9aae2bafd772a0959f4bba71da629f2eaebcb65fdce611dc828cabe44880ac costo=0.060408045 -->
 - 2026-12-15 22:54 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.003173 · tokens 311677/4101 · [omitido: contenido genealogico] <!-- clave=fba3327e14561b4fd6e98b816b970a09eba83ebd7fa5c8c2197a1f976f9b8b3e costo=0.003173315 -->
+
+<a id="s2-32"></a>
+## S2.32 Buzón: fallback al arquitecto, respuestas completas y roles no despachables (NAYF-31)
+
+- 2026-12-15 23:19 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.060234 · tokens no registrados · no registrado <!-- clave=71b9757383b3053ec5d7d42b88aec368d2d5b0a5be350b89a52e952abcbce0a8 costo=0.060233630 -->
+- 2026-12-15 23:26 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.007342 · tokens 1011360/8301 · [omitido: contenido genealogico] <!-- clave=21bd3ceadc9d6bc6cdb60d39a9d850e65c19d88ace536984e245a09a9b1cb335 costo=0.007342220 -->
