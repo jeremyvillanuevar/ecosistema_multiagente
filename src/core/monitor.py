@@ -23,7 +23,13 @@ from pathlib import Path
 from src.core import presupuesto
 from src.core.cierre import _resultado_detenido, _tope_y_pid_de_meta, cerrar_despacho
 from src.core.cortacircuito import entorno_hijo
-from src.core.eventos import _tag_desde_ruta, buscar_evento_done, buscar_run_result
+from src.core.eventos import (
+    _tag_desde_ruta,
+    buscar_evento_done,
+    buscar_run_result,
+    extraer_resumen_parcial,
+    formatear_parcial,
+)
 from src.core.ledger import ESTADOS_COMPLETADOS
 from src.core.logging_config import get_logger
 from src.core.qa_verificador import redactar_linea
@@ -150,6 +156,7 @@ def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=N
 # identicas). Medido en el encargo 27: la herramienta de comandos del orquestador corta a 30 s, por
 # eso la recomendacion operativa es quedarse por debajo de ese corte; 1200 s es el techo duro.
 MAX_ESPERA_MONITOR = 1200
+_ESTADOS_CORTADOS = ("detenido_por_iteraciones", "detenido_por_tope")
 
 # Texto final del hijo en el compacto (encargo 32): la raiz gastaba una iteracion extra leyendo
 # el log con `Get-Content -Tail 40` despues de un `--monitor --compacto` que ya decia `completado`.
@@ -341,9 +348,33 @@ def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, 
     # Encargo 32: el hijo ya cerro (done o cierre escrito) => la linea trae su texto final.
     # S2.34 (F1): si la procedencia fue rechazada (MISMATCH / ROL_DESCONOCIDO), jamas se entrega
     # el texto del hijo como respuesta valida.
-    if (
+    estado_res = resultado.get("estado")
+    if estado_res in _ESTADOS_CORTADOS:
+        agent_id = cierre.get("agent_id") if isinstance(cierre, dict) else None
+        incluir_texto = str(agent_id or "").strip().lower() not in (
+            "consulta-genealogia",
+            "rol-genealogista",
+        )
+        parcial = cierre.get("parcial") if isinstance(cierre, dict) else None
+        if not isinstance(parcial, dict):
+            parcial = extraer_resumen_parcial(
+                ruta_salida,
+                iteraciones=resumen["iteraciones"],
+                incluir_texto=incluir_texto,
+            )
+        elif not incluir_texto:
+            parcial = {**parcial, "ultimo_texto": None}
+        resumen["incompleto"] = True
+        resumen["parcial"] = parcial
+        resumen["respuesta"] = formatear_parcial(
+            estado_res,
+            parcial,
+            incluir_texto=incluir_texto,
+            max_largo=MAX_RESPUESTA_COMPACTA,
+        )
+    elif (
         (resultado.get("evento") is not None or resultado.get("cierre") is not None)
-        and resultado.get("estado") != "procedencia_rechazada"
+        and estado_res != "procedencia_rechazada"
     ):
         respuesta = _respuesta_final(ruta_salida)
         if respuesta:

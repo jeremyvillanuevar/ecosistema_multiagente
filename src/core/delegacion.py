@@ -83,6 +83,11 @@ from src.core.monitor import (
     monitorizar_compacto,
     monitorizar_salida,
 )
+from src.core.monitor_desacoplado import (
+    ESPERA_TOTAL_MONITOR_DEFAULT,
+    _espera_total_valida,
+    despachar_cli_monitor,
+)
 from src.core.roles_repo import (
     _CONFIG_ROLES,
     _GUARDRAIL_TERMINAL,
@@ -283,6 +288,23 @@ def _main(argv=None):
         ),
     )
     parser.add_argument(
+        "--desacoplado",
+        action="store_true",
+        help="Con --monitor: lanza vigilante en segundo plano y escribe logs/deleg_<tag>.monitor.json",
+    )
+    parser.add_argument(
+        "--estado",
+        action="store_true",
+        help="Con --monitor: lee logs/deleg_<tag>.monitor.json o devuelve {'estado':'en_curso'}",
+    )
+    parser.add_argument(
+        "--espera-total",
+        type=_espera_total_valida,
+        default=ESPERA_TOTAL_MONITOR_DEFAULT,
+        help="Segundos maximos de espera del vigilante desacoplado (default: 1500)",
+    )
+    parser.add_argument("--monitor-trabajador", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(
         "--tope-usd",
         type=float,
         default=None,
@@ -327,44 +349,15 @@ def _main(argv=None):
     )
     args = parser.parse_args(argv)
 
+    if (args.desacoplado or args.estado or args.monitor_trabajador) and not args.monitor:
+        parser.error("--desacoplado/--estado requieren --monitor")
+    if args.desacoplado and args.estado:
+        parser.error("--desacoplado y --estado son mutuamente excluyentes")
+
     # Modo monitor: NO despacha; vigila una salida ya lanzada y sale en cuanto aparece `done`.
     # Es la via que el orquestador DEBE usar para no repetir comandos de shell identicos.
     if args.monitor:
-        if args.compacto:
-            # Encargo 29: espera barata de UNA linea (el shell del orquestador corta a 30 s).
-            compacto = monitorizar_compacto(
-                args.monitor,
-                max_espera=args.max_espera,
-                intervalo=args.intervalo,
-                clave=args.clave,
-            )
-            print(json.dumps(compacto, ensure_ascii=False))
-            if compacto.get("estado") == "procedencia_rechazada":
-                print(
-                    "AVISO: procedencia rechazada en el despacho vigilado "
-                    f"(clave={compacto.get('clave')}): {compacto.get('procedencia')}",
-                    file=sys.stderr,
-                )
-                return RC_PROCEDENCIA_RECHAZADA
-            return 0
-        resultado = monitorizar_salida(
-            args.monitor,
-            max_espera=args.max_espera,
-            intervalo=args.intervalo,
-            clave=args.clave,
-        )
-        print(json.dumps(resultado, ensure_ascii=False, indent=2))
-        # H-7: un cierre con procedencia rechazada es un FALLO DURO tambien en el monitor (antes
-        # salia con 0 y el orquestador lo daba por bueno).
-        if resultado.get("estado") == "procedencia_rechazada":
-            print(
-                "AVISO: procedencia rechazada en el despacho vigilado "
-                f"(clave={resultado.get('clave')}): "
-                f"{(resultado.get('cierre') or {}).get('procedencia')}",
-                file=sys.stderr,
-            )
-            return RC_PROCEDENCIA_RECHAZADA
-        return 0
+        return despachar_cli_monitor(args, rc_procedencia=RC_PROCEDENCIA_RECHAZADA)
 
     # Validacion de los modos de despacho (--agent / --auto).
     if not (args.agent or args.auto):
