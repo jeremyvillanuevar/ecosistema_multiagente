@@ -48,4 +48,5 @@ resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se m
 - `36l_skillopt.md` — Bitácora — Encargo 36l (S2.33): registro de lecciones revisadas (JSONL), SkillOpt (`proponer`/`aplicar`/`listar`) evaluado en clones con aprobación Jeremy/Nexo y juez `agy` con calibración Haiku
 - `36p_f1_mismatch_aviso.md` — Bitácora — Encargo 36p (S2.34): F1, aviso a Telegram por MISMATCH de modelo, corte en todas las vías, aislamiento del log en pytest y evidencia de consulta-genealogia
 - `36q_iter_raiz.md` — Bitácora — Encargo 36q (S2.35): ITER-RAIZ, monitor desacoplado (`--desacoplado`/`--estado`), cierre parcial útil al cortar, propuesta de skill para `arquitecto-ecosistema` (sin aplicar) y pruebas con dobles
+- `36r_f5_f6_por_rol_precios.md` — Bitácora — Encargo 36r (S2.36): F5-F6, `por_rol` para los 8 roles con prueba de paridad, módulo `src/core/precios_ssot.py` (lector/validador de `_precios_modelos` y pico/valle `deepseek-flash`) y pruebas con dobles
 

@@ -1,9 +1,9 @@
 {
     "_comentario": "Sello de procedencia del SSOT (src/core/config_roles_modelos.json). ARTEFACTO DERIVADO: lo escribe solo la via de despacho autorizada (python -m src.core.delegacion --agent arquitecto-ecosistema --task ...). Candado: src/core/test_candado_ssot.py + python -m src.core.candado_ssot --check.",
-    "hash": "60da717f3557215c755b45dcfa831b5198e80ce8edfa38be3825fa3834c2f1fd",
+    "hash": "c3e7403a342f2b33338d2935ce264520074b95360fd5583cda9c1d6b709dcee2",
     "procedencia": {
         "rol": "arquitecto-ecosistema",
-        "task": "S2.27 encargo 32a: solo ejemplos de enrutamiento para 3 casos de banco aprobados por Nexo",
-        "ts": "2026-12-15T06:46:38.011521+00:00"
+        "task": "S2.36 encargo 36s F5-F6: precios por modelo en el SSOT (_precios_modelos), sin cambiar modelos",
+        "ts": "2026-12-16T07:57:46.366136+00:00"
     }
 }

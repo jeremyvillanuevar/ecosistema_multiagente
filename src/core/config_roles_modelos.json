@@ -1,6 +1,32 @@
 {
     "_comentario": "Registro de modelos por rol. Espejo ejecutable de la seccion 'MODELO REQUERIDO' de cada SKILL.md. Si editas el modelo de un rol, actualiza ambos lugares. shared/REGISTRO_ROLES.md se GENERA desde aqui (python -m src.core.gen_registro_roles). SSOT GOBERNADO: toda edicion debe pasar por la via de despacho autorizada (python -m src.core.delegacion --agent arquitecto-ecosistema --task ...) y sellarse (python -m src.core.candado_ssot --sellar); candado: src/core/test_candado_ssot.py. Semantica de 'prioridad' por rol: es una ETIQUETA declarativa (max/mid/low) que espeja la linea '- **Prioridad:**' de su SKILL.md, se verifica por paridad en src/core/test_paridad_roles_modelos.py y se imprime en logs y en el ledger; NO selecciona el modelo (el modelo efectivo de un rol es siempre su campo 'model'). Los tiers de compatibilidad viven en el bloque '_tiers' de este mismo archivo.",
     "_catalogo_verificado": "OpenRouter dic-2026. Precios por 1M tokens (input/output).",
+    "_precios_modelos": {
+        "@preset/ejecutor-cohere-fp8": {
+            "provider": "openrouter",
+            "usd_por_millon": {"input": 0.045, "cache": 0.0025, "output": 0.27},
+            "fuente": "Costo cobrado por llamada en logs/deleg_*.out.json (1136 de 2565 llamadas cuadran exacto con esta tarifa) y src/systems/radar/config_radar.json; el preset no figura en la API publica de modelos de OpenRouter",
+            "fecha_verificacion": "2026-12-16",
+            "verificado": true,
+            "nota": "Tarifa efectiva observada del preset; el modelo detras del alias no es auditable desde el repo (F1)."
+        },
+        "deepseek/deepseek-v4.1-flash": {
+            "provider": "openrouter",
+            "usd_por_millon": {"input": 0.05, "cache": 0.018, "output": 0.48},
+            "fuente": "https://openrouter.ai/api/v1/models (id deepseek/deepseek-v4.1-flash)",
+            "fecha_verificacion": "2026-12-16",
+            "verificado": true
+        },
+        "deepseek-flash": {
+            "provider": "deepseek",
+            "usd_por_millon": {"input": 0.30, "cache": 0.006, "output": 1.20},
+            "usd_por_millon_valle": {"input": 0.15, "cache": 0.003, "output": 0.60},
+            "fuente": "https://api-docs.deepseek.com/quick_start/pricing (deepseek-flash servido por DeepSeek-V4.1-Flash-1214; pico 01:00-04:00 y 06:00-10:00 UTC lunes a viernes; valle = mitad)",
+            "fecha_verificacion": "2026-12-16",
+            "verificado": true,
+            "nota": "usd_por_millon es la tarifa pico; input = cache miss."
+        }
+    },
     "_enrutamiento_comentario": "SSOT del ENRUTAMIENTO DINAMICO intencion->rol (src/core/enrutador.py). Cada rol enrutable declara su 'descripcion' + 'ejemplos' (frases naturales de INTENCION, no palabras clave): el enrutador las vectoriza (TF-IDF) y asigna la consulta al rol mas parecido POR SIGNIFICADO. Para sumar un rol o ampliar cobertura se agregan FRASES de ejemplo aqui; jamas una tabla palabra->agente. 'enrutable': false excluye al rol (despachador es el propio orquestador). Fail-closed: sin senal suficiente => rol_fallback (nunca responde el orquestador). Candado: src/core/test_enrutador.py.",
     "_enrutamiento": {
         "umbral_confianza": 0.12,

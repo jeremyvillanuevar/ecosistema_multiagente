@@ -179,6 +179,47 @@ def test_los_topes_por_rol_quedan_por_encima_de_las_corridas_observadas():
     )
 
 
+def _verificar_paridad_por_rol(cfg_presupuesto: dict, cfg_roles: dict) -> None:
+    por_rol = cfg_presupuesto.get("por_rol", {})
+    assert "_otros" in por_rol
+    roles_ssot = set(cfg_roles.get("roles", {}))
+    roles_presupuesto = set(por_rol) - {"_otros"}
+    assert roles_presupuesto == roles_ssot, (
+        f"Deriva entre por_rol y SSOT. Faltan en por_rol: {sorted(roles_ssot - roles_presupuesto)} | "
+        f"Sobran en por_rol: {sorted(roles_presupuesto - roles_ssot)}"
+    )
+
+
+def test_por_rol_tiene_paridad_exacta_con_los_roles_del_ssot():
+    """F5/P6: por_rol (sin _otros) debe cubrir exactamente los 8 roles del SSOT."""
+    from src.core.roles_repo import cargar_config_roles
+
+    cfg_presupuesto = presupuesto.cargar_config()
+    cfg_roles = cargar_config_roles()
+    _verificar_paridad_por_rol(cfg_presupuesto, cfg_roles)
+
+    por_rol = cfg_presupuesto["por_rol"]
+    assert len(por_rol) - 1 == 8
+    for rol, entrada in por_rol.items():
+        assert isinstance(entrada, dict), f"{rol} debe ser objeto"
+        assert entrada["tope_usd"] > 0
+        assert entrada["max_iteraciones"] > 0
+
+
+def test_rol_nuevo_en_ssot_sin_entrada_en_por_rol_falla_paridad():
+    """Un rol nuevo en el SSOT sin entrada en por_rol debe romper la paridad."""
+    from src.core.roles_repo import cargar_config_roles
+
+    cfg_presupuesto = presupuesto.cargar_config()
+    cfg_roles_con_nuevo = json.loads(json.dumps(cargar_config_roles()))
+    cfg_roles_con_nuevo["roles"]["rol-nuevo-sin-presupuesto"] = {
+        "provider": "openrouter",
+        "model": "@preset/ejecutor-cohere-fp8",
+    }
+    with pytest.raises(AssertionError):
+        _verificar_paridad_por_rol(cfg_presupuesto, cfg_roles_con_nuevo)
+
+
 # --- detener_proceso ----------------------------------------------------------------------
 
 
