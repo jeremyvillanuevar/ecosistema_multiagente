@@ -2,7 +2,8 @@
 
 Responsabilidad unica: dado el archivo de salida de un hijo (`deleg_<tag>.out.json`) y sus rutas
 hermanas, decidir en que estado quedo el despacho (`completado`, `completado_no_verificado`,
-`procedencia_rechazada`, `fallido`, `detenido_por_tope`, `detenido_por_iteraciones`), verificar la
+`procedencia_rechazada`, `fallido`, `detenido_por_tope`, `detenido_por_iteraciones`,
+`detenido_por_barrera`), verificar la
 procedencia del modelo (el declarado en el SSOT frente al que Cline informo de verdad) y anotar el
 resultado en el ledger para que la idempotencia funcione. Es idempotente: la primera llamada escribe
 `deleg_<tag>.cierre.json` y las siguientes devuelven ese mismo contenido.
@@ -28,6 +29,7 @@ from src.core import archivo_despachos, buzon_telegram, finops_agentes, presupue
 from src.core.eventos import (
     _extras_de_tope,
     _ruta_hermana,
+    buscar_bloqueo_barrera,
     buscar_evento_done,
     buscar_modelo_despacho,
     buscar_run_result,
@@ -133,9 +135,7 @@ def notificar_procedencia_rechazada(cierre, enviar_fn=None, ahora=None) -> str:
         )
         return "fallido"
     except Exception as exc:  # noqa: BLE001 - fail-soft: un fallo de aviso nunca tumba el cierre
-        logger.warning(
-            f"Fallo inesperado en aviso Telegram de procedencia ({type(exc).__name__})"
-        )
+        logger.warning(f"Fallo inesperado en aviso Telegram de procedencia ({type(exc).__name__})")
         return "fallido"
 
 
@@ -191,6 +191,23 @@ def _procedencia_del_cierre(ruta_salida, meta):
     return verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
 
 
+def _barrera_si_aborted(ruta_salida, run_result, done, agent_id) -> dict | None:
+    """Devuelve `{"regla": ..., "comando": ...}` si `aborted` coincide con un bloqueo en barrera_comandos.jsonl."""
+    aborted = (
+        (isinstance(run_result, dict) and run_result.get("finishReason") == "aborted")
+        or (isinstance(done, dict) and done.get("reason") == "aborted")
+    )
+    if not aborted:
+        return None
+    bloqueo = buscar_bloqueo_barrera(ruta_salida)
+    if bloqueo is None:
+        return None
+    datos = {"regla": bloqueo["regla"]}
+    if _permite_texto_parcial(agent_id):
+        datos["comando"] = bloqueo.get("comando", "")
+    return datos
+
+
 def _permite_texto_parcial(agent_id: str | None) -> bool:
     """True salvo para `consulta-genealogia` (nunca se copia texto del hijo)."""
     rol = str(agent_id or "").strip().lower()
@@ -209,30 +226,21 @@ def _finalizar_cierre_detenido(ruta_salida, meta, ruta_cierre, estado, cierre, m
     return cierre
 
 
-def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
-    """Cierre de un despacho DETENIDO por tope: estado `detenido_por_tope` y costo real."""
-    try:
-        marcador = json.loads(ruta_tope.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        marcador = {}
-    costo = presupuesto.costo_acumulado(ruta_salida)
-    if costo <= 0:
-        costo = float(marcador.get("costo_usd") or 0.0)
-    iteraciones = presupuesto.iteraciones_acumuladas(ruta_salida)
+def _cierre_cortado_comun(ruta_salida, meta, estado, costo, num_iteraciones, **campos_extra):
+    """Construye el cierre comun para despachos cortados por tope o iteraciones."""
     proc = _procedencia_del_cierre(ruta_salida, meta)
     registrar_procedencia(proc)
     metricas = extraer_metricas(buscar_run_result(ruta_salida))
     metricas["totalCost"] = round(float(costo), 9)
     parcial = extraer_resumen_parcial(
-        ruta_salida,
-        iteraciones=iteraciones,
-        incluir_texto=_permite_texto_parcial(meta.get("agent_id")),
+        ruta_salida, iteraciones=int(num_iteraciones), incluir_texto=_permite_texto_parcial(meta.get("agent_id")),
     )
     cierre = {
-        "estado": "detenido_por_tope",
+        "estado": estado,
         "agent_id": meta["agent_id"],
         "clave": meta["clave"],
         **_extras_de_tope(meta),
+        **campos_extra,
         "costo_usd": round(float(costo), 9),
         "modelo_declarado": proc.modelo_declarado,
         "modelo_cline": proc.modelo_real or None,
@@ -243,13 +251,23 @@ def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
         **metricas,
         "parcial": parcial,
     }
+    return cierre, metricas
+
+
+def _cerrar_por_tope(ruta_salida, meta, ruta_cierre, ruta_tope):
+    """Cierre de un despacho DETENIDO por tope: estado `detenido_por_tope` y costo real."""
+    try:
+        marcador = json.loads(ruta_tope.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        marcador = {}
+    costo = presupuesto.costo_acumulado(ruta_salida) or float(marcador.get("costo_usd") or 0.0)
+    iteraciones = presupuesto.iteraciones_acumuladas(ruta_salida)
+    cierre, metricas = _cierre_cortado_comun(ruta_salida, meta, "detenido_por_tope", costo, iteraciones)
     logger.warning(
         f"Despacho '{meta['agent_id']}' DETENIDO por tope: US$ {costo:.6f} "
         f"(tope {marcador.get('tope_usd', meta.get('tope_usd'))})"
     )
-    return _finalizar_cierre_detenido(
-        ruta_salida, meta, ruta_cierre, "detenido_por_tope", cierre, metricas
-    )
+    return _finalizar_cierre_detenido(ruta_salida, meta, ruta_cierre, "detenido_por_tope", cierre, metricas)
 
 
 def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
@@ -263,39 +281,14 @@ def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
     if not isinstance(iteraciones, int) or isinstance(iteraciones, bool):
         iteraciones = presupuesto.iteraciones_acumuladas(ruta_salida)
     maximo = marcador.get("max_iteraciones", meta.get("max_iteraciones"))
-    proc = _procedencia_del_cierre(ruta_salida, meta)
-    registrar_procedencia(proc)
-    metricas = extraer_metricas(buscar_run_result(ruta_salida))
-    metricas["totalCost"] = round(float(costo), 9)
-    parcial = extraer_resumen_parcial(
-        ruta_salida,
-        iteraciones=int(iteraciones),
-        incluir_texto=_permite_texto_parcial(meta.get("agent_id")),
+    cierre, metricas = _cierre_cortado_comun(
+        ruta_salida, meta, "detenido_por_iteraciones", costo, iteraciones,
+        iteraciones=int(iteraciones), max_iteraciones=maximo,
     )
-    cierre = {
-        "estado": "detenido_por_iteraciones",
-        "agent_id": meta["agent_id"],
-        "clave": meta["clave"],
-        **_extras_de_tope(meta),
-        "iteraciones": int(iteraciones),
-        "max_iteraciones": maximo,
-        "costo_usd": round(float(costo), 9),
-        "modelo_declarado": proc.modelo_declarado,
-        "modelo_cline": proc.modelo_real or None,
-        "provider_cline": proc.provider_real,
-        "procedencia": proc.veredicto,
-        "origen_procedencia": proc.origen,
-        "verificado": False,
-        **metricas,
-        "parcial": parcial,
-    }
     logger.warning(
-        f"Despacho '{meta['agent_id']}' DETENIDO por iteraciones: {cierre['iteraciones']} "
-        f"(maximo {maximo})"
+        f"Despacho '{meta['agent_id']}' DETENIDO por iteraciones: {cierre['iteraciones']} (maximo {maximo})"
     )
-    return _finalizar_cierre_detenido(
-        ruta_salida, meta, ruta_cierre, "detenido_por_iteraciones", cierre, metricas
-    )
+    return _finalizar_cierre_detenido(ruta_salida, meta, ruta_cierre, "detenido_por_iteraciones", cierre, metricas)
 
 
 def cerrar_despacho(
@@ -355,13 +348,14 @@ def cerrar_despacho(
         run_result = buscar_run_result(ruta_salida)
         modelo_despacho = buscar_modelo_despacho(ruta_salida)
 
+    done = buscar_evento_done(ruta_salida)
     if returncode is not None:
         exito = returncode == 0
     elif run_result is not None:
         exito = run_result.get("finishReason") == "completed"
     else:
-        done = buscar_evento_done(ruta_salida)
         exito = done is not None and done.get("reason") == "completed"
+    barrera_cierre = _barrera_si_aborted(ruta_salida, run_result, done, meta.get("agent_id"))
 
     modelo_evento, origen = modelo_despacho if modelo_despacho is not None else (None, "desconocido")
     proc = verificar_procedencia_evento(meta["agent_id"], modelo_evento, origen=origen)
@@ -400,6 +394,13 @@ def cerrar_despacho(
         aviso_telegram = notificar_procedencia_rechazada(alerta, enviar_fn=enviar_fn)
         alerta["aviso_telegram"] = aviso_telegram
         registrar_alerta_procedencia(alerta)
+    elif barrera_cierre is not None:
+        estado, verificado = "detenido_por_barrera", False
+        logger.warning(f"Despacho '{meta['agent_id']}' DETENIDO por barrera F2 ({barrera_cierre['regla']})")
+        anotar_despacho(
+            meta["clave"], Path(meta["panel"]), estado=estado,
+            extra={**procedencia, "barrera": barrera_cierre, "verificado": False},
+        )
     elif proc.veredicto == "UNKNOWN" and exito:
         # Exito del hijo SIN fuente de modelo: se anota (idempotencia) pero NUNCA como MATCH.
         estado = "completado_no_verificado"
@@ -436,6 +437,8 @@ def cerrar_despacho(
         "verificado": verificado,
         **metricas,
     }
+    if barrera_cierre is not None:
+        cierre["barrera"] = barrera_cierre
     if aviso_telegram is not None:
         cierre["aviso_telegram"] = aviso_telegram
     _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log

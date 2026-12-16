@@ -47,9 +47,9 @@ IDEMPOTENCIA_EN_VUELO_SEGUNDOS = 90
 ESTADOS_COMPLETADOS = ("completado", "completado_no_verificado")
 
 # Estados que se anotan en el ledger pero NO bloquean la idempotencia: un rechazo de procedencia
-# NO es un exito (no se marca completado), pero tampoco debe impedir reintentar el despacho de
-# inmediato: la linea queda como rastro de auditoria y el reintento vuelve a lanzarse.
-ESTADOS_NO_BLOQUEANTES = ("procedencia_rechazada",)
+# o un alto de la barrera F2 NO es un exito (no se marca completado), pero tampoco debe impedir
+# reintentar el despacho de inmediato: la linea queda como rastro de auditoria y costo.
+ESTADOS_NO_BLOQUEANTES = ("procedencia_rechazada", "detenido_por_barrera")
 
 # Codigo de salida propio del rechazo de procedencia (H-7): es un FALLO DURO, no un aviso.
 # 3 = despacho omitido por idempotencia, 4 = bloqueado por presupuesto, 5 = procedencia rechazada.

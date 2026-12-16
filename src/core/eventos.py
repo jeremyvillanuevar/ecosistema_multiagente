@@ -116,6 +116,49 @@ def buscar_modelo_despacho(ruta_salida):
     return None
 
 
+def extraer_conversation_ids(ruta_salida) -> set[str]:
+    """Conjunto de `conversationId` no vacios presentes en la salida JSONL del hijo."""
+    ids: set[str] = set()
+    for obj in _iterar_eventos_jsonl(ruta_salida):
+        if not isinstance(obj, dict):
+            continue
+        cid = obj.get("conversationId")
+        if isinstance(cid, str) and cid.strip():
+            ids.add(cid.strip())
+        ev = obj.get("event")
+        if isinstance(ev, dict):
+            ev_cid = ev.get("conversationId")
+            if isinstance(ev_cid, str) and ev_cid.strip():
+                ids.add(ev_cid.strip())
+    return ids
+
+
+def buscar_bloqueo_barrera(ruta_salida) -> dict | None:
+    """Busca en `<carpeta de salida>/barrera_comandos.jsonl` un bloqueo cuyo `taskId` coincida.
+
+    Devuelve `{"regla": ..., "comando": ...}` del ultimo registro coincidente, o None si no hay.
+    """
+    convs = extraer_conversation_ids(ruta_salida)
+    if not convs:
+        return None
+    ruta_barrera = Path(ruta_salida).parent / "barrera_comandos.jsonl"
+    if not ruta_barrera.is_file():
+        return None
+    coincidencia = None
+    for obj in _iterar_eventos_jsonl(ruta_barrera):
+        if not isinstance(obj, dict):
+            continue
+        task_id = obj.get("taskId")
+        if isinstance(task_id, str) and task_id.strip() in convs:
+            coincidencia = obj
+    if coincidencia is None:
+        return None
+    return {
+        "regla": str(coincidencia.get("regla") or "regla"),
+        "comando": str(coincidencia.get("comando") or ""),
+    }
+
+
 def extraer_metricas(run_result) -> dict:
     """Metricas de uso/costo del `run_result` para el ledger (alimenta el tope de costo y la cache).
 

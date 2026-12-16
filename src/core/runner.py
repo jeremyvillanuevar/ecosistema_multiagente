@@ -183,7 +183,8 @@ def _despachar_en_segundo_plano(
     # (el objeto `model` del `run_result` o, en salidas antiguas, de un agent_event) no
     # contradice el modelo declarado. Ver cerrar_despacho.
     cierre = cerrar_despacho(out_path, returncode=rc) if clave is not None else None
-    rechazada = cierre is not None and cierre.get("estado") == "procedencia_rechazada"
+    estado_cierre = cierre.get("estado") if cierre is not None else None
+    rechazada = estado_cierre == "procedencia_rechazada"
     resultado = {
         "cierre": cierre,
         "agent_id": agent_id,
@@ -204,8 +205,8 @@ def _despachar_en_segundo_plano(
         "stdout": "" if rechazada else _leer_si_existe(out_path),
         "stderr": _leer_si_existe(err_path),
     }
-    if rechazada:
-        resultado["estado"] = "procedencia_rechazada"
+    if estado_cierre in ("procedencia_rechazada", "detenido_por_barrera"):
+        resultado["estado"] = estado_cierre
     if sesion is not None:
         resultado["sesion"] = sesion
     return resultado
@@ -460,7 +461,8 @@ def lanzar_agente_rol(
                 cierre = cerrar_despacho(out_path, returncode=rc, gracia=0.0)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    rechazada = cierre is not None and cierre.get("estado") == "procedencia_rechazada"
+    estado_cierre = cierre.get("estado") if cierre is not None else None
+    rechazada = estado_cierre == "procedencia_rechazada"
     completado = (
         not detenido and not detenido_iter and not vencido and rc == 0
         and (cierre is None or cierre["estado"] in ESTADOS_COMPLETADOS)
@@ -491,6 +493,6 @@ def lanzar_agente_rol(
     elif vencido:
         resultado["timeout"] = True
         resultado["estado"] = "detenido_por_timeout"
-    elif rechazada:
-        resultado["estado"] = "procedencia_rechazada"
+    elif estado_cierre in ("procedencia_rechazada", "detenido_por_barrera"):
+        resultado["estado"] = estado_cierre
     return _con_nombre_operativo(resultado, agent_id)
