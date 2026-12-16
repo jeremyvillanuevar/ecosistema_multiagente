@@ -74,6 +74,14 @@ DETALLE_SIMULADO = "simulado"
 DETALLE_ROL_DESCONOCIDO = "rol_desconocido"
 DETALLE_PROFUNDIDAD = "profundidad_no_permitida"
 
+# Estados TERMINALES de fallo que devuelve el monitor (los escribe `cierre.py`): la orden se cierra
+# como error con la causa real, nunca como "sigue en curso" (S2.30b: en la prueba de humo el
+# despacho murio con "Authentication Fails (governor)" y la cola lo cerro como `sin_cierre_en_espera`).
+ESTADOS_FALLIDOS = ("fallido", "procedencia_rechazada")
+
+# Respuesta de una orden fallida cuando el monitor no trae ningun texto de causa.
+RESPUESTA_FALLIDO = "Despacho fallido."
+
 # Respuesta de una orden de genealogia: NADA del contenido sale de la maquina.
 RESPUESTA_GENEALOGIA = "cerrado, ver localmente"
 
@@ -326,6 +334,20 @@ def _respuesta_orden(rol, texto, config) -> str:
     return _texto_respuesta(texto, config["max_largo_respuesta"])
 
 
+def _respuesta_fallo(rol, monitor, config) -> str:
+    """Respuesta de una orden cuyo despacho FALLO: la causa REAL, redactada y truncada.
+
+    La causa la escribe el monitor (`respuesta` = texto final del hijo, p. ej. el rechazo del
+    proveedor; `motivo` como respaldo). Sin texto de causa se devuelve `RESPUESTA_FALLIDO`: una orden
+    fallida NUNCA se reporta como "sigue en curso". Para el rol de genealogia no se copia texto del
+    hijo (misma regla que `_respuesta_orden`).
+    """
+    if rol == ROL_SIN_CONTENIDO:
+        return RESPUESTA_FALLIDO
+    causa = monitor.get("respuesta") or monitor.get("motivo") or ""
+    return _texto_respuesta(causa, config["max_largo_respuesta"]) or RESPUESTA_FALLIDO
+
+
 
 def _esperar_orden(salida, clave, resultado, config, monitorear) -> dict:
     """Espera acotada del despacho (monitor compacto) o, si no hay salida, el propio resultado.
@@ -367,8 +389,10 @@ def _procesar_orden(
        no se despacha. El tope por orden viaja como `tope_usd` y el diario como `tope_flujo_usd` del
        flujo del dia: el mecanismo de topes que ya existe hace de segundo seguro.
     3. Despacho por `lanzar_agente_rol` (unico destino posible; nunca shell).
-    4. Espera acotada y cierre con el costo REAL que reporta el monitor. Si la espera vence, la orden
-       queda `error`/`sin_cierre_en_espera`: el cierre real sigue en el ledger y no se inventa.
+    4. Espera acotada y cierre con el costo REAL que reporta el monitor. Un estado terminal de fallo
+       (`fallido`, `procedencia_rechazada`) cierra como `error` con esa causa real (S2.30b). Solo si
+       la espera vence con el despacho aun en curso la orden queda `error`/`sin_cierre_en_espera`: el
+       cierre real sigue en el ledger y no se inventa.
 
     `despachar`, `monitorear` y `enrutar_fn` son inyectables: las pruebas los sustituyen por dobles
     (cero red, cero procesos, cero gasto).
@@ -481,6 +505,20 @@ def _procesar_orden(
             buzon_cola.ERROR,
             detalle=estado_monitor,
             respuesta=f"Despacho detenido por {estado_monitor.replace('detenido_por_', '')}.",
+            costo_usd=costo,
+            pid=pid,
+            salida=salida,
+            ahora=ahora,
+        )
+    if estado_monitor in ESTADOS_FALLIDOS:
+        # S2.30b: un estado terminal de fallo NO es "sigue en curso". Se cierra como error con la
+        # causa real que trae el monitor (redactada y truncada por `_respuesta_fallo`).
+        logger.warning(f"Buzon: orden {orden_id} fallida ({estado_monitor})")
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.ERROR,
+            detalle=estado_monitor,
+            respuesta=_respuesta_fallo(rol, monitor, config),
             costo_usd=costo,
             pid=pid,
             salida=salida,

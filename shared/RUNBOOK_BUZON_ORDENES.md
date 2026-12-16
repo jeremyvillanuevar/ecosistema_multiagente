@@ -41,6 +41,16 @@ del rol) y se cierra en la cola con su costo real.
 | `TELEGRAM_CHAT_ID` | Sí (para Telegram) | Único chat autorizado (allowlist estricta) |
 | `ECOSISTEMA_DB_BUZON` | No | Ruta de la cola (por defecto `shared/db/buzon_ordenes.db`) |
 | `ECOSISTEMA_BUZON_PID` | No | Archivo de PID del proceso único (por defecto `logs/buzon_ordenes.pid`) |
+| `ECOSISTEMA_BUZON_DOTENV` | No | Ruta del `.env` que carga el buzón (por defecto, el `.env` de la raíz del repo) |
+| `ECOSISTEMA_BUZON_SIN_DOTENV` | No | Con `1`/`true`/`si` **apaga** la carga del `.env`: solo cuenta el entorno del proceso (lo usan las pruebas y el CI) |
+
+**Cómo se leen las variables (S2.30b).** `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` se leen con
+`os.getenv` **en el momento de usarlas** y el buzón carga él mismo el `.env` de la raíz del repo
+(`python-dotenv`, dependencia ya declarada) de forma **perezosa y una sola vez**, dentro de
+`buzon_telegram.token()`/`chat_id()`: no al importar el módulo y sin depender del notificador del
+radar (que solo carga el `.env` al enviar, y por eso `estado` decía `configurado: false` con un
+`.env` correcto). La carga usa `override=False`: **una variable ya presente en el entorno manda**
+sobre el archivo. Si el `.env` no existe no hay error (se sigue solo con el entorno).
 
 Sin `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` el buzón sigue funcionando **solo por consola**:
 `estado` lo dice con booleanos (`telegram.configurado`, `telegram.chat_configurado`).
@@ -130,6 +140,9 @@ Debe encolar (`creada: true`), cerrar la orden como `cerrada`/`simulado` con cos
    mensajes ajenos.
 4. Si Telegram no responde, el bucle **no muere**: anota el fallo, procesa lo que ya estaba en la cola
    y reintenta tras `intervalo_cola_s`.
-5. Si una orden quedó `error`/`sin_cierre_en_espera`, el cierre real sigue en el ledger: el buzón no
-   inventa el resultado.
+5. Si una orden quedó `error`/`sin_cierre_en_espera`, la espera venció con el despacho **aún en
+   curso**: el cierre real sigue en el ledger y el buzón no inventa el resultado.
+6. Si una orden quedó `error`/`fallido` (o `procedencia_rechazada`), el despacho **sí terminó mal**:
+   la respuesta guarda la causa real que reportó el monitor, redactada y truncada (p. ej. un rechazo
+   del proveedor). Ya no se reporta como «sigue en curso» (S2.30b).
 
