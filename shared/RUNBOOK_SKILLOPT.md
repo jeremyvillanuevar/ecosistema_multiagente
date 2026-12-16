@@ -72,3 +72,13 @@ En `src/systems/evals/config_evals.json`:
 **Costos y cuota de agy:**
 - El juez `agy` y el generador de propuestas (`gemini-4-hydrogen-high`) consumen **cuota de Antigravity** (sin cobro directo OpenRouter; revisar con `agy usage`). Si `agy` falla (no instalado, sin cuota, timeout o JSON inválido), el juez cae automáticamente a Haiku OpenRouter y lo registra en `juez_usado` / `fallback_juez`.
 - Los despachos de los agentes de prueba en los clones y las llamadas de respaldo/calibración a Haiku usan la llave `pruebas-juez` (`%USERPROFILE%\.cline-keys\pruebas-juez.env`) y respetan el `--tope-usd` configurado (`0.10` por defecto en SkillOpt, `0.05` en `config_evals.json`).
+
+## 5. Revisión periódica de `BACKLOG.md` (manual, solo propuestas)
+
+La revisión local de `BACKLOG.md` contra bitácoras, `shared/ESTADO_PROYECTO.md`, conteos de evals/idempotencia y rutas en disco se ejecuta **a mano** (o la agenda Jeremy fuera del repo; no hay tareas programadas instaladas):
+
+```powershell
+& .venv\Scripts\python.exe -m src.core.backlog_revision
+```
+
+Opera en solo lectura (`--dry-run` por defecto), genera únicamente una propuesta Markdown en `logs/backlog_revision/propuesta_<AAAAMMDD_HHMMSS>.md` y nunca modifica `BACKLOG.md`.

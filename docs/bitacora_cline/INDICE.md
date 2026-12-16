@@ -51,4 +51,5 @@ resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se m
 - `36r_f5_f6_por_rol_precios.md` — Bitácora — Encargo 36r (S2.36): F5-F6, `por_rol` para los 8 roles con prueba de paridad, módulo `src/core/precios_ssot.py` (lector/validador de `_precios_modelos` y pico/valle `deepseek-flash`) y pruebas con dobles
 - `36t_f2_barrera_hook.md` — Bitácora — Encargo 36t (S2.37): F2-BARRERA, hook oficial `PreToolUse.py` fail-closed (`barrera_comandos.py`), estado `detenido_por_barrera`, prueba real en clon (US$0.00025) y pruebas con dobles
 - `36u_f3_evals_modelo_rol.md` — Bitácora — Encargo 36u (S2.38): F3, evals por modelo en clon (`--ids`, `--modelo-rol`, `--etiqueta`) y comparador Markdown (`comparar_modelos.py`) con pruebas herméticas
+- `36v_backlog_autocorregible_menores_heredados.md` — Bitácora — Encargo 36v (S2.39): revisión local de `BACKLOG.md` solo propuestas (`backlog_revision.py`, sin agenda automática), diagnóstico `MENORES` (`docs/propuesta_menores.md`) y propuesta `HEREDADOS`
 
