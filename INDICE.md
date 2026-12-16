@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 67 documentos con ficha, 32 excluidos de la ficha.
+Total: 68 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -62,6 +62,7 @@ Total: 67 documentos con ficha, 32 excluidos de la ficha.
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
 | [docs/auditorias/2026-12-16_auditoria_perfiles_cline.md](docs/auditorias/2026-12-16_auditoria_perfiles_cline.md) | Auditoria de perfiles de Cline y modelos por rol | Los perfiles de Cline son validos pero no optimos: el SSOT declara un alias @preset no auditable, 6 de 8 roles comparten modelo, _tiers es configuracion muerta y falta el candado de hooks. |
+| [docs/auditorias/2026-12-16_sec_hooks_resumen.md](docs/auditorias/2026-12-16_sec_hooks_resumen.md) | SEC-HOOKS resumen de hooks.jsonl y dry-run | "Resumen semantico de hooks.jsonl del perfil de Cline y dry-run de redaccion de secretos (sin valores). Limpieza aplicada el 16-dic-2026 y verificada." |
 
 ### propuesta
 
