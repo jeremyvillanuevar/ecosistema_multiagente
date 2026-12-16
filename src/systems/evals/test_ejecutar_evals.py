@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from src.core import llaves_proposito
 from src.systems.evals import ejecutar_evals as runner
 
 CONFIG = {
@@ -635,3 +636,21 @@ def test_rc_de_cierre_completado_no_verificado_no_es_fallo():
     assert runner._rc_de_cierre({"estado": "completado_no_verificado", "procedencia": "UNKNOWN"}, None, 1) == 0
     assert runner._rc_de_cierre({"estado": "completado", "procedencia": "MATCH"}, None, 1) == 0
     assert runner._rc_de_cierre({"estado": "fallido"}, None, 0) == 1
+
+
+# --- Proposito de llave del banco (S2.31) ---
+
+
+def test_comando_despacho_usa_el_proposito_de_pruebas_juez():
+    """Los casos de tarea corren con la llave de pruebas-juez, no con la del trabajo diario."""
+    cmd = runner.comando_despacho("python", "programador", "consulta", 600, 20)
+    indice = cmd.index("--proposito")
+    assert cmd[indice + 1] == llaves_proposito.PROPOSITO_PRUEBAS_JUEZ
+
+
+def test_solo_ruteo_no_toca_la_llave(monkeypatch):
+    """`--solo-ruteo` es gratis: no resuelve el proposito ni lee el archivo de llaves."""
+    monkeypatch.setenv("USERPROFILE", "ruta-que-no-existe")
+    monkeypatch.delenv(llaves_proposito.ENV_PROPOSITO, raising=False)
+    assert runner.main(["--solo-ruteo"]) == 0
+

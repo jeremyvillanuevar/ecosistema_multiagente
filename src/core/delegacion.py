@@ -18,6 +18,7 @@ import json
 import sys
 from pathlib import Path
 
+from src.core import llaves_proposito
 from src.core.cierre import (
     _cerrar_por_iteraciones,
     _cerrar_por_tope,
@@ -189,6 +190,8 @@ logger = get_logger("Delegacion")
 
 # Raiz del proyecto (delegacion.py esta en src/core/)
 _ROOT = Path(__file__).resolve().parents[2]
+# rc propio de un fallo de llave/proposito (S2.31): 5 ya es `procedencia_rechazada`.
+RC_LLAVE_PROPOSITO = 6
 
 
 def _main(argv=None):
@@ -312,6 +315,16 @@ def _main(argv=None):
             "Sobreescribe la config sin editarla"
         ),
     )
+    parser.add_argument(
+        "--proposito",
+        default=None,
+        metavar="NOMBRE",
+        help=(
+            "Proposito de llave de OpenRouter (config_llaves.json): 'diario' (perfil por defecto, "
+            f"sin cambios) o 'pruebas-juez' (llave de evals/juez). Default: ${llaves_proposito.ENV_PROPOSITO} "
+            "heredada o 'diario'"
+        ),
+    )
     args = parser.parse_args(argv)
 
     # Modo monitor: NO despacha; vigila una salida ya lanzada y sale en cuanto aparece `done`.
@@ -406,21 +419,31 @@ def _main(argv=None):
                 file=sys.stderr,
             )
 
-    resultado = lanzar_agente_rol(
-        agent_id,
-        args.task,
-        timeout=args.timeout,
-        json_output=True,
-        dry_run=args.dry_run,
-        yolo=not args.act,
-        detach=args.detach,
-        espera=args.espera,
-        forzar=args.force,
-        tope_usd=args.tope_usd,
-        flujo=args.flujo,
-        max_iteraciones=args.max_iteraciones,
-        tope_flujo_usd=args.tope_flujo_usd,
-    )
+    try:
+        resultado = lanzar_agente_rol(
+            agent_id,
+            args.task,
+            timeout=args.timeout,
+            json_output=True,
+            dry_run=args.dry_run,
+            yolo=not args.act,
+            detach=args.detach,
+            espera=args.espera,
+            forzar=args.force,
+            tope_usd=args.tope_usd,
+            flujo=args.flujo,
+            max_iteraciones=args.max_iteraciones,
+            tope_flujo_usd=args.tope_flujo_usd,
+            proposito=args.proposito,
+        )
+    except (
+        llaves_proposito.PropositoDesconocidoError,
+        llaves_proposito.LlavePropositoError,
+        llaves_proposito.ConfigLlavesError,
+    ) as exc:
+        # Fail-closed: no se lanzo nada. El mensaje nombra proposito y ruta, nunca el valor.
+        print(f"ERROR de llave/proposito: {exc}", file=sys.stderr)
+        return RC_LLAVE_PROPOSITO
     if decision is not None:
         resultado = {**resultado, "enrutamiento": decision.a_dict()}
         if aviso_fallback:

@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from src.core import presupuesto
+from src.core import llaves_proposito, presupuesto
 from src.core.auditoria import log_execution
 from src.core.cierre import cerrar_despacho
 from src.core.cortacircuito import (
@@ -63,7 +63,7 @@ def _leer_si_existe(ruta, limite: int = 20000) -> str:
 
 def _despachar_en_segundo_plano(
     agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, tope_usd=None,
-    flujo=None, max_iteraciones=None, env=None, sesion=None,
+    flujo=None, max_iteraciones=None, env=None, sesion=None, env_vigilante=None,
 ):
     """Lanza el hijo con salida a archivo y espera hasta `espera` segundos.
 
@@ -81,6 +81,10 @@ def _despachar_en_segundo_plano(
     `meta.json` y viaja al cierre y al ledger (`--monitor`, `cerrar_despacho`, `presupuesto
     reporte` y la retencion tratan la raiz igual que un despacho). El system prompt de la raiz lo
     fija quien construye `cmd` (`sesion_raiz.construir_comando_raiz`, sin cortacircuito).
+
+    `env_vigilante` (S2.31) permite dar al vigilante de presupuesto un entorno SIN la credencial
+    del proposito de llaves (`llaves_proposito.sin_llave`); por defecto hereda el del hijo, como
+    hasta ahora.
 
     Motivo: el shell del orquestador mata los comandos a ~30 s (medido en el encargo 27: 30 s); un
     despacho que invoca `cline-cli` (trabajo multi-paso) puede exceder ese limite. Asi no se pierde.
@@ -125,7 +129,10 @@ def _despachar_en_segundo_plano(
             json.dumps(meta, ensure_ascii=False), encoding="utf-8"
         )
     if tope_usd is not None:
-        _lanzar_vigilante(out_path, proc.pid, tope_usd, profundidad, max_iteraciones, env=env)
+        _lanzar_vigilante(
+            out_path, proc.pid, tope_usd, profundidad, max_iteraciones,
+            env=env if env_vigilante is None else env_vigilante,
+        )
     rc = _esperar_hijo(
         proc, out_path, tope_usd, espera,
         intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=max_iteraciones,
@@ -209,6 +216,7 @@ def lanzar_agente_rol(
     flujo=None,
     max_iteraciones=None,
     tope_flujo_usd=None,
+    proposito=None,
 ):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
 
@@ -232,10 +240,19 @@ def lanzar_agente_rol(
     `max_iteraciones_por_despacho`) se cuenta sobre los eventos `iteration_start` del arbol y,
     al superarse, el hijo se detiene y el cierre queda `detenido_por_iteraciones`. Un valor
     `<= 0` DESACTIVA el freno (no se pasa limite). El resultado informa el limite efectivo.
+
+    Proposito de llave (S2.31): `proposito` (o `ECOSISTEMA_PROPOSITO_LLAVE`, heredable) decide
+    QUE llave usa el hijo. `diario` (defecto) deja la linea de comandos y el entorno EXACTAMENTE
+    como antes; `pruebas-juez` agrega `--config <perfil>` y pone la llave del archivo de pruebas
+    solo en el entorno del hijo (nunca en el comando, el ledger, los metadatos ni los logs).
+    Fail-closed: proposito desconocido o llave ausente/vacia => no se lanza nada y el error
+    nombra el proposito y la ruta, nunca el valor.
     """
     # Alias legado -> id del SSOT: `--agent rol-aula` y `--agent programador` son
     # el MISMO despacho (misma clave de idempotencia). Antes del cortacircuito y del ledger.
     agent_id = normalizar_rol(agent_id)
+    # Proposito de llave ANTES de cualquier efecto: un proposito desconocido es error (fail-closed).
+    proposito = llaves_proposito.resolver_proposito(proposito)
     profundidad = profundidad_actual()
     # Cortacircuito fail-closed: bloquea la re-entrada por encima de MAX_DEPTH.
     # dry_run no genera proceso, por lo que se permite inspeccionar el comando.
@@ -306,9 +323,11 @@ def lanzar_agente_rol(
             )
 
     cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
+    # Proposito de llave (S2.31): `diario` no toca el comando; `pruebas-juez` agrega --config.
+    cmd = llaves_proposito.aplicar_a_comando(cmd, proposito)
     logger.info(
         f"Spawn '{agent_id}' | {provider}/{model} | prioridad={prioridad} "
-        f"| depth={profundidad} | dry_run={dry_run}"
+        f"| depth={profundidad} | proposito={proposito} | dry_run={dry_run}"
     )
 
     # Gobernanza de modelos: registra la procedencia (declarado vs real forzado).
@@ -328,20 +347,29 @@ def lanzar_agente_rol(
                 "flujo": flujo,
                 "max_iteraciones": limite_iter,
                 "tope_flujo_usd": tope_flujo,
+                "proposito": proposito,
                 "comando": cmd,
             },
             agent_id,
         )
 
     # Modo segundo plano: evita que el limite del shell (~30s) mate el despacho.
+    # El entorno del proposito se prepara ANTES de lanzar: si falta la llave, fail-closed.
+    env = llaves_proposito.entorno_con_proposito(entorno_hijo(profundidad), proposito)
+    env_vigilante = None
+    if proposito != llaves_proposito.PROPOSITO_DIARIO:
+        # El vigilante de presupuesto no necesita la credencial: se le da el entorno sin llave.
+        env_vigilante = llaves_proposito.sin_llave(env)
     if detach:
         resultado = _despachar_en_segundo_plano(
             agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera,
             tope_usd=tope_efectivo, flujo=flujo, max_iteraciones=limite_iter,
+            env=env, env_vigilante=env_vigilante,
         )
         resultado["tope_usd"] = tope_efectivo
         resultado["max_iteraciones"] = limite_iter
         resultado["tope_flujo_usd"] = tope_flujo
+        resultado["proposito"] = proposito
         return _con_nombre_operativo(resultado, agent_id)
 
     # Via sincrona (legado): bloquea hasta que el hijo termina, comprobando el costo contra el
@@ -358,7 +386,7 @@ def lanzar_agente_rol(
                 stdout=fo,
                 stderr=fe,
                 stdin=subprocess.DEVNULL,
-                env=entorno_hijo(profundidad),
+                env=env,
                 cwd=str(_ROOT),
             )
             rc = _esperar_hijo(
@@ -428,6 +456,7 @@ def lanzar_agente_rol(
         "flujo": flujo,
         "max_iteraciones": limite_iter,
         "tope_flujo_usd": tope_flujo,
+        "proposito": proposito,
         "stdout": stdout,
         "stderr": stderr,
     }

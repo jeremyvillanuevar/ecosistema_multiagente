@@ -13,8 +13,8 @@ Si el JSON es invalido o la API falla, el caso queda `error_juez` sin romper la 
 from __future__ import annotations
 
 import json
-import os
 
+from src.core import llaves_proposito
 from src.systems.radar.cliente_openrouter import chat
 
 SYSTEM_JUEZ = (
@@ -123,18 +123,15 @@ def parsear_juicio(texto: str, n_criterios: int) -> dict:
     }
 
 
-def obtener_api_key() -> str:
-    """Clave de OpenRouter como en el radar (`OPENROUTER_API_KEY`, `.env` via dotenv). Nunca se imprime."""
-    clave = os.getenv("OPENROUTER_API_KEY")
-    if clave:
-        return clave
-    from dotenv import load_dotenv
+def obtener_api_key(proposito=llaves_proposito.PROPOSITO_PRUEBAS_JUEZ) -> str:
+    """Clave de OpenRouter del archivo de llaves del proposito de PRUEBAS (S2.31).
 
-    load_dotenv()
-    clave = os.getenv("OPENROUTER_API_KEY")
-    if not clave:
-        raise RuntimeError("OPENROUTER_API_KEY no encontrada en el entorno (ni en .env).")
-    return clave
+    El juez NO usa `OPENROUTER_API_KEY` del entorno ni el `.env` del repo: la llave es la de
+    `%USERPROFILE%\\.cline-keys\\pruebas-juez.env` (proposito `pruebas-juez`). Fail-closed: si el
+    archivo falta, esta vacio o no trae la variable, `LlavePropositoError` (un `RuntimeError`)
+    nombra el proposito y la ruta, nunca el valor. Nunca se imprime.
+    """
+    return llaves_proposito.leer_llave(proposito)
 
 
 def juzgar(

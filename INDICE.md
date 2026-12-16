@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 60 documentos con ficha, 31 excluidos de la ficha.
+Total: 63 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -30,6 +30,7 @@ Total: 60 documentos con ficha, 31 excluidos de la ficha.
 | [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado del ecosistema al 15-dic-2026: MVP en main, roadmap S2.11-S2.30 (buzon residente de ordenes con Telegram y CLI) y bloques A-E de la auditoria con su evidencia. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_BUZON_ORDENES.md](shared/RUNBOOK_BUZON_ORDENES.md) | Runbook: buzon residente de ordenes (Telegram y consola) | Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico. |
+| [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
 | [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
 | [shared/ontologia_ecosistema.md](shared/ontologia_ecosistema.md) | Ontologia del ecosistema (registro de activos) | Registro de activos con rutas relativas y mapa de navegacion del ecosistema multiagente. |
@@ -51,6 +52,13 @@ Total: 60 documentos con ficha, 31 excluidos de la ficha.
 | [docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md](docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md) | Encargo 35b (S2.29b): CI en verde y archivo de despachos | Guardia de la base real determinista en CI y archivo automatico de despachos por version (docs/archivo_despachos.md, celda Corridas y backfill unico de 8 grupos del 6-dic). |
 | [docs/bitacora_cline/35c_lecciones_purga.md](docs/bitacora_cline/35c_lecciones_purga.md) | Encargo 35c (S2.29c): lecciones antes de la purga | Paso semántico antes de purgar (un párrafo por versión con LLM, tope US$ 0,02, fail-closed), genealogía fuera, idempotencia por claves y backfill del 6-dic movido a la etapa anterior MVP. |
 | [docs/bitacora_cline/36_buzon_ordenes.md](docs/bitacora_cline/36_buzon_ordenes.md) | Buzón de órdenes: cola en disco, CLI y topes (S2.30) | Parte 1 de S2.30: cola SQLite idempotente, CLI y despacho con topes. Parte 2: Telegram por long polling sin webhook, respuestas por el bot y autoarranque sin privilegios. |
+| [docs/bitacora_cline/36g_llaves_por_proposito.md](docs/bitacora_cline/36g_llaves_por_proposito.md) | Encargo 36g (S2.31) — llaves de OpenRouter por proposito | Llaves de OpenRouter por proposito (diario y pruebas-juez): perfil de Cline por proposito, variable heredable, fail-closed sin llave, juez y evals con la llave de pruebas; FinOps suma todas. |
+
+### auditoria
+
+| Documento | Tema | Resumen |
+| :--- | :--- | :--- |
+| [docs/auditorias/2026-12-16_auditoria_perfiles_cline.md](docs/auditorias/2026-12-16_auditoria_perfiles_cline.md) | Auditoria de perfiles de Cline y modelos por rol | Los perfiles de Cline son validos pero no optimos: el SSOT declara un alias @preset no auditable, 6 de 8 roles comparten modelo, _tiers es configuracion muerta y falta el candado de hooks. |
 
 ## Historico
 

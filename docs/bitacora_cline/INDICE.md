@@ -43,3 +43,4 @@ resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se m
 - `36_buzon_ordenes.md` — Bitácora — Encargo 36c (S2.30, parte 2): Telegram por long polling sin webhook (allowlist del chat, descarte del backlog e idempotencia por `update_id`), respuestas por el bot (acuse y resultado, genealogía fuera) y autoarranque en el Programador de tareas sin privilegios
 - `36_buzon_ordenes.md` — Bitácora — Encargo 36f (S2.30b): el buzón carga el `.env` de la raíz por sí mismo (perezoso, una sola vez, `override=False`, con apagador para las pruebas) y un despacho fallido se cierra como `error` con la causa real en vez de «sigue en curso»
 
+- `36g_llaves_por_proposito.md` — Bitácora — Encargo 36g (S2.31): llaves de OpenRouter por propósito (perfil de Cline por propósito con `--config`, variable heredable `ECOSISTEMA_PROPOSITO_LLAVE`, fail-closed sin llave, juez y evals con la llave de pruebas y FinOps que sigue sumando todas las llaves)

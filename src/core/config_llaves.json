@@ -1,0 +1,25 @@
+{
+  "_comentario": "Llaves de OpenRouter por PROPOSITO (NAYF-15, S2.31). Sin secretos: aqui solo viven rutas RELATIVAS a %USERPROFILE% y el mapa de que uso va a que proposito. El valor de la llave se lee del archivo del proposito y viaja SOLO en el entorno del proceso hijo (nunca en la linea de comandos, el ledger, los metadatos ni los logs). Proposito 'diario' = perfil por defecto de Cline (~/.cline): no se agrega --config ni se toca el entorno de la llave.",
+  "proposito_por_defecto": "diario",
+  "usos": {
+    "diario": "diario",
+    "despachos": "diario",
+    "radar": "diario",
+    "buzon": "diario",
+    "evals": "pruebas-juez",
+    "juez": "pruebas-juez",
+    "pruebas-modelos": "pruebas-juez"
+  },
+  "propositos": {
+    "diario": {
+      "descripcion": "Trabajo diario de Cline con la llave eco-uso-manual guardada en el perfil por defecto. Se comporta EXACTAMENTE como antes de S2.31.",
+      "perfil": null,
+      "archivo_llave": null
+    },
+    "pruebas-juez": {
+      "descripcion": "Llave eco-pruebas-juez (US$1/mes) para evals, juez y pruebas de modelos en clones desechables. Perfil de Cline por proposito, fuera del repo, SIN llave guardada.",
+      "perfil": ".cline-perfiles/pruebas-juez",
+      "archivo_llave": ".cline-keys/pruebas-juez.env"
+    }
+  }
+}

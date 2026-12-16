@@ -33,7 +33,7 @@ import os
 import sys
 from pathlib import Path
 
-from src.core import delegacion, presupuesto
+from src.core import delegacion, llaves_proposito, presupuesto
 from src.core.consola import habilitar_utf8
 from src.core.logging_config import get_logger
 
@@ -104,17 +104,23 @@ def lanzar_sesion_raiz(
     timeout=TIMEOUT_DEFAULT,
     espera=ESPERA_DEFAULT,
     dry_run=False,
+    proposito=None,
 ):
     """Lanza la sesion raiz en segundo plano por el MISMO camino que `delegacion --detach`.
 
     Devuelve el JSON del despacho (`pid`, `salida`, `clave`, `tope_usd`, `max_iteraciones`,
-    `flujo`, `sesion`) o, con `dry_run=True`, el comando construido sin lanzar nada.
+    `flujo`, `sesion`, `proposito`) o, con `dry_run=True`, el comando construido sin lanzar nada.
 
     Fail-closed: `profundidad_actual() != 0` => `SesionRaizBloqueadaError` (ni siquiera en
     dry-run: un hijo no puede abrir una raiz). Con `flujo`, el tope del flujo se verifica ANTES
     de lanzar (igual que delegacion) y el tope efectivo baja al saldo disponible.
+
+    `proposito` (S2.31): proposito de llave (`diario` por defecto, o el heredado por
+    `ECOSISTEMA_PROPOSITO_LLAVE`). `pruebas-juez` agrega `--config <perfil>` y pone la llave del
+    archivo de pruebas solo en el entorno de la raiz; si falta, no se lanza nada.
     """
     rol = delegacion.normalizar_rol(agent_id)
+    proposito = llaves_proposito.resolver_proposito(proposito)
     profundidad = delegacion.profundidad_actual()
     if profundidad != 0:
         logger.error(
@@ -127,6 +133,7 @@ def lanzar_sesion_raiz(
         )
 
     cmd, provider, model, prioridad = construir_comando_raiz(rol, task, timeout)
+    cmd = llaves_proposito.aplicar_a_comando(cmd, proposito)
     tope_efectivo = presupuesto.tope_por_despacho(rol) if tope_usd is None else float(tope_usd)
     tope_flujo = presupuesto.tope_por_flujo() if tope_flujo_usd is None else float(tope_flujo_usd)
     limite_iter = presupuesto.max_iteraciones(rol) if max_iteraciones is None else int(max_iteraciones)
@@ -144,10 +151,11 @@ def lanzar_sesion_raiz(
         "flujo": flujo,
         "max_iteraciones": limite_iter,
         "tope_flujo_usd": tope_flujo,
+        "proposito": proposito,
     }
     logger.info(
         f"Sesion raiz '{rol}' | {provider}/{model} | tope={tope_efectivo} "
-        f"| max_iteraciones={limite_iter} | dry_run={dry_run}"
+        f"| max_iteraciones={limite_iter} | proposito={proposito} | dry_run={dry_run}"
     )
     # Gobernanza de modelos: el modelo es forzado por el lanzador, por lo que debe dar MATCH.
     delegacion.registrar_procedencia(delegacion.verificar_procedencia(rol, model, provider))
@@ -169,10 +177,15 @@ def lanzar_sesion_raiz(
         tope_efectivo = min(tope_efectivo, saldo)
 
     clave = delegacion.clave_idempotencia(rol, task)
+    # Entorno del proposito ANTES de lanzar: si la llave falta, fail-closed sin proceso.
+    env_raiz = llaves_proposito.entorno_con_proposito(entorno_raiz(), proposito)
+    env_vigilante = None
+    if proposito != llaves_proposito.PROPOSITO_DIARIO:
+        env_vigilante = llaves_proposito.sin_llave(env_raiz)
     resultado = delegacion._despachar_en_segundo_plano(
         rol, provider, model, prioridad, cmd, clave, delegacion.ruta_ledger(), 0, espera,
         tope_usd=tope_efectivo, flujo=flujo, max_iteraciones=limite_iter,
-        env=entorno_raiz(), sesion=SESION_RAIZ,
+        env=env_raiz, sesion=SESION_RAIZ, env_vigilante=env_vigilante,
     )
     resultado["tope_usd"] = tope_efectivo
     resultado["max_iteraciones"] = limite_iter
@@ -225,6 +238,16 @@ def _main(argv=None):
         help=f"Segundos maximos a esperar antes de dejarla en segundo plano (default {ESPERA_DEFAULT})",
     )
     parser.add_argument("--dry-run", action="store_true", help="No ejecuta; imprime el comando construido")
+    parser.add_argument(
+        "--proposito",
+        default=None,
+        metavar="NOMBRE",
+        help=(
+            "Proposito de llave de OpenRouter (config_llaves.json): 'diario' (perfil por defecto) "
+            f"o 'pruebas-juez' (llave de evals/juez). Default: ${llaves_proposito.ENV_PROPOSITO} "
+            "heredada o 'diario'"
+        ),
+    )
     args = parser.parse_args(argv)
 
     task = args.task
@@ -252,10 +275,19 @@ def _main(argv=None):
             timeout=args.timeout,
             espera=args.espera,
             dry_run=args.dry_run,
+            proposito=args.proposito,
         )
     except SesionRaizBloqueadaError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    except (
+        llaves_proposito.PropositoDesconocidoError,
+        llaves_proposito.LlavePropositoError,
+        llaves_proposito.ConfigLlavesError,
+    ) as exc:
+        # Fail-closed (S2.31): no se lanzo nada; el mensaje nunca lleva el valor de la llave.
+        print(f"ERROR de llave/proposito: {exc}", file=sys.stderr)
+        return delegacion.RC_LLAVE_PROPOSITO
 
     print(json.dumps(resultado, ensure_ascii=False, indent=2))
     if resultado.get("bloqueado_por_presupuesto"):
