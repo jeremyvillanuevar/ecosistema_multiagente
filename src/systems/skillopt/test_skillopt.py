@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from src.core import gen_indice_docs
+from src.systems.evals import ejecutar_evals as runner
+from src.systems.evals import juez as juez_mod
 from src.systems.skillopt import _validacion as val
 from src.systems.skillopt import aplicar, lecciones, listar, proponer
 
@@ -120,7 +122,14 @@ def _config_evals(tope=0.10):
     }
 
 
-def test_proponer_con_agy_simulado_evaluacion_y_archivos(tmp_path):
+def _simular_agy_y_llave(monkeypatch, *, clave: str = "clave-falsa") -> None:
+    """Aisla SkillOpt de `agy` instalado y del archivo de llaves real (CI sin agy ni secretos)."""
+    monkeypatch.setattr(juez_mod, "encontrar_agy", lambda: "agy")
+    monkeypatch.setattr(juez_mod, "obtener_api_key", lambda *_a, **_k: clave)
+    monkeypatch.setattr(runner, "obtener_api_key", lambda *_a, **_k: clave)
+
+
+def test_proponer_con_agy_simulado_evaluacion_y_archivos(tmp_path, monkeypatch):
     env = _preparar_entorno_skill(tmp_path)
     llamadas_agy = []
 
@@ -188,34 +197,28 @@ def test_proponer_con_agy_simulado_evaluacion_y_archivos(tmp_path):
     raiz_falsa = tmp_path / "repo_falso"
     raiz_falsa.mkdir()
 
-    # Inyectar fake obtener_api_key para no tocar archivos de llaves reales durante calibracion
-    from src.systems.evals import juez as juez_mod
-
-    orig_get_key = juez_mod.obtener_api_key
-    juez_mod.obtener_api_key = lambda: "clave-falsa-calibracion"
-    try:
-        res = proponer.proponer_mejora(
-            "programador",
-            tope_usd=0.10,
-            dir_skills=env["dir_skills"],
-            dir_propuestas=env["dir_propuestas"],
-            dir_logs_evals=env["dir_logs"],
-            ruta_registro=env["registro"],
-            casos=_casos_prueba(),
-            config_evals=_config_evals(0.10),
-            ejecutar_agy_fn=fake_agy_run,
-            despachar=despachar,
-            juzgar=juzgar_or,
-            juzgar_agy=juzgar_agy,
-            preparar=preparar,
-            borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
-            git_status_fn=lambda _p: "",
-            raiz=raiz_falsa,
-            dir_clones=tmp_path / "clones",
-            imprimir=lambda *_: None,
-        )
-    finally:
-        juez_mod.obtener_api_key = orig_get_key
+    # Simular encontrar_agy y obtener_api_key (juez + ejecutar_evals) para no depender de agy ni llaves reales
+    _simular_agy_y_llave(monkeypatch, clave="clave-falsa-calibracion")
+    res = proponer.proponer_mejora(
+        "programador",
+        tope_usd=0.10,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=_casos_prueba(),
+        config_evals=_config_evals(0.10),
+        ejecutar_agy_fn=fake_agy_run,
+        despachar=despachar,
+        juzgar=juzgar_or,
+        juzgar_agy=juzgar_agy,
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        git_status_fn=lambda _p: "",
+        raiz=raiz_falsa,
+        dir_clones=tmp_path / "clones",
+        imprimir=lambda *_: None,
+    )
 
     assert len(llamadas_agy) == 1
     # Cada caso corrio dos veces: una sin propuesta y otra con propuesta
@@ -533,7 +536,9 @@ def test_proponer_promedia_solo_pares_validos_si_hay_un_caso_no_concluyente(tmp_
     assert res["resumen"]["delta_medio"] == 3.0
 
 
-def test_proponer_pares_con_jueces_distintos_son_no_concluyentes_y_muestran_ambos(tmp_path):
+def test_proponer_pares_con_jueces_distintos_son_no_concluyentes_y_muestran_ambos(
+    tmp_path, monkeypatch
+):
     env = _preparar_entorno_skill(tmp_path)
 
     def preparar(destino):
@@ -588,33 +593,27 @@ def test_proponer_pares_con_jueces_distintos_son_no_concluyentes_y_muestran_ambo
             "crudo": None,
         }
 
-    from src.systems.evals import juez as juez_mod
-
-    orig_get_key = juez_mod.obtener_api_key
-    juez_mod.obtener_api_key = lambda: "clave-falsa"
-    try:
-        res = proponer.proponer_mejora(
-            "programador",
-            tope_usd=0.10,
-            dir_skills=env["dir_skills"],
-            dir_propuestas=env["dir_propuestas"],
-            dir_logs_evals=env["dir_logs"],
-            ruta_registro=env["registro"],
-            casos=_casos_prueba(),
-            config_evals={**_config_evals(0.10), "muestra_calibracion": 0.0},
-            generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
-            despachar=despachar,
-            juzgar=juzgar_or,
-            juzgar_agy=juzgar_agy,
-            preparar=preparar,
-            borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
-            git_status_fn=lambda _p: "",
-            raiz=tmp_path,
-            dir_clones=tmp_path / "clones",
-            imprimir=lambda *_: None,
-        )
-    finally:
-        juez_mod.obtener_api_key = orig_get_key
+    _simular_agy_y_llave(monkeypatch, clave="clave-falsa")
+    res = proponer.proponer_mejora(
+        "programador",
+        tope_usd=0.10,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=_casos_prueba(),
+        config_evals={**_config_evals(0.10), "muestra_calibracion": 0.0},
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+        despachar=despachar,
+        juzgar=juzgar_or,
+        juzgar_agy=juzgar_agy,
+        preparar=preparar,
+        borrar=lambda c: shutil.rmtree(c, ignore_errors=True),
+        git_status_fn=lambda _p: "",
+        raiz=tmp_path,
+        dir_clones=tmp_path / "clones",
+        imprimir=lambda *_: None,
+    )
 
     assert res["recomendacion"].startswith("no concluyente")
     assert "T01" in res["recomendacion"]
@@ -664,6 +663,38 @@ def test_aplicar_rechaza_si_skill_base_cambio_desde_propuesta(tmp_path):
     with pytest.raises(val.ErrorPropuesta, match="cambio desde que se genero"):
         aplicar.aplicar_propuesta(prop_dir, aprobado_por="Jeremy", dir_skills=env["dir_skills"])
     assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == skill_editado
+    assert not (prop_dir / "aprobacion.json").exists()
+
+
+def test_aplicar_rechaza_si_falta_sha256_skill_base(tmp_path):
+    env = _preparar_entorno_skill(tmp_path)
+    res = proponer.proponer_mejora(
+        "programador",
+        sin_evaluar=True,
+        dir_skills=env["dir_skills"],
+        dir_propuestas=env["dir_propuestas"],
+        dir_logs_evals=env["dir_logs"],
+        ruta_registro=env["registro"],
+        casos=[],
+        config_evals=_config_evals(),
+        generar_fn=lambda _p, _m: SKILL_PROPUESTO_VALIDO,
+    )
+    prop_dir = Path(res["propuesta_dir"])
+    ev_path = prop_dir / "evaluacion.json"
+    ev = json.loads(ev_path.read_text(encoding="utf-8"))
+    ev.pop("sha256_skill_base", None)
+    ev_path.write_text(json.dumps(ev, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    with pytest.raises(val.ErrorPropuesta, match="Regenera la propuesta"):
+        aplicar.aplicar_propuesta(prop_dir, aprobado_por="Jeremy", dir_skills=env["dir_skills"])
+    assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == SKILL_ACTUAL_PROG
+    assert not (prop_dir / "aprobacion.json").exists()
+    assert "pendiente de aprobación" in (prop_dir / "resumen.md").read_text(encoding="utf-8")
+
+    ev_path.unlink()
+    with pytest.raises(val.ErrorPropuesta, match="Regenera la propuesta"):
+        aplicar.aplicar_propuesta(prop_dir, aprobado_por="Nexo", dir_skills=env["dir_skills"])
+    assert (env["dir_skills"] / "programador" / "SKILL.md").read_text(encoding="utf-8") == SKILL_ACTUAL_PROG
     assert not (prop_dir / "aprobacion.json").exists()
 
 

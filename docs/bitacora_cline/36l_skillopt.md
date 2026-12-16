@@ -71,3 +71,14 @@ Atención a los 10 hallazgos de la revisión oficial `agy` (`%TEMP%\agy_review\r
 8. **Validaciones previas antes de llamar a `agy` (`src/systems/skillopt/proponer.py`):** `proponer_mejora` valida `--casos >= 1`, la existencia de `MODELO REQUERIDO` en el `SKILL.md` actual y carga `config_evals` y `casos` antes de invocar `generar_skill_con_agy`.
 9. **Prompts largos en `ejecutar_agy` (`src/systems/evals/juez.py`):** si `len(prompt) > 7000` (`MAX_PROMPT_CLI_CHARS`), el prompt completo se escribe en `prompt_agy.txt` dentro del `tmpdir` (`cwd` de `agy`) y `-p` recibe una instrucción breve para leer ese archivo.
 10. **Pruebas y verificación:** agregadas pruebas con dobles en `src/systems/skillopt/test_skillopt.py`, `src/systems/evals/test_juez.py`, `src/systems/evals/test_ejecutar_evals.py` y `src/core/test_archivo_despachos.py`, regenerado `INDICE.md` y corrida la verificación completa (`logs/agy_pytest_36n.txt`).
+
+## Arreglo CI (36o)
+
+Corrección de fallos en CI (sin `agy` instalado ni archivo real de llaves `pruebas-juez.env`) y endurecimiento de `aplicar`:
+
+1. **Independencia de `agy` y llaves en `src/systems/skillopt/test_skillopt.py`:**
+   - `test_proponer_con_agy_simulado_evaluacion_y_archivos` fallaba en `src/systems/evals/juez.py` (`FileNotFoundError`) porque `proponer_mejora` -> `generar_skill_con_agy` -> `ejecutar_agy` llamaba a `encontrar_agy()` antes de invocar el doble `fake_agy_run`. Se añadió `monkeypatch` de `juez.encontrar_agy`.
+   - `test_proponer_pares_con_jueces_distintos_son_no_concluyentes_y_muestran_ambos` (y la calibración de `test_proponer_con_agy_simulado_evaluacion_y_archivos`) fallaba con `LlavePropositoError` porque las pruebas parcheaban solo `juez.obtener_api_key`, pero `ejecutar_evals` había importado `obtener_api_key` por nombre y seguía pasando la referencia real a `juzgar_seleccionable`. Se consolidó el helper `_simular_agy_y_llave(monkeypatch, ...)` que parchea `juez.encontrar_agy`, `juez.obtener_api_key` y `ejecutar_evals.obtener_api_key` sin alterar producción.
+2. **Hash base obligatorio en `src/systems/skillopt/aplicar.py`:**
+   - `aplicar_propuesta` ahora exige que `evaluacion.json` incluya un `sha256_skill_base` válido; si falta (p. ej. propuestas previas a 36n como `20261216_0034_programador`) o falta `evaluacion.json`, rechaza con `ErrorPropuesta` pidiendo regenerar la propuesta y sin modificar archivos. Se agregó `test_aplicar_rechaza_si_falta_sha256_skill_base`.
+3. **Verificación:** corrida completa de `pytest` tanto en sesión normal como en sesión simulada de CI (`LOCALAPPDATA` y `USERPROFILE` en carpeta temporal vacía, `PATH` sin entradas de `agy`, `Get-Command agy` sin resultados y variables `OPENROUTER_API_KEY` eliminadas), además de `ruff check .`, `audit_secrets`, `candado_ssot --check`, `gen_registro_roles --check`, `gen_indice_docs --check` y `ejecutar_evals --solo-ruteo` (28/28).

@@ -109,14 +109,19 @@ def aplicar_propuesta(
 
     skill_actual = normalizar_lf(destino.read_text(encoding="utf-8"))
     sha_base = (evaluacion or {}).get("sha256_skill_base")
-    if sha_base:
-        sha_vigente = sha256_texto(skill_actual)
-        if sha_vigente != sha_base:
-            raise ErrorPropuesta(
-                f"El SKILL.md vigente de {rol_norm!r} cambio desde que se genero la propuesta "
-                f"(base {sha_base[:12]}, vigente {sha_vigente[:12]}). "
-                "Genera una nueva propuesta antes de aplicar; no se modifico nada."
-            )
+    if not isinstance(sha_base, str) or not sha_base.strip():
+        raise ErrorPropuesta(
+            f"La propuesta en {carpeta} no incluye 'sha256_skill_base' en evaluacion.json "
+            "(propuesta anterior o incompleta). Regenera la propuesta antes de aplicar; "
+            "no se modifico nada."
+        )
+    sha_vigente = sha256_texto(skill_actual)
+    if sha_vigente != sha_base:
+        raise ErrorPropuesta(
+            f"El SKILL.md vigente de {rol_norm!r} cambio desde que se genero la propuesta "
+            f"(base {sha_base[:12]}, vigente {sha_vigente[:12]}). "
+            "Genera una nueva propuesta antes de aplicar; no se modifico nada."
+        )
     skill_propuesto = normalizar_lf(propuesto_path.read_text(encoding="utf-8"))
 
     errores = validar_skill_propuesto(skill_actual, skill_propuesto, rol_norm)
