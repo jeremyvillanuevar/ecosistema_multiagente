@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 79 documentos con ficha, 31 excluidos de la ficha.
+Total: 80 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -76,6 +76,7 @@ Total: 79 documentos con ficha, 31 excluidos de la ficha.
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
+| [docs/propuesta_canal_whatsapp.md](docs/propuesta_canal_whatsapp.md) | Plan de publicacion en un Canal de WhatsApp propio | Solo plan, sin codigo: post de texto y/o imagen a un Canal de WhatsApp; veredicto Canal-vs-API, decisiones Cloud API, tareas por fases, riesgos Meta y criterios de aceptacion. |
 | [docs/propuesta_f3_modelos_por_rol.md](docs/propuesta_f3_modelos_por_rol.md) | Propuesta F3 modelos por rol según evals | Comparación F3 de 9 casos de tarea con el preset actual, deepseek-v4.1-flash y claude-haiku-5.5; recomendación de mantener el preset en los 5 roles evaluados. Pendiente de decisión de Jeremy. |
 | [docs/propuesta_menores.md](docs/propuesta_menores.md) | Diagnostico y propuesta MENORES de auditoria y radar | Estado real comprobado de asistente-escritorio, _tiers, perfil cline-free/nemotron-3.5-super-vl y pendientes menores abiertos de la auditoria del 16-dic y del radar. Solo diagnostico y propuesta. |
 | [docs/propuestas_skills/36q_arquitecto_esperas.md](docs/propuestas_skills/36q_arquitecto_esperas.md) | Propuesta skill arquitecto-ecosistema (esperas y lectura) | Propuesta (NO aplicada) para SKILL.md de arquitecto-ecosistema: monitor desacoplado/--estado, evitar relecturas, pytest con Start-Process y anotar avance antes de esperar. |
