@@ -143,3 +143,16 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 ## S2.36 F5-F6: por_rol 8/8 y lector de precios del SSOT
 
 - 2026-12-16 03:00 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.001893 · tokens 160790/3028 · Submission recorded (verified): Ejecuté el encargo 36s (S2.36) como arquitecto-ecosistema despachado en C:\Proyectos\Ecosistema_Multiagente, rama semana2 (verificada). 1) Leí src/core/precios_ssot.py… <!-- clave=2aca7294bc13c1ad5f5ff8dbafc3637ea064f4ff159ee11a9aeaf3cfca204be1 costo=0.001892530 -->
+
+<a id="s2-37"></a>
+## S2.37 F2-BARRERA: hook PreToolUse de Cline
+
+<a id="s2-38"></a>
+## S2.38 F3: evals por modelo y comparador
+
+- 2026-12-16 10:20 (Lima) · investigador-ia · @preset/ejecutor-cohere-fp8 · US$0.001408 · tokens 52163/1493 · [omitido: contenido genealogico] <!-- clave=2310f627f3259a453655f920f52e97a7358a7dc2c4c6d99f65d67d8806ec145c costo=0.001407835 -->
+- 2026-12-16 10:22 (Lima) · control-costos · @preset/ejecutor-cohere-fp8 · US$0.002367 · tokens 129091/1536 · Submission recorded (verified): Pre-flight leído (shared/ontologia_ecosistema.md y shared/REGISTRO_ROLES.md). Cadena del costo, verificada leyendo código (solo lectura, sin ejecutar nada y sin crear/… <!-- clave=a08968ed2350ef5d95ced9a3efe8e17e4c6f6a8616430356c2721b9b03c91904 costo=0.002367345 -->
+- 2026-12-16 10:24 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.002087 · tokens 146358/1797 · Submission recorded (verified): Consulta de solo lectura sobre gobernanza de modelos en el despacho. Leí `src/core/delegacion.py` (fachada CLI, `_main` líneas 202-481), `src/core/cierre.py` (`cerrar_… <!-- clave=37bed00204a2e4e4aaa215468f18291645739e5cf0b74ca261ab1d9d2076b83c costo=0.002086980 -->
+- 2026-12-16 10:26 (Lima) · documentador · @preset/ejecutor-cohere-fp8 · US$0.001083 · tokens 42358/1492 · Submission recorded (verified): Tarea de solo lectura (documentador): identificar dónde vive el estado de los pendientes y el estado actual del proyecto. Pre-flight obligatorio ejecutado y confirmado… <!-- clave=f956af4ae4f12e7c594fb1fa4929fb4b1a4b83aecae2ce164493bae4d7efbe2f costo=0.001083260 -->
+- 2026-12-16 10:29 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.002298 · tokens 116194/1892 · Submission recorded (verified): Tarea de solo lectura: propuse el plan de partición de `src/core/presupuesto.py` (873 líneas reales, rama `semana2`). Pre-flight: leí `shared/ontologia_ecosistema.md`… <!-- clave=be183c648ef69c0f81487f711230d13b15c8aca66c6ca563aae894c258f48b39 costo=0.002298420 -->
+- 2026-12-16 10:33 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.002811 · tokens 121113/4083 · [omitido: contenido genealogico] <!-- clave=9f6a03065a5a0f06ba600bc12211640d3b9b2885b7c676e14244ebd9456e790c costo=0.002810645 -->
