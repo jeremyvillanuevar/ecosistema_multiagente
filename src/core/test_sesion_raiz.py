@@ -334,6 +334,8 @@ def test_arquitecto_raiz_recibe_bloque_iter_raiz_con_n_efectivo_y_conserva_tarea
     assert "Si te acercas a 90 iteraciones" in prompt_tarea
     assert "--desacoplado" in prompt_tarea
     assert "--estado" in prompt_tarea
+    assert prompt_tarea.endswith(delegacion.RESTRICCION_ENV_TAREA)
+    assert prompt_tarea.count(delegacion.RESTRICCION_ENV_TAREA) == 1
     assert "[S2.35 ITER-RAIZ]" not in system
 
 

@@ -32,3 +32,4 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 - No alterar código de otros sistemas sin revisión de Admin.
 - Reportar anomalías de presupuesto inmediatamente.
 - Regla inmutable: No aprobar ninguna tarea sin el reporte de `qa_verificador.py`.
+- **Secretos (`.env`):** nunca abras, listes ni extraigas nombres o valores de `.env` (ni `.env.*`, salvo `.env.example`) ni de las variables de entorno (`Get-ChildItem env:`, `$env:*`, `os.environ`, `printenv`, `set`). Para saber qué configuración existe usa el código de configuración, `src/core/config_llaves.json` o los runbooks (`shared/RUNBOOK_LLAVES_POR_PROPOSITO.md`). Si propones variables nuevas, nómbralas con un valor de ejemplo, nunca con el valor real. Esto no cambia que los secretos viven en `.env` (`.env` obligatorio para secretos; prohibido el hardcoding).

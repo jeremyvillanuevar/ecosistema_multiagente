@@ -31,6 +31,7 @@ El agente debe confirmar explícitamente que ha leído estos archivos antes de i
 ## PROTOCOLO DE TRABAJO
 Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes de realizar cualquier acción. No ignorar.
 - **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.
+- **Secretos (`.env`):** nunca abras, listes ni extraigas nombres o valores de `.env` (ni `.env.*`, salvo `.env.example`) ni de las variables de entorno (`Get-ChildItem env:`, `$env:*`, `os.environ`, `printenv`, `set`). Para saber qué configuración existe usa el código de configuración, `src/core/config_llaves.json` o los runbooks (`shared/RUNBOOK_LLAVES_POR_PROPOSITO.md`). Si propones variables nuevas, nómbralas con un valor de ejemplo, nunca con el valor real. Esto no cambia que los secretos viven en `.env` (`.env` obligatorio para secretos; prohibido el hardcoding).
 
 # DEBERES PROACTIVOS (REGLA DE ORO)
 1. **Radar Tecnológico:** Debes mantener actualizado `shared/RADAR_TECNOLOGICO.md` con hallazgos relevantes (herramientas oficiales, actualizaciones críticas).

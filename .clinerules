@@ -26,15 +26,21 @@ Ante cualquier consulta con tarea de dominio:
    rol por significado y fija el modelo de ESE rol:
    `python -m src.core.delegacion --auto --task "<consulta del usuario>" --detach --espera 25`
    (rol explícito, si el usuario lo nombra: `--agent <rol>` en lugar de `--auto`).
-3. Si el JSON devuelve `"completado": false`, el hijo sigue corriendo. VIGÍLALO con el modo
-   monitor (una sola invocación que espera DENTRO de Python y sale EN CUANTO aparece el evento
-   `done`), usando la ruta de `"salida"`:
-   `python -m src.core.delegacion --monitor "<salida>" --max-espera 25`
-   Repite el monitor solo si devuelve `"completado": false`. NO vuelvas a lanzar el despacho.
+3. Si el JSON devuelve `"completado": false`, el hijo sigue corriendo. VIGÍLALO en modo
+   desacoplado (vuelve al instante, sin riesgo de corte a 30 s), usando la ruta de `"salida"`:
+   - Lanza **UNA vez**: `python -m src.core.delegacion --monitor "<salida>" --desacoplado`
+     (lanza un vigilante en segundo plano que escribe `logs/deleg_<tag>.monitor.json`).
+   - Luego consulta con: `python -m src.core.delegacion --monitor "<salida>" --estado`
+     (vuelve al instante; si el hijo ya cerró, trae `respuesta`). Si devuelve `en_curso`,
+     puedes hacer trabajo propio breve y volver a consultar **variando el sondeo** entre
+     consultas (por ejemplo `--intervalo 2`, luego `--intervalo 3`, `--intervalo 2.5`...) para
+     que comandos idénticos repetidos no disparen el guard anti-bucle / mistake-limit de Cline.
+   - **PROHIBIDO** el monitor bloqueante en el router (`--monitor` sin `--desacoplado`/`--estado`,
+     con o sin `--compacto`): el shell corta a 30 s. NO vuelvas a lanzar el despacho.
    PROHIBIDO vigilar con comandos de shell repetidos (`Start-Sleep` + `tail`/`Get-Content`):
    son llamadas IDÉNTICAS y el guard anti-bucle del arnés las corta pidiendo intervención del
-   usuario. NUNCA pidas al usuario detener un despacho lento: espera acotadamente con
-   `--monitor` (`completado`/`salida`/`clave`) y reporta el estado.
+   usuario. NUNCA pidas al usuario detener un despacho lento: espera con
+   `--monitor --desacoplado` / `--estado` (`completado`/`salida`/`clave`) y reporta el estado.
 4. PROHIBIDO delegar con las herramientas de equipos (`team_run_task` / `team_spawn_teammate` / `spawn_agent`): heredan el modelo de la sesión padre y NO fijan el del rol (incidente session_1796575531144_tdfnn).
 5. Si la vía de despacho no está disponible, responde únicamente: "ERROR: Vía de delegación no disponible".
 

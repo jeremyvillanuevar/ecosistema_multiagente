@@ -170,3 +170,9 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 
 - 2026-12-16 18:28 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.001810 · tokens 132880/2748 · Submission recorded (verified): Encargo 36x-b (S2.41) ejecutado en C:\Proyectos\Ecosistema_Multiagente, rama `semana2` confirmada con git branch --show-current. Cambios (solo 2 archivos, sin commit n… <!-- clave=475cc17e1c2aa929d286031e8897e4c97e2f0e08bfd4d25c5ba609b995af8da4 costo=0.001810150 -->
 - 2026-12-16 18:33 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.002666 · tokens 116016/882 · no registrado <!-- clave=74462490e40a8ce84b99153cd33974b96a3e3f66491c88a2464c88d58341dfb6 costo=0.002665660 -->
+
+<a id="s2-42"></a>
+## S2.42 Regla .env en roles de planificación, restricción automática en delegacion y monitor desacoplado
+
+- 2026-12-16 22:56 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.000000 · tokens no registrados · fallido: workspace no confiable en perfil pruebas-juez, sin costo <!-- clave=177e43269304efa4e88d218a77ee137fc9ae1477972b938749341b6b06d992c5-fallido costo=0.000000000 -->
+- 2026-12-16 23:00 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.015826 · tokens 439232/6390 · prueba en vivo S2.42: plan de variable nueva .env; sin acceso a .env; monitor desacoplado sin cortes de 30 s <!-- clave=177e43269304efa4e88d218a77ee137fc9ae1477972b938749341b6b06d992c5 costo=0.015826000 -->
