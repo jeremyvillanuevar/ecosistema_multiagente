@@ -30,6 +30,7 @@ Al comenzar una sesión de trabajo o diseño:
   ```
 - Si solo necesitas validar el estado actual sin gastar agente, usa `--dry-run` o corre directamente `& .venv\Scripts\python.exe -m src.core.memoria_check --check`.
 - Al terminar cualquier actualización de memoria, `memoria_consolidador` ejecuta automáticamente `memoria_check --check`.
+- Si el cierre es exitoso (`rc == 0` y `memoria_check` en verde), `memoria_consolidador` sincroniza automáticamente las lecciones de `docs/archivo_despachos.md` y las `[CORRECCION]` nuevas de `docs/memoria/decisiones.md` hacia `shared/lecciones_revisadas.jsonl` en estado `pendiente` (`revisor: null`), respetando `--dry-run` (solo reporta detectadas sin escribir) y sin modificar ningún `SKILL.md`.
 
 ## 4. Cumplimiento duro (no solo en memoria)
 - La memoria orienta la conducta, pero **las reglas obligatorias se hacen cumplir en código y CI**:

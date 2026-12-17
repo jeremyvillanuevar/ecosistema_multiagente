@@ -24,6 +24,7 @@ from pathlib import Path
 from src.core import roles_repo
 from src.core.consola import habilitar_utf8
 from src.core.memoria_check import MAX_LINEAS_INDICE, verificar_memoria
+from src.systems.skillopt.lecciones import sincronizar_lecciones_cierre
 
 _RAIZ = Path(__file__).resolve().parents[2]
 EJECUTORES_VALIDOS = ("agy", "cline")
@@ -187,6 +188,8 @@ def consolidar_memoria(
     ejecutar=None,
     verificar_fn=None,
     agy_bin: str | None = None,
+    sincronizar_lecciones: bool = True,
+    sincronizar_lecciones_fn=None,
 ) -> dict:
     """Ejecuta el ciclo bajo demanda de consolidacion y valida con `memoria_check`."""
     if ejecutor not in EJECUTORES_VALIDOS:
@@ -194,6 +197,7 @@ def consolidar_memoria(
 
     ejecutar = ejecutar or subprocess.run
     verificar_fn = verificar_fn or verificar_memoria
+    sync_fn = sincronizar_lecciones_fn or sincronizar_lecciones_cierre
     base = Path(raiz) if raiz is not None else _RAIZ
     contexto = recolectar_contexto(
         base,
@@ -207,6 +211,10 @@ def consolidar_memoria(
 
     if dry_run:
         check_ok, fallos = verificar_fn(base)
+        if sincronizar_lecciones:
+            lecciones_skillopt = sync_fn(raiz=base, dry_run=True)
+        else:
+            lecciones_skillopt = {"omitida": True, "motivo": "deshabilitada"}
         return {
             "ok": check_ok,
             "dry_run": True,
@@ -215,6 +223,7 @@ def consolidar_memoria(
             "salida_agente": "",
             "check_ok": check_ok,
             "fallos": fallos,
+            "lecciones_skillopt": lecciones_skillopt,
             "contexto": contexto,
             "prompt": prompt,
         }
@@ -237,6 +246,13 @@ def consolidar_memoria(
         check=False,
     )
     check_ok, fallos = verificar_fn(base)
+    if not sincronizar_lecciones:
+        lecciones_skillopt = {"omitida": True, "motivo": "deshabilitada"}
+    elif proc.returncode == 0 and check_ok:
+        lecciones_skillopt = sync_fn(raiz=base, dry_run=False)
+    else:
+        lecciones_skillopt = {"omitida": True, "motivo": "consolidacion_no_ok"}
+
     salida = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
     return {
         "ok": (proc.returncode == 0 and check_ok),
@@ -246,6 +262,7 @@ def consolidar_memoria(
         "salida_agente": salida[:1500],
         "check_ok": check_ok,
         "fallos": fallos,
+        "lecciones_skillopt": lecciones_skillopt,
         "contexto": contexto,
         "prompt": prompt,
     }
@@ -298,6 +315,27 @@ def main(argv: list[str] | None = None) -> int:
     else:
         modo = "DRY-RUN" if resultado["dry_run"] else f"EJECUTOR={resultado['ejecutor']}"
         print(f"[memoria_consolidador] {modo} | ok={resultado['ok']} | check_ok={resultado['check_ok']}")
+        lecciones_info = resultado.get("lecciones_skillopt")
+        if isinstance(lecciones_info, dict):
+            if lecciones_info.get("omitida"):
+                print(
+                    "[memoria_consolidador] SkillOpt lecciones: omitida "
+                    f"(motivo={lecciones_info.get('motivo', 'desconocido')})"
+                )
+            elif resultado["dry_run"] or lecciones_info.get("dry_run"):
+                print(
+                    "[memoria_consolidador] SkillOpt lecciones (dry-run): "
+                    f"nuevas_detectadas={lecciones_info.get('nuevas_detectadas', 0)} | "
+                    f"duplicadas={lecciones_info.get('omitidas_duplicadas', 0)} | "
+                    f"total_actual={lecciones_info.get('total', 0)} (sin escribir)"
+                )
+            else:
+                print(
+                    "[memoria_consolidador] SkillOpt lecciones: "
+                    f"importadas={lecciones_info.get('importadas', 0)} | "
+                    f"duplicadas={lecciones_info.get('omitidas_duplicadas', 0)} | "
+                    f"total={lecciones_info.get('total', 0)} (estado=pendiente)"
+                )
         if resultado["dry_run"]:
             print("--- PROMPT DE CONSOLIDACION ---")
             print(resultado["prompt"])
