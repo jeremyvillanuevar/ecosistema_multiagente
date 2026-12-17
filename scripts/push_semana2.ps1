@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Guarda dura del push de la rama semana2 (S2.8) con modo desacoplado (S2.24).
 
@@ -10,8 +10,9 @@
     3. Existe el interprete del proyecto (.venv\Scripts\python.exe).
     4. `python -m src.systems.radar.audit_secrets` sale con codigo 0 y su salida no contiene `POSIBLE SECRETO`.
     5. `python -m src.core.gen_indice_docs --check` sale con codigo 0 (fichas e INDICE.md al dia).
-    6. `python -m pytest -q` y `python -m ruff check .` salen con codigo 0 (calidad antes de publicar).
-    7. No hay cambios rastreados sin commit (git status --porcelain --untracked-files=no vacio).
+    6. `python -m src.core.memoria_check --check` sale con codigo 0 (memoria persistente integra y acotada).
+    7. `python -m pytest -q` y `python -m ruff check .` salen con codigo 0 (calidad antes de publicar).
+    8. No hay cambios rastreados sin commit (git status --porcelain --untracked-files=no vacio).
   Si todo pasa: `git push origin semana2` y devuelve su codigo.
   Nunca reescribe la historia ni borra ramas o etiquetas: el destino es fijo y no hay banderas libres.
 
@@ -125,7 +126,12 @@ try {
     $indice = (& $py -m src.core.gen_indice_docs --check 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) { Write-Host $indice; Fallar 'Indice de documentos desactualizado o fichas faltantes: corre gen_indice_docs.' }
 
-    # 6. Calidad: pytest y ruff con el interprete del proyecto (si algo falla, no se sube nada).
+    # 6. Memoria persistente: estructura, tope de lineas y cero rutas/secretos prohibidos.
+    Escribir-Estado 'memoria' $null 'verificando memoria persistente'
+    $memoria = (& $py -m src.core.memoria_check --check 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) { Write-Host $memoria; Fallar 'Memoria persistente invalida: corre memoria_check --check.' }
+
+    # 7. Calidad: pytest y ruff con el interprete del proyecto (si algo falla, no se sube nada).
     Escribir-Estado 'pytest' $null 'pytest en curso (puede tardar ~50 s)'
     $pruebas = (& $py -m pytest -q 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) { Write-Host $pruebas; Fallar 'pytest fallo; no se sube nada.' }

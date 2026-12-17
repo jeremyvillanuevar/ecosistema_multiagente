@@ -86,3 +86,10 @@ Los ids viejos de la flota anterior siguen aceptándose como alias legados.
 - Modo PLAN: Solo pasos, sin código.
 - Modo ACT: Ejecución paso a paso + verificación.
 
+## 5. Modo Nexo (contrato permanente y memoria)
+- Índice de arranque y mapas de memoria: `AGENTS.md` (raíz) y `docs/memoria/INDICE.md`.
+- Protocolo de carga y consolidación de memoria: `.cline/rules/00-memoria.md`.
+- Contrato permanente de conducta del arquitecto: `src/skills/arquitecto-ecosistema/SKILL.md` (`## Contrato de conducta (Modo Nexo)`).
+- Las reglas obligatorias (secretos, historia git, genealogía, memoria) se hacen cumplir en `src/core/barrera_comandos.py` y en CI, además de la memoria.
+
+
