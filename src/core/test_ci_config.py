@@ -73,3 +73,11 @@ def test_ci_corre_el_check_del_indice_de_documentos():
     comandos = " ".join(str(p.get("run", "")) for p in _pasos_ci()["steps"])
     assert "src.core.gen_indice_docs --check" in comandos
 
+
+# --- MODO-NEXO-F1d: el CI verifica la memoria persistente ---
+
+
+def test_ci_corre_el_check_de_memoria_persistente():
+    comandos = " ".join(str(p.get("run", "")) for p in _pasos_ci()["steps"])
+    assert "src.core.memoria_check --check" in comandos
+

@@ -1,0 +1,313 @@
+"""Consolidador bajo demanda de memoria persistente (MODO-NEXO-F1c).
+
+Disparo manual o al cerrar una entrega (NUNCA daemon ni proceso residente).
+Recolecta contexto reciente de git y construye un prompt compacto para actualizar
+`docs/memoria/` respetando el tope de 150 lineas y la separacion global vs proyecto.
+Tras consolidar, ejecuta automaticamente `memoria_check`.
+
+Uso CLI:
+    python -m src.core.memoria_consolidador --dry-run --resumen "Cierre S2.44"
+    python -m src.core.memoria_consolidador --ejecutor agy --resumen "Cierre S2.44"
+    python -m src.core.memoria_consolidador --ejecutor cline --desde-commit HEAD~3
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from src.core import roles_repo
+from src.core.consola import habilitar_utf8
+from src.core.memoria_check import MAX_LINEAS_INDICE, verificar_memoria
+
+_RAIZ = Path(__file__).resolve().parents[2]
+EJECUTORES_VALIDOS = ("agy", "cline")
+
+
+def encontrar_agy() -> str | None:
+    """Localiza el ejecutable de `agy` (%LOCALAPPDATA%\\agy\\bin\\agy.exe o PATH)."""
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        candidato = Path(local) / "agy" / "bin" / "agy.exe"
+        if candidato.exists():
+            return str(candidato)
+    return shutil.which("agy")
+
+
+def _correr_git(args: list[str], raiz: Path, ejecutar, *, strip: bool = True) -> tuple[int, str]:
+    proc = ejecutar(
+        ["git", *args],
+        cwd=str(raiz),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
+    salida = proc.stdout or ""
+    return proc.returncode, (salida.strip() if strip else salida.rstrip("\r\n"))
+
+
+def recolectar_contexto(
+    raiz: Path | None = None,
+    *,
+    resumen: str = "",
+    desde_commit: str | None = None,
+    max_commits: int = 5,
+    ejecutar=None,
+    verificar_fn=None,
+) -> dict:
+    """Recolecta commits recientes, archivos cambiados y estado actual de la memoria."""
+    ejecutar = ejecutar or subprocess.run
+    verificar_fn = verificar_fn or verificar_memoria
+    base = Path(raiz) if raiz is not None else _RAIZ
+    n = max(1, int(max_commits))
+
+    if desde_commit:
+        rc_log, out_log = _correr_git(
+            ["log", f"{desde_commit}..HEAD", "--oneline", "-n", str(n)], base, ejecutar
+        )
+        rc_diff, out_diff = _correr_git(
+            ["diff", "--name-only", f"{desde_commit}..HEAD"], base, ejecutar
+        )
+    else:
+        rc_log, out_log = _correr_git(["log", f"-n{n}", "--oneline"], base, ejecutar)
+        rc_diff, out_diff = _correr_git(["diff", "--name-only", f"HEAD~{n}..HEAD"], base, ejecutar)
+        if rc_diff != 0:
+            rc_diff, out_diff = _correr_git(
+                ["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], base, ejecutar
+            )
+
+    _rc_st, out_st = _correr_git(["status", "--porcelain"], base, ejecutar, strip=False)
+
+    commits = [line.strip() for line in out_log.splitlines() if line.strip()] if rc_log == 0 else []
+    archivos: list[str] = []
+    vistos: set[str] = set()
+
+    def _agregar(ruta: str) -> None:
+        limpia = ruta.strip().replace("\\", "/")
+        if not limpia or limpia.startswith("shared/db/") or limpia in vistos:
+            return
+        vistos.add(limpia)
+        archivos.append(limpia)
+
+    if rc_diff == 0:
+        for linea in out_diff.splitlines():
+            _agregar(linea)
+    for linea in out_st.splitlines():
+        if len(linea) > 3:
+            ruta = linea[3:].strip()
+            if " -> " in ruta:
+                ruta = ruta.split(" -> ", 1)[1].strip()
+            _agregar(ruta)
+
+    check_ok, fallos = verificar_fn(base)
+    return {
+        "commits": commits,
+        "archivos_cambiados": archivos,
+        "resumen": (resumen or "").strip(),
+        "desde_commit": desde_commit,
+        "estado_memoria": {"ok": check_ok, "fallos": fallos},
+    }
+
+
+def construir_prompt_consolidacion(contexto: dict) -> str:
+    """Construye un prompt compacto para consolidar la memoria al cierre de una entrega."""
+    commits_txt = "\n".join(f"- {c}" for c in contexto.get("commits", [])) or "- (sin commits recientes)"
+    archivos = contexto.get("archivos_cambiados", [])
+    archivos_txt = "\n".join(f"- {a}" for a in archivos[:40]) or "- (sin archivos cambiados)"
+    if len(archivos) > 40:
+        archivos_txt += f"\n- ... (+{len(archivos) - 40} archivos mas)"
+    resumen = contexto.get("resumen") or "(no especificado)"
+    estado = contexto.get("estado_memoria") or {}
+    fallos = estado.get("fallos") or []
+    fallos_txt = "\n".join(f"- {f}" for f in fallos) if fallos else "- Ninguno"
+
+    return (
+        "Eres el consolidador de memoria persistente de Modo Nexo (ejecucion unica bajo demanda).\n"
+        "Actualiza la memoria versionada solo si la entrega aporto decisiones, rechazos, "
+        "correcciones o cambios duraderos. No ejecutes procesos residentes ni toques codigo fuente.\n\n"
+        f"Resumen de cierre: {resumen}\n\n"
+        f"Commits recientes:\n{commits_txt}\n\n"
+        f"Archivos cambiados:\n{archivos_txt}\n\n"
+        f"Estado previo de memoria_check (ok={estado.get('ok', False)}):\n{fallos_txt}\n\n"
+        "Reglas estrictas:\n"
+        "1. Separa preferencias transversales de Jeremy (`docs/memoria/preferencias_globales.md`) "
+        "de la memoria del proyecto (`docs/memoria/decisiones.md`).\n"
+        "2. Clasifica nuevas entradas en `docs/memoria/decisiones.md` usando exactamente "
+        "`[ADR]`, `[RECHAZADA]` o `[CORRECCION]`.\n"
+        f"3. Manten `docs/memoria/INDICE.md` en <= {MAX_LINEAS_INDICE} lineas y `AGENTS.md` <= 120 lineas; "
+        "si crece, archiva detalle historico en `docs/memoria/archivo/`.\n"
+        "4. Todo `.md` nuevo lleva ficha YAML valida y NO se incluyen rutas prohibidas a bases "
+        "locales de genealogia, archivos de secretos ni patrones de credenciales en `docs/memoria/`.\n"
+        "5. Al terminar, asegurate de que `python -m src.core.memoria_check --check` pase."
+    )
+
+
+def construir_comando_ejecutor(
+    ejecutor: str,
+    prompt: str,
+    *,
+    raiz: Path,
+    agy_bin: str | None = None,
+    timeout_s: int = 300,
+) -> list[str]:
+    """Construye el comando CLI no residente para el ejecutor elegido (`agy` o `cline`)."""
+    if ejecutor == "agy":
+        binario = agy_bin or encontrar_agy()
+        if not binario:
+            raise FileNotFoundError("agy no esta instalado ni en LOCALAPPDATA ni en PATH")
+        return [binario, "--print-timeout", "5m", "-p", prompt]
+    if ejecutor == "cline":
+        cmd, _provider, _model, _prioridad = roles_repo.construir_comando(
+            "documentador",
+            prompt,
+            timeout=timeout_s,
+            json_output=False,
+        )
+        return cmd
+    raise ValueError(f"Ejecutor no soportado: {ejecutor!r} (validos: {', '.join(EJECUTORES_VALIDOS)})")
+
+
+def consolidar_memoria(
+    *,
+    raiz: Path | None = None,
+    resumen: str = "",
+    desde_commit: str | None = None,
+    max_commits: int = 5,
+    ejecutor: str = "agy",
+    dry_run: bool = False,
+    timeout_s: int = 300,
+    ejecutar=None,
+    verificar_fn=None,
+    agy_bin: str | None = None,
+) -> dict:
+    """Ejecuta el ciclo bajo demanda de consolidacion y valida con `memoria_check`."""
+    if ejecutor not in EJECUTORES_VALIDOS:
+        raise ValueError(f"Ejecutor no soportado: {ejecutor!r}")
+
+    ejecutar = ejecutar or subprocess.run
+    verificar_fn = verificar_fn or verificar_memoria
+    base = Path(raiz) if raiz is not None else _RAIZ
+    contexto = recolectar_contexto(
+        base,
+        resumen=resumen,
+        desde_commit=desde_commit,
+        max_commits=max_commits,
+        ejecutar=ejecutar,
+        verificar_fn=verificar_fn,
+    )
+    prompt = construir_prompt_consolidacion(contexto)
+
+    if dry_run:
+        check_ok, fallos = verificar_fn(base)
+        return {
+            "ok": check_ok,
+            "dry_run": True,
+            "ejecutor": ejecutor,
+            "rc_agente": None,
+            "salida_agente": "",
+            "check_ok": check_ok,
+            "fallos": fallos,
+            "contexto": contexto,
+            "prompt": prompt,
+        }
+
+    cmd = construir_comando_ejecutor(
+        ejecutor,
+        prompt,
+        raiz=base,
+        agy_bin=agy_bin,
+        timeout_s=timeout_s,
+    )
+    proc = ejecutar(
+        cmd,
+        cwd=str(base),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout_s,
+        check=False,
+    )
+    check_ok, fallos = verificar_fn(base)
+    salida = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+    return {
+        "ok": (proc.returncode == 0 and check_ok),
+        "dry_run": False,
+        "ejecutor": ejecutor,
+        "rc_agente": proc.returncode,
+        "salida_agente": salida[:1500],
+        "check_ok": check_ok,
+        "fallos": fallos,
+        "contexto": contexto,
+        "prompt": prompt,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    habilitar_utf8()
+    parser = argparse.ArgumentParser(
+        description="Consolidacion bajo demanda de memoria persistente al cierre de entrega."
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Imprime el plan/prompt y ejecuta memoria_check sin lanzar agente ni gastar.",
+    )
+    parser.add_argument(
+        "--ejecutor",
+        choices=EJECUTORES_VALIDOS,
+        default="agy",
+        help="Agente bajo demanda (no residente) para consolidar memoria.",
+    )
+    parser.add_argument("--resumen", default="", help="Resumen breve de la entrega cerrada.")
+    parser.add_argument("--desde-commit", default=None, help="Referencia base para git log/diff.")
+    parser.add_argument("--max-commits", type=int, default=5, help="Cantidad maxima de commits.")
+    parser.add_argument("--timeout", type=int, default=300, help="Timeout del ejecutor en segundos.")
+    parser.add_argument("--raiz", default=None, help="Ruta raiz alternativa del repositorio.")
+    parser.add_argument("--json", action="store_true", help="Imprime resultado estructurado en JSON.")
+    args = parser.parse_args(argv)
+
+    raiz = Path(args.raiz) if args.raiz else _RAIZ
+    try:
+        resultado = consolidar_memoria(
+            raiz=raiz,
+            resumen=args.resumen,
+            desde_commit=args.desde_commit,
+            max_commits=args.max_commits,
+            ejecutor=args.ejecutor,
+            dry_run=args.dry_run,
+            timeout_s=args.timeout,
+        )
+    except (FileNotFoundError, ValueError, subprocess.TimeoutExpired) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"ERROR en memoria_consolidador: {exc}")
+        return 1
+
+    if args.json:
+        print(json.dumps(resultado, ensure_ascii=False, indent=2))
+    else:
+        modo = "DRY-RUN" if resultado["dry_run"] else f"EJECUTOR={resultado['ejecutor']}"
+        print(f"[memoria_consolidador] {modo} | ok={resultado['ok']} | check_ok={resultado['check_ok']}")
+        if resultado["dry_run"]:
+            print("--- PROMPT DE CONSOLIDACION ---")
+            print(resultado["prompt"])
+        if resultado["fallos"]:
+            print("--- FALLOS MEMORIA CHECK ---")
+            for f in resultado["fallos"]:
+                print(f" - {f}")
+
+    return 0 if resultado["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

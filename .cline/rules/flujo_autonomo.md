@@ -25,9 +25,9 @@ cortacircuito lo bloquea fail-closed). `MAX_DEPTH` no cambia: sigue valiendo 1.
   3. lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (variando `--intervalo 2`, `3`, `2.5`... entre consultas) hasta `"completado": true`
      (prohibido `--monitor` bloqueante sin `--desacoplado`/`--estado`, con o sin `--compacto`; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.08);
   4. **verifica** antes de subir: `git log origin/semana2..HEAD` y `git diff --name-only origin/semana2..HEAD` contra la lista
-     «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy (si el programador no
+     «Archivos» del encargo, pytest, ruff, `audit_secrets`, `gen_indice_docs --check`, `memoria_check --check` y que la bitácora registre la revisión de agy (si el programador no
      pudo correrla, córrela tú **una** vez; si Nexo/Jeremy lo indican en el encargo, la revisión de agy se omite y se anota);
-  5. sube **solo** con `& scripts\push_semana2.ps1`. Si algo falla, **no subas** y reporta.
+  5. sube **solo** con `& scripts\push_semana2.ps1` (ejecuta la compuerta obligatoria antes de cada push: secretos, índice, memoria persistente, pytest, ruff y árbol limpio). Si algo falla, **no subas** y reporta.
 - **Si eres agente hoja** (te despachó el despachador), sigue el «Circuito del ejecutor» de tu SKILL.md y el bucle de abajo, **sin push**.
 - **Camino directo (excepción):** si el encargo dice «Camino de ejecución: directo», ejecútalo tú como agente hoja con el bucle
   completo, incluido el push con `scripts\push_semana2.ps1`.
@@ -111,7 +111,7 @@ oficial**, no con scripts temporales:
    ```
    Mensaje: primera línea `<ID del encargo>: <qué cambia>`; cuerpo: «Revisión agy: N hallazgos (o no disponible, código N). Corregidos: … Descartados: … (motivo). Fuera de alcance: …».
 11. **Push:** confirma la rama y sube con la guarda dura: `git branch --show-current` → `& scripts\push_semana2.ps1`
-    (verifica que la rama sea `semana2` y corre la auditoría de secretos; por dentro ejecuta `git push origin semana2`).
+    (compuerta obligatoria antes de cada push: rama `semana2`, auditoría de secretos, `gen_indice_docs --check`, `memoria_check --check`, `pytest`, `ruff` y árbol limpio; por dentro ejecuta `git push origin semana2`).
     Si el shell se corta a los 30 s (el push corre pytest dentro), usa el modo desacoplado:
     `& scripts\push_semana2.ps1 -Desacoplado` devuelve al instante y el avance se lee con `& scripts\push_semana2.ps1 -Estado`
     (mismas compuertas, mismo orden, destino fijo `origin semana2`).

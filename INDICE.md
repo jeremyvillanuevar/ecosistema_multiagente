@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 81 documentos con ficha, 31 excluidos de la ficha.
+Total: 88 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -12,8 +12,11 @@ Total: 81 documentos con ficha, 31 excluidos de la ficha.
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
+| [.cline/rules/00-memoria.md](.cline/rules/00-memoria.md) | Protocolo de memoria persistente (Modo Nexo) | Regla de carga al inicio, consolidacion bajo demanda al cierre con memoria_consolidador, tope de 150 lineas y enforcement en barrera y CI. |
 | [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md) | Bucle autonomo de Cline (encargo, pruebas, push) | Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a semana2. |
 | [docs/CONVENCION_DOCUMENTOS.md](docs/CONVENCION_DOCUMENTOS.md) | Convencion de fichas e indice de documentos | Todo .md rastreado lleva ficha YAML; INDICE.md se genera con gen_indice_docs; exclusiones con motivo. |
+| [docs/memoria/archivo/README.md](docs/memoria/archivo/README.md) | Politica de archivo historico de memoria | Criterios y procedimiento para compactar decisiones historicas cuando INDICE.md se acerque a 150 lineas sin perder invariantes. |
+| [docs/memoria/preferencias_globales.md](docs/memoria/preferencias_globales.md) | Preferencias globales de Jeremy (Modo Nexo) | Preferencias duraderas de comunicacion, autonomia, delegacion, FinOps y limites operativos locales aplicables en todas las sesiones. |
 | [shared/PROTOCOLOS_OPERATIVOS.md](shared/PROTOCOLOS_OPERATIVOS.md) | Protocolos operativos del ecosistema | Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bitacora y QA, y cierre con push guardado a semana2. |
 | [shared/guardrails/GENEALOGIA.md](shared/guardrails/GENEALOGIA.md) | Guardrails de genealogia | Reglas inquebrantables del proyecto genealogico: sin FamilySearch, sin gen.py, backup y privacidad. |
 | [src/skills/consulta-genealogia/GUARDRAILS.md](src/skills/consulta-genealogia/GUARDRAILS.md) | Guardrails del agente genealogista | Reglas de seguridad del rol genealogia: sin FamilySearch, sin gen.py y verificacion manual. |
@@ -23,9 +26,12 @@ Total: 81 documentos con ficha, 31 excluidos de la ficha.
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
+| [AGENTS.md](AGENTS.md) | Indice de arranque Modo Nexo para Cline y agy | Punto de entrada compacto que enlaza preferencias globales, memoria del proyecto, decisiones, reglas de workspace y compuerta de verificacion. |
 | [BACKLOG.md](BACKLOG.md) | Backlog vivo del ecosistema (pendientes y bloques) | Backlog vivo unico: estado real de los bloques A-E de la auditoria, pendientes abiertos con su hallazgo y brechas conocidas del circuito. |
 | [docs/archivo_despachos.md](docs/archivo_despachos.md) | Archivo de despachos por version | Una seccion por version del changelog, con una linea por despacho cerrado (fecha de Lima, rol, modelo, costo/tokens y respuesta redactada). |
 | [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
+| [docs/memoria/INDICE.md](docs/memoria/INDICE.md) | Indice de memoria persistente del proyecto | Indice compacto (<= 150 lineas) que separa preferencias globales de Jeremy, memoria del proyecto (ADR, rechazadas, correcciones) y archivo historico. |
+| [docs/memoria/decisiones.md](docs/memoria/decisiones.md) | Registro de decisiones ADR, rechazadas y correcciones | Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CORRECCION], incluyendo criterio de promocion a skill. |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
 | [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.42 (regla .env, restriccion en delegacion y monitor desacoplado) y bloques A-E cerrados. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
@@ -65,6 +71,7 @@ Total: 81 documentos con ficha, 31 excluidos de la ficha.
 | [docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md](docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md) | S2.40: retiro asistente-escritorio, SkillOpt y HEREDADOS | Retiro de asistente-escritorio (SSOT sellado por arquitecto-ecosistema), limpieza de referencias y ejecutor_bionic, rechazo SkillOpt 20261216_0034_programador y cierre HEREDADOS. |
 | [docs/bitacora_cline/36x_s241_retiro_tiers.md](docs/bitacora_cline/36x_s241_retiro_tiers.md) | S2.41: retiro de _tiers y lectores | Retiro del bloque muerto _tiers del SSOT por arquitecto-ecosistema (sello 173ae9d7), eliminacion de catalogo_tiers y tier= en RouterLLM.call (fail-closed), pruebas y docs S2.41. |
 | [docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md](docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md) | S2.42: regla .env, restriccion fija y monitor desacoplado | Regla .env en los 7 roles, RESTRICCION_ENV_TAREA idempotente en delegacion/sesion_raiz, alineacion al monitor desacoplado y pytest en segundo plano, y prueba en vivo OK. |
+| [docs/bitacora_cline/38a_s244_modo_nexo_fase1.md](docs/bitacora_cline/38a_s244_modo_nexo_fase1.md) | S2.44: Modo Nexo Fase 1 (F1a-F1e) | Implementacion del contrato Modo Nexo, memoria persistente versionada, consolidador bajo demanda, memoria_check en CI/push y evals deterministas de conducta. |
 
 ### auditoria
 

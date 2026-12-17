@@ -1,0 +1,84 @@
+---
+tipo: referencia
+estado: vigente
+fecha: 2026-12-17
+tema: Registro de decisiones ADR, rechazadas y correcciones
+resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CORRECCION], incluyendo criterio de promocion a skill.
+---
+
+# Decisiones, opciones rechazadas y correcciones (`Modo Nexo`)
+
+> **Uso obligatorio:** antes de proponer cambios de arquitectura, modelos, memoria o flujo, verifica estas entradas. No reabras `[ADR]` ni repropongas `[RECHAZADA]` sin evidencia nueva y medible.
+
+## Tipos de entrada
+- `[ADR]` — Decisión arquitectónica o de configuración vigente.
+- `[RECHAZADA]` — Opción evaluada y descartada; prohibido volver a sugerirla sin evidencia nueva.
+- `[CORRECCION]` — Corrección directa de Jeremy al arquitecto sobre conducta o criterio.
+
+---
+
+## Decisiones vigentes (`[ADR]`)
+
+### [ADR] ADR-001 · Mantener `@preset/ejecutor-cohere-fp8` en todos los roles (F3, 16-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** conservar `openrouter/@preset/ejecutor-cohere-fp8` como modelo de ejecución para todos los roles del SSOT (`src/core/config_roles_modelos.json`).
+- **Motivo:** en la comparación F3 (S2.38, 9 casos x 3 modelos), las alternativas no aportaron mejora neta que justificara mayor costo o complejidad.
+- **Nota:** cualquier cambio futuro para `arquitecto-ecosistema` (`MODO-NEXO-F2`) requerirá evals de conducta (`MODO-NEXO-F1e`) y aprobación de costo de Jeremy.
+
+### [ADR] ADR-002 · Topología A de un solo salto (`MAX_DEPTH` = 1)
+- **Estado:** vigente (aprobada 14-dic-2026).
+- **Decisión:** el árbol de delegación tiene un único salto: profundidad 0 (`arquitecto-ecosistema` o despachador raíz) -> profundidad 1 (agente hoja terminal como `programador`).
+- **Motivo:** evita tormentas de subagentes y mantiene trazabilidad de presupuesto y procedencia.
+
+### [ADR] ADR-003 · Memoria persistente en archivos Markdown versionados en git
+- **Estado:** vigente (17-dic-2026, Modo Nexo Fase 1).
+- **Decisión:** usar `AGENTS.md`, `.cline/rules/00-memoria.md` y `docs/memoria/` versionados en git, con consolidación bajo demanda (`src/core/memoria_consolidador.py`) y compuerta en CI (`src/core/memoria_check.py`).
+- **Motivo:** costo cero, auditoría completa por `git diff`, cero lock-in y compatibilidad directa con Cline y `agy`.
+
+### [ADR] ADR-004 · Reglas críticas en barrera ejecutiva y CI, no solo en prompts
+- **Estado:** vigente (S2.37–S2.44).
+- **Decisión:** las prohibiciones duras (secretos, reescritura git, genealogía, integridad de memoria e índice) se hacen cumplir en `src/core/barrera_comandos.py`, `.cline/hooks/PreToolUse.py`, `scripts/push_semana2.ps1` y `.github/workflows/ci.yml`.
+
+---
+
+## Opciones rechazadas (`[RECHAZADA]`)
+
+### [RECHAZADA] REC-001 · Adoptar `deepseek-v4.1-flash` o `claude-haiku-5.5` en F3
+- **Por qué se rechazó:** evaluados en F3 (`docs/propuesta_f3_modelos_por_rol.md`); no superaron al preset actual en relación calidad/costo ni justificaron migración de roles.
+- **Regla:** no volver a proponerlos para F3 salvo evidencia nueva con evals reproducibles.
+
+### [RECHAZADA] REC-002 · Restaurar `ejecutor_bionic.py` o revivir `asistente-escritorio`
+- **Por qué se rechazó:** retirados en S2.40 (`docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md`) por fallos recurrentes de autenticación y duplicidad operativa.
+
+### [RECHAZADA] REC-003 · Reintroducir el bloque `_tiers` en el SSOT
+- **Por qué se rechazó:** configuración muerta retirada en S2.41 (`docs/bitacora_cline/36x_s241_retiro_tiers.md`); los tres niveles apuntaban al mismo modelo y ocultaban el modelo real.
+
+### [RECHAZADA] REC-004 · Aplicar la propuesta SkillOpt `20261216_0034_programador`
+- **Por qué se rechazó:** degradó la calificación de `9.0` a `8.5` en el banco de evaluación (rechazada por Jeremy el 16-dic-2026).
+
+### [RECHAZADA] REC-005 · Servicios de memoria en la nube (`Mem0`, `Zep`, `Letta`, `supermemory`, `Basic Memory Cloud`)
+- **Por qué se rechazó:** reevaluación explícita del 17-dic-2026. Se descartan por **costo recurrente**, **falta de auditabilidad local en git** y **lock-in** con proveedor externo (no por privacidad de genealogía).
+
+---
+
+## Correcciones de Jeremy al arquitecto (`[CORRECCION]`)
+
+### [CORRECCION] COR-001 · No preguntar "¿sigo?" dentro del alcance acordado
+- **Corrección:** si una lista de ítems o encargo ya fue aprobado, ejecutar de corrido sin pausar entre ítems preguntando si continúa. Reportar al completar hitos o al cerrar.
+
+### [CORRECCION] COR-002 · Responder directo en el chat con el veredicto primero
+- **Corrección:** evitar generar archivos de reporte, páginas HTML o GitHub Pages cuando Jeremy solo pidió respuesta o análisis. Ir al grano en el chat en español.
+
+### [CORRECCION] COR-003 · Criterio correcto para descartar herramientas cloud en genealogía
+- **Corrección:** la genealogía es pública; nunca descartar servicios cloud de memoria argumentando confidencialidad de datos genealógicos. El criterio real es **costo**, **auditabilidad** y **lock-in**.
+
+### [CORRECCION] COR-004 · Nunca inspeccionar ni pedir el archivo local de secretos
+- **Corrección:** nunca pedir abrir, leer, listar ni imprimir el archivo local de secretos ni variables de entorno del sistema; usar `src/core/config_llaves.json` y los runbooks para conocer nombres de configuración.
+
+## Criterio de promoción de correcciones a skill
+Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:
+1. Se repite **2 o más veces** en sesiones o entregas distintas, o
+2. Aplica a la conducta transversal de todo un rol (no a un caso aislado),
+debe promoverse en el siguiente encargo a:
+- una regla explícita en `src/skills/<rol>/SKILL.md` o `.cline/rules/`, y
+- un caso de prueba en `src/systems/evals/casos_conducta.json` (o una guarda determinista en `src/core/`).
