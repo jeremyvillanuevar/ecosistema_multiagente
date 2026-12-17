@@ -3,7 +3,7 @@ tipo: referencia
 estado: vigente
 fecha: 2026-12-16
 tema: Estado del proyecto
-resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.41 (retiro del bloque _tiers del SSOT y sus lectores, pruebas y docs alineadas) y bloques A-E cerrados.
+resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.42 (regla .env, restriccion en delegacion y monitor desacoplado) y bloques A-E cerrados.
 
 ---
 
@@ -27,7 +27,7 @@ resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.41 (retiro del blo
 | Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 | MVP (etapa anterior a S2.11) | Finalizado | 8 despachos del 6-dic (anteriores al primer cierre S2.x) archivados en su etapa real (`docs/archivo_despachos.md#mvp`) | Corridas: 8 · US$1.0898 · ver docs/archivo_despachos.md#mvp |
 
-### Semana 2 (S2.11 – S2.41)
+### Semana 2 (S2.11 – S2.42)
 
 
 | Tarea | Estado | Evidencia | Corridas |
@@ -63,8 +63,9 @@ resumen: Estado al 16-dic-2026: MVP en main, roadmap S2.11-S2.41 (retiro del blo
 | S2.37 F2-BARRERA: hook PreToolUse de Cline | Finalizado (hook probado en clon sin remoto con 2 corridas reales, PR #27) | Hook `.cline/hooks/PreToolUse.py` + lógica stdlib `src/core/barrera_comandos.py` (4 reglas, redacción JSONL, fail-closed, `--autoprueba`), 130 pruebas con dobles y bitácora (`docs/bitacora_cline/36t_f2_barrera_hook.md`) | Corridas: 0 · US$0.0000 |
 | S2.38 F3: evals por modelo y comparador | Propuesta lista, pendiente de decisión de Jeremy (comparación 9 casos x 3 modelos hecha; se recomienda mantener el preset; SSOT sin cambios; PR #28 y #29) | `--ids`, `--modelo-rol` (solo en clon, excluye `consulta-genealogia`), `--etiqueta`, `modelo_evaluado`/`cierre_estado`/`procedencia_veredicto` en `src/systems/evals/ejecutar_evals.py`, `src/systems/evals/comparar_modelos.py`, pruebas y bitácora (`docs/bitacora_cline/36u_f3_evals_modelo_rol.md`) | Corridas: 6 · US$0.0121 · ver docs/archivo_despachos.md#s2-38 |
 | S2.39 Backlog autocorregible (solo propuestas), diagnóstico MENORES y propuesta HEREDADOS | Finalizado (revisión manual sin agenda; propuestas MENORES/HEREDADOS pendientes de Jeremy) | `src/core/backlog_revision.py` (stdlib, `--dry-run`, redacción), `src/core/test_backlog_revision.py`, `docs/propuesta_menores.md`, `BACKLOG.md` y bitácora (`docs/bitacora_cline/36v_backlog_autocorregible_menores_heredados.md`) | Corridas: 0 · US$0.0000 |
-| S2.40 Retiro de asistente-escritorio, rechazo SkillOpt y cierre HEREDADOS | Finalizado (pendientes: `_tiers`/nemotron en MENORES y nueva propuesta en SkillOpt) | SSOT (1a2f30f9) y limpieza sin asistente-escritorio, rechazo SkillOpt, cierre HEREDADOS y conftest (`docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md`) | Corridas: 1 · US$0.0016 · ver docs/archivo_despachos.md#s2-40 |
+| S2.40 Retiro de asistente-escritorio, rechazo SkillOpt y cierre HEREDADOS | Finalizado (pendiente en MENORES: perfil nemotron) | SSOT (1a2f30f9) y limpieza sin asistente-escritorio, rechazo SkillOpt, cierre HEREDADOS y conftest (`docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md`) | Corridas: 1 · US$0.0016 · ver docs/archivo_despachos.md#s2-40 |
 | S2.41 Retiro del bloque muerto _tiers del SSOT | Finalizado (pendiente en MENORES: perfil nemotron) | SSOT (173ae9d7) sin _tiers por arquitecto-ecosistema despachado; lectores retirados de roles_repo, guardrails_llm (RouterLLM.call exige model, fail-closed) y precios_ssot; pruebas y docs alineadas (bitácora docs/bitacora_cline/36x_s241_retiro_tiers.md) | Corridas: 2 · US$0.0045 · ver docs/archivo_despachos.md#s2-41 |
+| S2.42 Regla .env en roles de planificación, restricción automática en delegacion y monitor desacoplado | Finalizado (prueba en vivo OK: sin acceso a .env y sin cortes de 30 s) | Regla .env en SKILL.md de los 7 roles, `RESTRICCION_ENV_TAREA` idempotente en `roles_repo`/`delegacion`/`sesion_raiz`, y `.clinerules`/`flujo_autonomo`/`PROTOCOLOS_OPERATIVOS`/skills alineados al monitor `--desacoplado`/`--estado` y `pytest` en segundo plano (1 intento fallido sin costo + 1 corrida buena; `docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md`) | Corridas: 2 · US$0.0158 · ver docs/archivo_despachos.md#s2-42 |
 
 ## Bloques A–E de la auditoría del 14-dic
 

@@ -31,6 +31,7 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 ### Restricciones
 - Nunca modificar lógica fuera de su dominio sin consultar ontología.
 - Siempre validar cambios con tests antes de confirmar.
+- **Secretos (`.env`):** nunca abras, listes ni extraigas nombres o valores de `.env` (ni `.env.*`, salvo `.env.example`) ni de las variables de entorno (`Get-ChildItem env:`, `$env:*`, `os.environ`, `printenv`, `set`). Para saber qué configuración existe usa el código de configuración, `src/core/config_llaves.json` o los runbooks (`shared/RUNBOOK_LLAVES_POR_PROPOSITO.md`). Si propones variables nuevas, nómbralas con un valor de ejemplo, nunca con el valor real. Esto no cambia que los secretos viven en `.env` (`.env` obligatorio para secretos; prohibido el hardcoding).
 
 ## Circuito del ejecutor (cuando te despacha el despachador con un encargo)
 1. **Rama:** `git branch --show-current` debe decir `semana2`; si no, detente y reporta. No cambies de rama. Confirma con `Get-Location` que sigues en tu directorio de trabajo y no hagas `cd` a otra carpeta.
@@ -39,4 +40,4 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 4. **Revisión con agy, una sola vez:** `& scripts\revisar_con_agy.ps1 -EnSegundoPlano -Contexto "<objetivo en una frase>"` y `-Estado` hasta que no salga 10; filtra cada hallazgo contra el código real (pasos 4-6 de `.cline/rules/flujo_autonomo.md`).
 5. **Secretos:** `& .venv\Scripts\python.exe -m src.systems.radar.audit_secrets`; si dice `POSIBLE SECRETO`, no hagas commit y reporta.
 6. **Cierre:** bitácora `docs/bitacora_cline/<NN>_<slug>.md` (paso 8 del flujo) y **commit local** con el autor fijo. **Sin push**: el push lo hace la sesión raíz con `scripts\push_semana2.ps1`.
-7. **Tope:** US$ 0.05 o ~25 iteraciones; si lo pasas, detente sin commit y reporta. No selles el SSOT y no abras `.env`. Eres agente hoja: **prohibido** volver a despachar.
+7. **Tope:** US$ 0.05 o ~25 iteraciones; si lo pasas, detente sin commit y reporta. No selles el SSOT, no abras `.env` ni listes variables de entorno (ver regla **Secretos (`.env`)**). Eres agente hoja: **prohibido** volver a despachar.

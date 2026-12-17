@@ -492,11 +492,13 @@ def test_main_monitor_no_combina_con_agent():
 
 
 def test_clinerules_usa_monitor_y_prohibe_vigilancia_repetida():
-    # El orquestador DEBE vigilar con --monitor y NUNCA con Start-Sleep + tail repetidos ni
-    # pidiendo al usuario detener un despacho lento (guard anti-bucle del arnes).
+    # El orquestador DEBE vigilar con --monitor --desacoplado / --estado (variando --intervalo)
+    # y NUNCA con Start-Sleep + tail repetidos ni pidiendo al usuario detener un despacho lento.
     reglas = (Path(__file__).resolve().parents[2] / ".clinerules").read_text(encoding="utf-8")
     assert "--monitor" in reglas
-    assert "--max-espera" in reglas
+    assert "--desacoplado" in reglas
+    assert "--estado" in reglas
+    assert "--intervalo" in reglas
     assert "NUNCA" in reglas
     assert "detener" in reglas
     for linea in reglas.splitlines():
@@ -1736,6 +1738,31 @@ def test_los_modulos_del_despacho_cargan_sin_ciclos_de_import():
     # (porque el modulo ya esta en sys.modules) aparece al pedirlo en este orden.
     for nombre in ("runner", "monitor", "cierre", "cortacircuito"):
         assert importlib.import_module(f"src.core.{nombre}") is not None
+
+
+# --- S2.42: restriccion fija sobre .env en el comando de despacho ---
+
+
+def test_construir_comando_agrega_restriccion_env_una_sola_vez(monkeypatch):
+    monkeypatch.setattr(
+        "src.core.runner.subprocess.Popen",
+        lambda *_a, **_k: pytest.fail("no debe lanzar ningun proceso externo"),
+    )
+    linea = delegacion.RESTRICCION_ENV_TAREA
+    for rol in ("arquitecto-ecosistema", "programador", "despachador"):
+        cmd, _p, _m, _prio = construir_comando(rol, "planifica el canal")
+        tarea_cmd = cmd[-1]
+        assert tarea_cmd.startswith("planifica el canal")
+        assert tarea_cmd.endswith(linea)
+        assert tarea_cmd.count(linea) == 1
+
+        # Idempotente: si ya contiene la restriccion, no se duplica.
+        cmd_rep, _p2, _m2, _prio2 = construir_comando(rol, tarea_cmd)
+        assert cmd_rep[-1] == tarea_cmd
+        assert cmd_rep[-1].count(linea) == 1
+
+    res = lanzar_agente_rol("arquitecto-ecosistema", "audita arquitectura", dry_run=True)
+    assert res["comando"][-1].count(linea) == 1
 
 
 

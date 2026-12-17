@@ -71,6 +71,16 @@ def system_prompt_raiz(agent_id) -> str:
 
 
 ROL_ARQUITECTO = "arquitecto-ecosistema"
+ROLES_PLANIFICACION = frozenset(
+    {
+        "arquitecto-ecosistema",
+        "despachador",
+        "investigador-ia",
+        "documentador",
+        "control-costos",
+        "consulta-genealogia",
+    }
+)
 
 
 def _bloque_iter_raiz(limite_iter: int | None) -> str:
@@ -99,12 +109,15 @@ def _bloque_iter_raiz(limite_iter: int | None) -> str:
 
 
 def _tarea_raiz_con_instrucciones(rol: str, task: str, limite_iter: int | None) -> str:
-    """Agrega el bloque ITER-RAIZ al final de la tarea solo cuando el rol es `arquitecto-ecosistema`."""
-    if rol != ROL_ARQUITECTO:
-        return task
-    bloque = _bloque_iter_raiz(limite_iter)
-    base = (task or "").rstrip()
-    return f"{base}\n\n{bloque}" if base else bloque
+    """Agrega ITER-RAIZ (arquitecto) y la restriccion .env (roles de planificacion)."""
+    if rol == ROL_ARQUITECTO:
+        bloque = _bloque_iter_raiz(limite_iter)
+        base = (task or "").rstrip()
+        resultado = f"{base}\n\n{bloque}" if base else bloque
+        return delegacion.agregar_restriccion_env(resultado)
+    if rol in ROLES_PLANIFICACION:
+        return delegacion.agregar_restriccion_env(task)
+    return task
 
 
 def construir_comando_raiz(agent_id, task, timeout=TIMEOUT_DEFAULT, json_output=True):

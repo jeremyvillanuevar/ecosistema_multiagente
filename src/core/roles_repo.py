@@ -48,6 +48,22 @@ _GUARDRAIL_TERMINAL = (
 )
 
 
+# Linea fija agregada al final de la tarea en todo despacho (S2.42, idempotente).
+RESTRICCION_ENV_TAREA = (
+    "RESTRICCION FIJA: no abras, listes ni extraigas nombres de .env ni de variables de entorno; "
+    "usa el codigo de configuracion, src/core/config_llaves.json o los runbooks."
+)
+
+
+def agregar_restriccion_env(task: str) -> str:
+    """Agrega al final de la tarea la restriccion fija sobre .env (idempotente)."""
+    texto = task or ""
+    if RESTRICCION_ENV_TAREA in texto:
+        return texto
+    base = texto.rstrip()
+    return f"{base}\n\n{RESTRICCION_ENV_TAREA}" if base else RESTRICCION_ENV_TAREA
+
+
 def _ruta_cline_cli():
     """Localiza cline-cli.exe sin hardcodear el usuario ni la ruta absoluta.
 
@@ -196,5 +212,5 @@ def construir_comando(agent_id, task, timeout=0, json_output=True, yolo=True):
         cmd.append("--json")
     if timeout:
         cmd += ["--timeout", str(timeout)]
-    cmd.append(task)
+    cmd.append(agregar_restriccion_env(task))
     return cmd, provider, model, prioridad

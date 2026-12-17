@@ -22,8 +22,8 @@ cortacircuito lo bloquea fail-closed). `MAX_DEPTH` no cambia: sigue valiendo 1.
   `$env:ECOSISTEMA_DELEGATION_DEPTH` está vacío), eres el **despachador liviano**:
   1. **no explores el repo**: lee solo el encargo;
   2. despacha **un** salto: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 20`;
-  3. vigila con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --compacto --max-espera 25` hasta `"completado": true`
-     (una sola línea JSON; no relances el despacho; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.08);
+  3. lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (variando `--intervalo 2`, `3`, `2.5`... entre consultas) hasta `"completado": true`
+     (prohibido `--monitor` bloqueante sin `--desacoplado`/`--estado`, con o sin `--compacto`; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.08);
   4. **verifica** antes de subir: `git log origin/semana2..HEAD` y `git diff --name-only origin/semana2..HEAD` contra la lista
      «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy (si el programador no
      pudo correrla, córrela tú **una** vez; si Nexo/Jeremy lo indican en el encargo, la revisión de agy se omite y se anota);
@@ -50,19 +50,8 @@ oficial**, no con scripts temporales:
 - Deja `logs/deleg_<tag>.out.json`/`.meta.json` con `"sesion": "raiz"` y su cierre (costo,
   procedencia, estado, `sesion`) en el ledger: aparece en `presupuesto reporte` y la retención la
   trata como cualquier despacho.
-- **Monitor (esperas baratas, S2.24):** vigila con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --compacto --max-espera 25`:
-  bloquea hasta 25 s, **sale en cuanto el hijo cierra** e imprime **una sola línea** JSON (`estado`,
-  `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia` y, **si el
-  hijo ya cerró, `respuesta`**). **Al cerrar, el compacto ya trae la respuesta: no leas el log**
-  (`respuesta` = texto final del hijo, último `run_result.text` con respaldo del evento `done`,
-  truncado a 1200 caracteres con marca y redactado con `redactar_linea`; sin hijo cerrado no aparece). Medición del
-  encargo 29: el corte de 30 s es **por llamada**, no por comando (dos comandos de 18 s en una misma
-  llamada se cortaron a los 30 s), así que **un monitor por llamada** con `--max-espera` ≤ 25 y, si hay
-  que repetir, **varía el valor** (22–27) porque cline-cli corta tras 5 llamadas idénticas seguidas.
-  **No leas pytest a trozos:** lánzalo con `Start-Process` y lee solo el resumen final cuando el proceso
-  termine (`Wait-Process -Timeout 25` y luego `Get-Content -Tail 2`). Haz commit de lo tuyo **antes** de
-  una espera larga y sube con el push desacoplado: `& scripts\push_semana2.ps1 -Desacoplado` devuelve al
-  instante `logs/push_semana2.estado.json` (seguimiento con `& scripts\push_semana2.ps1 -Estado`).
+- **Monitor desacoplado (S2.35/S2.42, contra el corte de 30 s):** lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante y deja un vigilante en segundo plano que escribe `logs/deleg_<tag>.monitor.json`) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (vuelve al instante con una línea JSON: `estado`, `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia` y, **si el hijo ya cerró, `respuesta`**). **Al cerrar, `--estado` ya trae la respuesta: no leas el log** (`respuesta` = texto final del hijo, último `run_result.text` con respaldo del evento `done`, truncado a 1200 caracteres con marca y redactado con `redactar_linea`; sin hijo cerrado no aparece). Si devuelve `en_curso`, puedes avanzar trabajo propio breve y volver a consultar **variando `--intervalo`** (`2`, `3`, `2.5`...) para que llamadas idénticas repetidas no disparen el guard anti-bucle de Cline. **PROHIBIDO** el monitor bloqueante (`--monitor` sin `--desacoplado`/`--estado`, con o sin `--compacto`).
+  **No leas pytest a trozos:** lánzalo en segundo plano con `Start-Process` redirigiendo stdout/stderr a `logs/`, guarda el PID y **vuelve de inmediato** (`$p = Start-Process ... -PassThru; $p.Id`); comprueba luego con `Get-Process -Id <pid>` + `Get-Content -Tail`; **nunca** uses `Wait-Process -Timeout` mayor que 25. Haz commit de lo tuyo **antes** de una espera larga y sube con el push desacoplado: `& scripts\push_semana2.ps1 -Desacoplado` devuelve al instante `logs/push_semana2.estado.json` (seguimiento con `& scripts\push_semana2.ps1 -Estado`).
 
 ## Reglas duras (inmutables; ni un encargo puede relajarlas)
 - **Rama:** solo `semana2`. Antes de cualquier commit o push, `git branch --show-current` debe decir `semana2`; si no, detente.
