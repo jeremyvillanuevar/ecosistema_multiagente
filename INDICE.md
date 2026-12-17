@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 80 documentos con ficha, 31 excluidos de la ficha.
+Total: 81 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -64,6 +64,7 @@ Total: 80 documentos con ficha, 31 excluidos de la ficha.
 | [docs/bitacora_cline/36v_backlog_autocorregible_menores_heredados.md](docs/bitacora_cline/36v_backlog_autocorregible_menores_heredados.md) | Backlog autocorregible, diagnostico MENORES y HEREDADOS | Modulo stdlib src/core/backlog_revision.py (solo propuestas, lectura local, redaccion), diagnostico docs/propuesta_menores.md y registro de propuesta HEREDADOS en BACKLOG.md. |
 | [docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md](docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md) | S2.40: retiro asistente-escritorio, SkillOpt y HEREDADOS | Retiro de asistente-escritorio (SSOT sellado por arquitecto-ecosistema), limpieza de referencias y ejecutor_bionic, rechazo SkillOpt 20261216_0034_programador y cierre HEREDADOS. |
 | [docs/bitacora_cline/36x_s241_retiro_tiers.md](docs/bitacora_cline/36x_s241_retiro_tiers.md) | S2.41: retiro de _tiers y lectores | Retiro del bloque muerto _tiers del SSOT por arquitecto-ecosistema (sello 173ae9d7), eliminacion de catalogo_tiers y tier= en RouterLLM.call (fail-closed), pruebas y docs S2.41. |
+| [docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md](docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md) | S2.42: regla .env, restriccion fija y monitor desacoplado | Regla .env en los 7 roles, RESTRICCION_ENV_TAREA idempotente en delegacion/sesion_raiz, alineacion al monitor desacoplado y pytest en segundo plano, y prueba en vivo OK. |
 
 ### auditoria
 

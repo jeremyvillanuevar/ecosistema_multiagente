@@ -2,7 +2,7 @@
 tipo: bitacora
 estado: vigente
 fecha: 2026-12-16
-tema: S2.42: regla .env, restriccion automatica y monitor desacoplado
+tema: S2.42: regla .env, restriccion fija y monitor desacoplado
 resumen: Regla .env en los 7 roles, RESTRICCION_ENV_TAREA idempotente en delegacion/sesion_raiz, alineacion al monitor desacoplado y pytest en segundo plano, y prueba en vivo OK.
 ---
 
