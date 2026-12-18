@@ -13,12 +13,12 @@ import hashlib
 import json
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
+from src.core.tiempo_lima import hoy_lima_iso
 from src.systems.radar import cliente_openrouter
 from src.systems.radar.radar_tabla import (
     Delta,
@@ -174,7 +174,7 @@ def parsear_deltas(texto: str) -> tuple[list[Delta], list[str]]:
 
 
 def proponer(chat=cliente_openrouter.chat, hoy: str | None = None) -> dict:
-    hoy = hoy or datetime.now().strftime("%Y-%m-%d")
+    hoy = hoy or hoy_lima_iso()
     api_key = os.getenv("OPENROUTER_API_KEY", "")
     estado = _leer_json(ESTADO_JSON, {"reportes": {}})
     propuestas = _leer_json(PROPUESTAS_JSON, [])
@@ -240,7 +240,7 @@ def renderizar(propuestas: list[dict]) -> str:
 
 
 def resolver(ids: list[str] | None, todas: bool, aprobar: bool, hoy: str | None = None) -> dict:
-    hoy = hoy or datetime.now().strftime("%Y-%m-%d")
+    hoy = hoy or hoy_lima_iso()
     propuestas = _leer_json(PROPUESTAS_JSON, [])
     objetivo = [p for p in propuestas if p["estado"] == "pendiente" and (todas or p["id"] in (ids or []))]
     res = {"aplicadas": [], "descartadas": [], "errores": []}

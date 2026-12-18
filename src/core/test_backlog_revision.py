@@ -26,15 +26,20 @@ def _crear_repo_doble(tmp_path: Path, backlog_md: str, *, estado_md: str = "") -
 
 
 def test_solo_biblioteca_estandar():
-    tree = ast.parse(Path(br.__file__).read_text(encoding="utf-8"))
+    from src.core import tiempo_lima
+
     stdlib = sys.stdlib_module_names
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                assert alias.name.split(".")[0] in stdlib, f"Import no stdlib: {alias.name}"
-        elif isinstance(node, ast.ImportFrom):
-            assert node.module is not None
-            assert node.module.split(".")[0] in stdlib, f"Import no stdlib: {node.module}"
+    for ruta in (Path(br.__file__), Path(tiempo_lima.__file__)):
+        tree = ast.parse(ruta.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split(".")[0] in stdlib, f"Import no stdlib: {alias.name}"
+            elif isinstance(node, ast.ImportFrom):
+                assert node.module is not None
+                if ruta == Path(br.__file__) and node.module == "src.core.tiempo_lima":
+                    continue
+                assert node.module.split(".")[0] in stdlib, f"Import no stdlib: {node.module}"
 
 
 def test_parseo_de_filas_en_tablas_de_3_y_4_columnas():

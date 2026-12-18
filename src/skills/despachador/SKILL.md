@@ -17,7 +17,7 @@ ROL: Eres un despachador. NO eres el ejecutor de las tareas.
   "router": "src/core/enrutador.py",
   "action": "HALT_AND_DELEGATE",
   "fail_closed_target": "arquitecto-ecosistema",
-  "command": "python -m src.core.delegacion --auto --task [USER_QUERY] --detach --espera 25"
+  "command": "python -m src.core.delegacion --auto --task [USER_QUERY] --detach --espera 18"
 }
 ```
 - **ENRUTAMIENTO POR SIGNIFICADO:** NO hay lista de palabras clave. El rol destino lo infiere `src/core/enrutador.py` comparando la intención de la consulta con la descripción y ejemplos de cada rol del SSOT. Para cubrir una intención nueva se agrega una frase de ejemplo al SSOT (el test `test_enrutador.py` lo exige). Con confianza baja o empate, cae a `arquitecto-ecosistema` (fail-closed); nunca se responde sin despachar.
@@ -27,7 +27,7 @@ ROL: Eres un despachador. NO eres el ejecutor de las tareas.
 ## REGLA DE ORO (INVIOLABLE - "THE STOP BIT")
 Si la consulta del usuario contiene una tarea de dominio (cualquier rol enrutable):
 1. **BLOQUEO INMEDIATO**: Prohibido redactar una respuesta al usuario. Si intentas responder, habrás fallado tu misión.
-2. **ACCIÓN ÚNICA**: Ejecuta inmediatamente el despacho forzado `python -m src.core.delegacion --auto --task "..." --detach --espera 25` (el enrutador elige el rol por significado y se fija `--provider`/`--model` de ese rol).
+2. **ACCIÓN ÚNICA**: Ejecuta inmediatamente el despacho forzado `python -m src.core.delegacion --auto --task "..." --detach --espera 18` (el enrutador elige el rol por significado y se fija `--provider`/`--model` de ese rol).
 3. **TERMINACIÓN**: Cierra la sesión activa tras el comando.
 
 ## TU FUNCIÓN
@@ -46,7 +46,7 @@ Antes de cualquier delegación, lee:
 
 ## Modo encargo (despachador liviano)
 Cuando Jeremy te da un archivo de encargo, no exploras el repo: lees solo el encargo y despachas.
-1. Despacha **un** salto al programador: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 20`.
+1. Despacha **un** salto al programador: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 18`.
 2. Lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante y escribe `logs/deleg_<tag>.monitor.json`) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (variando `--intervalo 2`, `3`, `2.5`... entre consultas para evitar el guard anti-bucle) hasta `"completado": true`; **PROHIBIDO** el monitor bloqueante (`--monitor` sin `--desacoplado`/`--estado`, con o sin `--compacto`; no relances el despacho).
 3. Verifica antes de subir: `git log origin/semana2..HEAD`, `git diff --name-only origin/semana2..HEAD` contra la lista «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy.
 4. Sube **solo** con `& scripts\push_semana2.ps1` (verifica rama y auditoría; nunca `--force`). Si algo falla, no subas y reporta.
@@ -70,8 +70,8 @@ bitacora y sube el.
 
 ## Sesión raíz (topología A)
 La raíz se lanza **siempre** con el lanzador oficial (nunca con scripts temporales fuera del repo):
-`& .venv\Scripts\python.exe -m src.core.sesion_raiz --rol arquitecto-ecosistema --task-file "<ruta del encargo>" --flujo "<ID>" --espera 20`
+`& .venv\Scripts\python.exe -m src.core.sesion_raiz --rol arquitecto-ecosistema --task-file "<ruta del encargo>" --flujo "<ID>" --espera 18`
 - Fija el `--model` del SSOT, usa el system prompt **sin** cortacircuito (la raíz delega **un** salto a `programador`), borra toda variable `ECOSISTEMA_DELEGATION_*` del entorno y falla en cerrado (rc 2) si la profundidad no es 0.
 - Topes por rol (`src/core/config_presupuesto.json` → `por_rol`): `programador` 0.12/120, `arquitecto-ecosistema` 0.08/100, `_otros` 0.05/60; tope de flujo 0.20. `--tope-usd`, `--max-iteraciones` y `--tope-flujo-usd` siguen mandando.
-- Escribe `logs/deleg_<tag>.out.json`/`.meta.json` con `"sesion": "raiz"`, lanza el mismo vigilante de costo e iteraciones y su cierre (costo, procedencia, estado, `sesion`) se anota en el ledger y sale en `presupuesto reporte`.
+- Escribe `logs/deleg_<tag>.out.json`/`.meta.json` con `"sesion": "raiz"`, lanza el mismo vigilante de costo e iteraciones y su cierre (costo, procedencia, estado, `sesion`) se anota en el ledger canónico (`logs/delegacion_idempotencia.jsonl`; alertas en `logs/alertas_despachos.jsonl`, procedencia en `logs/model_provenance.jsonl`; `logs/ledger_despachos.jsonl` no existe) y sale en `presupuesto reporte`.
 - **Monitor desacoplado (S2.35/S2.42, contra el corte de 30 s):** lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante y deja un vigilante en segundo plano que escribe `logs/deleg_<tag>.monitor.json`) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (vuelve al instante con `estado`, `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia` y, si cerró, `respuesta`). Si devuelve `en_curso`, puedes hacer trabajo propio breve y volver a consultar **variando `--intervalo`** (`2`, `3`, `2.5`...) para evitar el guard anti-bucle. **PROHIBIDO** el monitor bloqueante (`--monitor` sin `--desacoplado`/`--estado`, con o sin `--compacto`). Para `pytest`, lánzalo en segundo plano con `Start-Process` redirigiendo a `logs/`, guarda el PID y **vuelve de inmediato**; comprueba luego con `Get-Process -Id <pid>` + `Get-Content -Tail`; **nunca** uses `Wait-Process -Timeout` mayor que 25. Haz commit de lo tuyo **antes** de una espera larga y sube con el push desacoplado (`& scripts\push_semana2.ps1 -Desacoplado`, estado con `-Estado`).

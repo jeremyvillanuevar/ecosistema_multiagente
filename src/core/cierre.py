@@ -41,7 +41,11 @@ from src.core.gate_modelos import (
     registrar_procedencia,
     verificar_procedencia_evento,
 )
-from src.core.ledger import anotar_despacho, registrar_alerta_procedencia
+from src.core.ledger import (
+    anotar_despacho,
+    liberar_lock_workspace,
+    registrar_alerta_procedencia,
+)
 from src.core.logging_config import get_logger
 
 logger = get_logger("Delegacion")
@@ -223,6 +227,7 @@ def _finalizar_cierre_detenido(ruta_salida, meta, ruta_cierre, estado, cierre, m
     _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
     _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
+    liberar_lock_workspace(clave=meta.get("clave"), pid=meta.get("pid"))
     return cierre
 
 
@@ -320,7 +325,9 @@ def cerrar_despacho(
         return None
     if ruta_cierre.exists():
         try:
-            return json.loads(ruta_cierre.read_text(encoding="utf-8"))
+            cierre_cache = json.loads(ruta_cierre.read_text(encoding="utf-8"))
+            liberar_lock_workspace(clave=cierre_cache.get("clave"))
+            return cierre_cache
         except (OSError, json.JSONDecodeError):
             pass  # cierre corrupto: se recalcula
     meta = json.loads(ruta_meta.read_text(encoding="utf-8"))
@@ -444,6 +451,7 @@ def cerrar_despacho(
     _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
     _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
+    liberar_lock_workspace(clave=meta.get("clave"), pid=meta.get("pid"))
     return cierre
 
 

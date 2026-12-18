@@ -27,6 +27,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.core.tiempo_lima import ahora_lima
+
 RAIZ_REPO = Path(__file__).resolve().parents[2]
 _BACKLOG_REL = Path("BACKLOG.md")
 _BITACORAS_REL = Path("docs/bitacora_cline")
@@ -640,7 +642,7 @@ def analizar_backlog(
     ]
 
     conteo = Counter(p["sugerencia"] for p in propuestas)
-    ts = datetime.now() if ahora is None else ahora
+    ts = ahora_lima(ahora)
     reporte = {
         "fecha": ts.strftime("%Y-%m-%d %H:%M:%S"),
         "modo": "solo_propuestas_dry_run",
@@ -757,7 +759,7 @@ def ejecutar_revision(
     ahora: datetime | None = None,
 ) -> tuple[dict[str, Any], Path, str]:
     """Ejecuta analisis, escribe el archivo de propuesta y devuelve `(reporte, ruta, markdown)`."""
-    ts = datetime.now() if ahora is None else ahora
+    ts = ahora_lima(ahora)
     reporte = analizar_backlog(raiz=raiz, ahora=ts)
     markdown = renderizar_markdown(reporte)
 

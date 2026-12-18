@@ -21,6 +21,8 @@
 | Compression Tax (cuantización) | Evals / Cuantización | Alerta | Alto | arXiv 15/12/2026: la cuantización post-entrenamiento redistribuye fallos de seguridad y equidad, no solo degrada calidad. Afecta de lleno a Bionic local (qwen2.5-coder-7b, gemma-4-e2b): hay que reevaluar guardrails tras cada cambio de cuantización. |
 | MCP (spec 2026-07-28) | Integración | Adoptado | Muy Alto | Sin especificación nueva desde el 28/07/2026 (tags de `modelcontextprotocol/modelcontextprotocol`): estándar estable, sin trabajo de migración pendiente. |
 | GPT-6.3 Astra / Juice-1 | MODELO (descartado) | No relevante | Bajo | 11 y 15/12/2026, US$8/M y US$4/M de entrada. Relevante = false: coste alto y sin versión cuantizada; no mejora orquestación, contexto ni evaluación del ecosistema. |
+| Roblox Studio MCP server | Integración / MCP | En Evaluación | Medio | Documentado en el Creator Hub de Roblox y usado en vivo por xQc desde el 08/12/2026: un cliente MCP externo (Claude Code) lee/escribe scripts Luau, crea geometría y ejecuta playtests. Es el caso público más claro de MCP aplicado a un dominio cerrado; validar si su patrón (MCP + herramientas del dominio) se replica en `guardrails_llm`. |
+| Swarms de subagentes (Codex 128 / Claude Code) | Orquestación / FinOps | Alerta | Alto | 13-15/12/2026: el lead de Codex publicó la config para 128 subagentes en "persistent mode" y advirtió "this will destroy your usage"; el medidor de Claude marcó US$8.215,37 en un solo stream. Confirma que el fan-out de subagentes sin tope es un riesgo de coste directo para el despacho por rol. |
 
 ## Fuentes verificadas en esta pasada (15/12/2026)
 - `https://openrouter.ai/api/v1/models` (473 modelos; fechas, contexto y precios por token).
@@ -29,4 +31,4 @@
 - `https://api.github.com/repos/cline/cline/releases` y tags de `modelcontextprotocol/modelcontextprotocol`.
 
 ---
-*Última actualización proactiva: 15/12/2026 (rol `investigador-ia`)*
+*Última actualización proactiva: 17/12/2026 (rol `investigador-ia`)*

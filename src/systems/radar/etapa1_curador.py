@@ -7,13 +7,13 @@ import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import feedparser
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
 from src.core.event_bus import bus
+from src.core.tiempo_lima import ZONA_LIMA
 from src.systems.radar import cliente_openrouter
 from src.systems.radar.esquema import asegurar_columnas
 
@@ -267,7 +267,7 @@ def main() -> dict:
     max_tokens = int(config["curador"]["max_tokens"])
     max_items = int(config["curador"]["items_por_corrida"])
     rss_sources = get_rss_sources()
-    ahora_lima = datetime.now(ZoneInfo("America/Lima")).isoformat(timespec="seconds")
+    ahora_lima = datetime.now(ZONA_LIMA).isoformat(timespec="seconds")
 
     resumen = {
         "feeds_ok": 0,

@@ -1,4 +1,3 @@
-import datetime
 import logging
 import os
 import re
@@ -10,6 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from src.core.event_bus import bus
+from src.core.tiempo_lima import hoy_lima_iso
 from src.systems.radar import cliente_openrouter
 from src.systems.radar.esquema import asegurar_columnas
 
@@ -89,7 +89,7 @@ def slug_seguro(titulo: str) -> str:
 
 def armar_reporte(titulo: str, url: str, verificado: bool, modelo: str, cuerpo: str) -> str:
     """Reporte con cabecera legible por la etapa 4 (S2.4). estado_fuente decide si es confiable."""
-    hoy = datetime.datetime.now().strftime("%Y-%m-%d")
+    hoy = hoy_lima_iso()
     estado = "verificado" if verificado else "no_verificado"
     cabecera = (
         f"---\ntitulo: {titulo}\nfuente: {url}\nfecha: {hoy}\n"
@@ -100,7 +100,7 @@ def armar_reporte(titulo: str, url: str, verificado: bool, modelo: str, cuerpo: 
 
 def save_report(slug, content):
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    today = datetime.datetime.now().strftime("%Y-%m-%d")
+    today = hoy_lima_iso()
     filename = REPORT_DIR / f"{today}_{slug}.md"
     with open(filename, "w", encoding="utf-8") as f:
         f.write(content)

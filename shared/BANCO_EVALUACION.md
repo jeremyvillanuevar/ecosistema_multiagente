@@ -30,7 +30,7 @@ tarea. Mide la calidad del ecosistema con un puntaje por caso. Vive en
   un error de API deja el caso en `error_juez` **sin romper la corrida** y el costo se
   registra igual.
 - **Captura del despacho (S2.18b):** el despacho usa el circuito real
-  `src.core.delegacion --agent <rol> --task ... --force --detach --espera 20` (el único
+  `src.core.delegacion --agent <rol> --task ... --force --detach --espera 18` (el único
   modo que escribe `logs/deleg_<tag>.out.json`) y, si el hijo no termina dentro de esa
   ventana, lo vigila con `monitorizar_salida` (misma espera **dentro** de Python) hasta el
   evento `done` o el timeout del caso. La vigilancia se ancla en el archivo (`done` o su
