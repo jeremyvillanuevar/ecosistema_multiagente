@@ -2,8 +2,8 @@
 tipo: bitacora
 estado: vigente
 fecha: 2026-12-17
-tema: S2.46: Fixes de los 5 hallazgos de la prueba en vivo de Cline Desktop
-resumen: Reglas raiz en .clinerules (COR-008), ruta canonica de ledgers y leer_ledger(), lock de concurrencia del workspace, recuperacion de muerte silenciosa sin fallback, --espera 18 y estandarizacion America/Lima.
+tema: S2.46: Fixes 5 hallazgos prueba en vivo Cline Desktop
+resumen: Reglas raiz .clinerules (COR-008), ruta canonica ledgers y leer_ledger(), lock workspace, recuperacion muerte silenciosa sin fallback, --espera 18 y hora America/Lima.
 ---
 
 # Bitácora — Encargo 38c (S2.46): Corrección de los 5 hallazgos de la prueba en vivo de Cline Desktop (17-dic-2026)
