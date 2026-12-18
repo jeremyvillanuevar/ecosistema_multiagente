@@ -63,7 +63,7 @@ El mensaje nombra **el proposito y la ruta**, nunca el valor. Nunca se cae a la 
 
 ## 5. Uso diario
 
-Nada cambia: `python -m src.core.delegacion --auto --task "..." --detach --espera 25` sigue usando
+Nada cambia: `python -m src.core.delegacion --auto --task "..." --detach --espera 18` sigue usando
 la llave del perfil por defecto. Solo se agrega `--proposito` cuando se quiere otra cosa.
 
 ## 6. Evals y juez (ya cableado)
@@ -86,7 +86,7 @@ proposito de pruebas:
 # 1) clon desechable sin remoto (el mismo aislamiento del banco)
 & .venv\Scripts\python.exe -c "from src.systems.evals.clon import preparar_clon; preparar_clon(r'C:\Proyectos\evals_clones\prueba_modelos')"
 # 2) dentro del clon, despachar el rol con el proposito de pruebas
-& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task "<prueba>" --proposito pruebas-juez --detach --espera 25
+& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task "<prueba>" --proposito pruebas-juez --detach --espera 18
 # 3) borrar el clon (primero la junction .venv, nunca rd /s sobre ella)
 & .venv\Scripts\python.exe -c "from src.systems.evals.clon import borrar_clon; borrar_clon(r'C:\Proyectos\evals_clones\prueba_modelos')"
 ```

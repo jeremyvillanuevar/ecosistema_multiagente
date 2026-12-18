@@ -33,11 +33,15 @@ from src.core.gate_modelos import registrar_procedencia, verificar_procedencia
 from src.core.ledger import (
     ESTADOS_COMPLETADOS,
     IDEMPOTENCIA_TTL_SEGUNDOS,
+    adquirir_lock_workspace,
     anotar_despacho,
     clave_idempotencia,
     despacho_reciente,
+    liberar_lock_workspace,
+    recuperar_despacho_muerto,
     ruta_ledger,
     ruta_logs_delegacion,
+    verificar_lock_workspace,
 )
 from src.core.logging_config import get_logger
 from src.core.monitor import _SIGUE_CORRIENDO, _esperar_hijo, _lanzar_vigilante
@@ -121,59 +125,50 @@ def _despachar_en_segundo_plano(
     _ruta_hermana(out_path, "tope").unlink(missing_ok=True)
     _ruta_hermana(out_path, "iteraciones").unlink(missing_ok=True)
     proc = subprocess.Popen(
-        cmd,
-        stdout=fo,
-        stderr=fe,
-        stdin=subprocess.DEVNULL,
-        env=entorno_hijo(profundidad) if env is None else env,
-        cwd=str(_ROOT),
+        cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL,
+        env=entorno_hijo(profundidad) if env is None else env, cwd=str(_ROOT),
     )
-    if clave is not None:
-        # Metadatos para cerrar el ciclo AUNQUE el hijo termine despues de la ventana de espera.
-        _escribir_meta(
-            out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
-            panel=panel, pid=proc.pid, tope_usd=tope_usd, flujo=flujo,
-            max_iteraciones=max_iteraciones, sesion=sesion,
-        )
-    if tope_usd is not None:
-        _lanzar_vigilante(
-            out_path, proc.pid, tope_usd, profundidad, max_iteraciones,
-            env=env if env_vigilante is None else env_vigilante,
-        )
-    rc = _esperar_hijo(
-        proc, out_path, tope_usd, espera,
-        intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=max_iteraciones,
-    )
-    if rc is _SIGUE_CORRIENDO:
-        # El hijo sigue corriendo: NO se cierran fo/fe (el hijo heredo los handles).
+    if sesion != "raiz":
+        adquirir_lock_workspace(pid=proc.pid, agent_id=agent_id, clave=clave, salida=out_path)
+    sigue_corriendo = False
+    try:
         if clave is not None:
-            extra = {"tope_usd": tope_usd}
-            if flujo:
-                extra["flujo"] = flujo
-            if sesion is not None:
-                extra["sesion"] = sesion
-            anotar_despacho(clave, panel, estado="lanzado", extra=extra)
-        logger.info(
-            f"Despacho '{agent_id}' sigue en segundo plano (pid={proc.pid}, salida={out_path.name})"
+            _escribir_meta(
+                out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
+                panel=panel, pid=proc.pid, tope_usd=tope_usd, flujo=flujo,
+                max_iteraciones=max_iteraciones, sesion=sesion,
+            )
+        if tope_usd is not None:
+            _lanzar_vigilante(
+                out_path, proc.pid, tope_usd, profundidad, max_iteraciones,
+                env=env if env_vigilante is None else env_vigilante,
+            )
+        rc = _esperar_hijo(
+            proc, out_path, tope_usd, espera,
+            intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=max_iteraciones,
         )
-        resultado = {
-            "agent_id": agent_id,
-            "provider": provider,
-            "model": model,
-            "prioridad": prioridad,
-            "detached": True,
-            "completado": False,
-            "pid": proc.pid,
-            "salida": str(out_path),
-            "error": str(err_path),
-            "clave": clave,
-            "tope_usd": tope_usd,
-            "flujo": flujo,
-            "max_iteraciones": max_iteraciones,
-        }
-        if sesion is not None:
-            resultado["sesion"] = sesion
-        return resultado
+        if rc is _SIGUE_CORRIENDO:
+            sigue_corriendo = True
+            if clave is not None:
+                extra = {"tope_usd": tope_usd, "pid": proc.pid, "salida": str(out_path)}
+                if flujo:
+                    extra["flujo"] = flujo
+                if sesion is not None:
+                    extra["sesion"] = sesion
+                anotar_despacho(clave, panel, estado="lanzado", extra=extra)
+            logger.info(f"Despacho '{agent_id}' sigue en segundo plano (pid={proc.pid}, salida={out_path.name})")
+            resultado = {
+                "agent_id": agent_id, "provider": provider, "model": model, "prioridad": prioridad,
+                "detached": True, "completado": False, "pid": proc.pid,
+                "salida": str(out_path), "error": str(err_path), "clave": clave,
+                "tope_usd": tope_usd, "flujo": flujo, "max_iteraciones": max_iteraciones,
+            }
+            if sesion is not None:
+                resultado["sesion"] = sesion
+            return resultado
+    finally:
+        if not sigue_corriendo and sesion != "raiz":
+            liberar_lock_workspace(clave=clave, pid=proc.pid)
 
     fo.close()
     fe.close()
@@ -221,7 +216,7 @@ def lanzar_agente_rol(
     dry_run=False,
     yolo=True,
     detach=False,
-    espera=25,
+    espera=18,
     forzar=False,
     tope_usd=None,
     flujo=None,
@@ -318,20 +313,21 @@ def lanzar_agente_rol(
     if not dry_run:
         clave = clave_idempotencia(agent_id, task)
         panel = ruta_ledger()
-        if not forzar and despacho_reciente(clave, panel):
-            logger.info(
-                f"Idempotencia: despacho omitido para '{agent_id}' "
-                f"(clave={clave[:12]}...) dentro de {IDEMPOTENCIA_TTL_SEGUNDOS}s"
-            )
-            return _con_nombre_operativo(
-                {
-                    "agent_id": agent_id,
-                    "omitido": True,
-                    "motivo": "idempotencia",
-                    "clave": clave,
-                },
-                agent_id,
-            )
+        if not forzar:
+            recuperar_despacho_muerto(clave, panel)
+            if despacho_reciente(clave, panel):
+                logger.info(
+                    f"Idempotencia: despacho omitido para '{agent_id}' "
+                    f"(clave={clave[:12]}...) dentro de {IDEMPOTENCIA_TTL_SEGUNDOS}s"
+                )
+                return _con_nombre_operativo(
+                    {"agent_id": agent_id, "omitido": True, "motivo": "idempotencia", "clave": clave},
+                    agent_id,
+                )
+        bloqueo_lock = verificar_lock_workspace()
+        if bloqueo_lock is not None:
+            logger.warning(bloqueo_lock["motivo"])
+            return _con_nombre_operativo({**bloqueo_lock, "agent_id": agent_id, "clave": clave}, agent_id)
 
     cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
     # Proposito de llave (S2.31): `diario` no toca el comando; `pruebas-juez` agrega --config.
@@ -391,33 +387,25 @@ def lanzar_agente_rol(
     err_path = tmp / "deleg_sync.err.txt"
     vencido = False
     cierre = None
+    proc_pid = None
     try:
         with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
             proc = subprocess.Popen(
-                cmd,
-                stdout=fo,
-                stderr=fe,
-                stdin=subprocess.DEVNULL,
-                env=env,
-                cwd=str(_ROOT),
+                cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, env=env, cwd=str(_ROOT),
             )
+            proc_pid = proc.pid
+            adquirir_lock_workspace(pid=proc_pid, agent_id=agent_id, clave=clave, salida=out_path)
             rc = _esperar_hijo(
                 proc, out_path, tope_efectivo, timeout,
                 intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=limite_iter,
             )
             if rc is _SIGUE_CORRIENDO:
-                # Regresion de 9c84b36: `subprocess.run(timeout=)` mataba al hijo al vencer la
-                # espera; con Popen el hijo seguia vivo y el `finally` borraba su directorio de
-                # salida (huerfano gastando sin tope ni registro). Se detiene el ARBOL antes de
-                # cerrar los handles y de borrar `tmp`.
                 vencido = True
                 presupuesto.detener_proceso(proc.pid)
                 try:
                     proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:
-                    logger.error(
-                        f"Despacho '{agent_id}' no murio 10 s tras detenerlo (pid={proc.pid})"
-                    )
+                    logger.error(f"Despacho '{agent_id}' no murio 10 s tras detenerlo (pid={proc.pid})")
                 rc = proc.returncode if proc.returncode is not None else -1
         stdout = _leer_si_existe(out_path)
         stderr = _leer_si_existe(err_path)
@@ -429,30 +417,21 @@ def lanzar_agente_rol(
             extra["flujo"] = flujo
         if vencido:
             motivo = "tope" if detenido else ("iteraciones" if detenido_iter else "timeout")
-            logger.error(
-                f"Despacho '{agent_id}' detenido por {motivo} (sincrono): "
-                f"arbol terminado, rc={rc}, costo US$ {costo:.6f}"
-            )
+            logger.error(f"Despacho '{agent_id}' detenido por {motivo} (sincrono): arbol terminado, rc={rc}, costo US$ {costo:.6f}")
         if detenido:
             logger.error(f"Despacho '{agent_id}' DETENIDO por tope (sincrono): US$ {costo:.6f}")
             if clave is not None:
                 anotar_despacho(clave, panel, estado="detenido_por_tope", extra=extra)
         elif detenido_iter:
-            logger.error(
-                f"Despacho '{agent_id}' DETENIDO por iteraciones (sincrono): "
-                f"{presupuesto.iteraciones_acumuladas(out_path)} (maximo {limite_iter})"
-            )
+            logger.error(f"Despacho '{agent_id}' DETENIDO por iteraciones (sincrono): {presupuesto.iteraciones_acumuladas(out_path)} (maximo {limite_iter})")
             if clave is not None:
                 anotar_despacho(clave, panel, estado="detenido_por_iteraciones", extra=extra)
         elif vencido:
-            # Hijo interrumpido: NO se anota `completado` en el ledger (un despacho cortado no
-            # debe envenenar la idempotencia; el reintento vuelve a ejecutarse).
             pass
         else:
             if rc != 0:
                 logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | stderr={stderr[:500]}")
             if clave is not None:
-                # S2.34 (F1): la via sincrona valida la procedencia igual que --detach.
                 _escribir_meta(
                     out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
                     panel=panel, pid=proc.pid, tope_usd=tope_efectivo, flujo=flujo,
@@ -460,6 +439,8 @@ def lanzar_agente_rol(
                 )
                 cierre = cerrar_despacho(out_path, returncode=rc, gracia=0.0)
     finally:
+        if proc_pid is not None:
+            liberar_lock_workspace(clave=clave, pid=proc_pid)
         shutil.rmtree(tmp, ignore_errors=True)
     estado_cierre = cierre.get("estado") if cierre is not None else None
     rechazada = estado_cierre == "procedencia_rechazada"

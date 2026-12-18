@@ -125,7 +125,7 @@ Efecto neto: el hijo se mataba **y** los reintentos se suprimian => ninguna resp
 
 ```mermaid
 flowchart TD
-    R([Router: dominio genealogico]) --> CMD["python -m src.core.delegacion --agent ... --detach --espera 25"]
+    R([Router: dominio genealogico]) --> CMD["python -m src.core.delegacion --agent ... --detach --espera 18"]
     CMD --> CHK{"despacho_reciente?<br/>(solo COMPLETADO bloquea)"}
     CHK -->|si| OMIT["omitido: idempotencia"]
     CHK -->|no| POPEN["Popen(cline-cli) -> logs/deleg_<clave>.out.json"]
@@ -158,7 +158,7 @@ DENTRO de Python y sale **EN CUANTO** aparece el evento `done` del hijo.
 
 ```mermaid
 flowchart TD
-    R([Router]) --> SPAWN["python -m src.core.delegacion --agent ... --detach --espera 25"]
+    R([Router]) --> SPAWN["python -m src.core.delegacion --agent ... --detach --espera 18"]
     SPAWN --> Q{"completado?"}
     Q -->|si| ANS["Respuesta final"]
     Q -->|no| MON["python -m src.core.delegacion --monitor '<salida>' --max-espera 25"]

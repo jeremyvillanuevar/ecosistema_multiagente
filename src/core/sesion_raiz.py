@@ -43,7 +43,7 @@ logger = get_logger("SesionRaiz")
 SESION_RAIZ = "raiz"
 # Valores por defecto del lanzador (el timeout largo es el del cline-cli de la raiz).
 TIMEOUT_DEFAULT = 2400
-ESPERA_DEFAULT = 25
+ESPERA_DEFAULT = 18
 # Prefijo de las variables del cortacircuito: la raiz NO las hereda ni las fija.
 _PREFIJO_DEPTH = "ECOSISTEMA_DELEGATION"
 

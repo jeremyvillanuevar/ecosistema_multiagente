@@ -24,8 +24,9 @@ Ante cualquier consulta con tarea de dominio:
 2. Tu ÚNICA salida permitida es ejecutar el despacho forzado EN SEGUNDO PLANO (el hijo
    invoca `cline-cli` y puede tardar >30s, más que el límite del shell). `--auto` elige el
    rol por significado y fija el modelo de ESE rol:
-   `python -m src.core.delegacion --auto --task "<consulta del usuario>" --detach --espera 25`
+   `python -m src.core.delegacion --auto --task "<consulta del usuario>" --detach --espera 18`
    (rol explícito, si el usuario lo nombra: `--agent <rol>` en lugar de `--auto`).
+   **Espera acotada a 18 s:** siempre por debajo del corte de ~30 s del shell de Cline Desktop.
 3. Si el JSON devuelve `"completado": false`, el hijo sigue corriendo. VIGÍLALO en modo
    desacoplado (vuelve al instante, sin riesgo de corte a 30 s), usando la ruta de `"salida"`:
    - Lanza **UNA vez**: `python -m src.core.delegacion --monitor "<salida>" --desacoplado`
@@ -91,5 +92,14 @@ Los ids viejos de la flota anterior siguen aceptándose como alias legados.
 - Protocolo de carga y consolidación de memoria: `.cline/rules/00-memoria.md`.
 - Contrato permanente de conducta del arquitecto: `src/skills/arquitecto-ecosistema/SKILL.md` (`## Contrato de conducta (Modo Nexo)`).
 - Las reglas obligatorias (secretos, historia git, genealogía, memoria) se hacen cumplir en `src/core/barrera_comandos.py` y en CI, además de la memoria.
+
+## 6. Reglas operativas de la sesión raíz (despachador)
+1. **Cierre obligatorio de memoria:** al cerrar cada entrega o hito (sin esperar a que Jeremy lo pida), ejecutar `& .venv\Scripts\python.exe -m src.core.memoria_consolidador --ejecutor agy` (o `--dry-run` si es solo diagnóstico) para consolidar aprendizajes y alimentar las lecciones pendientes de SkillOpt.
+2. **No repreguntar dentro del alcance acordado:** prohibido preguntar «¿quieres que lo cierre?», «¿sigo?» o «¿encargo el commit?» cuando el trabajo está dentro del alcance ya aprobado.
+3. **Prohibido despachar en paralelo en el mismo workspace:** lanzar **un solo** `cline-cli` a la vez en este workspace (ejecución en serie); nunca dos despachos simultáneos (el lock `logs/delegacion_workspace.lock.json` bloquea fail-closed la concurrencia).
+4. **Espera acotada a 18 s:** usar siempre `--detach --espera 18` (por debajo del corte de ~30 s del shell de Cline Desktop).
+5. **Reintento sin fallback:** si un despacho falla para un rol ya conocido, reintentar con `--agent <rol>` usando el mismo texto (o esperando liberación automática de idempotencia); **prohibido** reformular la consulta con `--auto` para esquivar idempotencia, porque diluye la señal semántica y cae a fallback.
+6. **Fechas visibles siempre en `America/Lima (UTC-5)`:** toda fecha escrita en reportes, radar, bitácoras o respuestas a Jeremy debe usar hora local de Lima (UTC-5), nunca UTC.
+7. **Ruta real de ledgers en `logs/`:** el ledger de idempotencia es `logs/delegacion_idempotencia.jsonl` (alertas: `logs/alertas_despachos.jsonl`, procedencia: `logs/model_provenance.jsonl`). `logs/ledger_despachos.jsonl` **NO existe**.
 
 

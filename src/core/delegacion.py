@@ -62,14 +62,22 @@ from src.core.ledger import (
     ESTADOS_NO_BLOQUEANTES,
     IDEMPOTENCIA_EN_VUELO_SEGUNDOS,
     IDEMPOTENCIA_TTL_SEGUNDOS,
+    RC_CONCURRENCIA,
     RC_PROCEDENCIA_RECHAZADA,
+    adquirir_lock_workspace,
     anotar_despacho,
     clave_idempotencia,
     despacho_reciente,
+    leer_ledger,
+    leer_lock_workspace,
+    liberar_lock_workspace,
+    recuperar_despacho_muerto,
     registrar_alerta_procedencia,
     ruta_alertas,
     ruta_ledger,
+    ruta_lock_workspace,
     ruta_logs_delegacion,
+    verificar_lock_workspace,
 )
 from src.core.logging_config import get_logger
 from src.core.monitor import (
@@ -125,6 +133,7 @@ __all__ = [
     "IDEMPOTENCIA_TTL_SEGUNDOS",
     "MAX_DEPTH",
     "MAX_ESPERA_MONITOR",
+    "RC_CONCURRENCIA",
     "RC_PROCEDENCIA_RECHAZADA",
     "RESTRICCION_ENV_TAREA",
     "_CONFIG_ROLES",
@@ -160,6 +169,7 @@ __all__ = [
     "_supera_tope",
     "_tag_desde_ruta",
     "_tope_y_pid_de_meta",
+    "adquirir_lock_workspace",
     "agregar_restriccion_env",
     "anotar_despacho",
     "buscar_evento_done",
@@ -178,19 +188,25 @@ __all__ = [
     "extraer_modelo_agent_event",
     "extraer_modelo_run_result",
     "lanzar_agente_rol",
+    "leer_ledger",
+    "leer_lock_workspace",
+    "liberar_lock_workspace",
     "monitorizar_compacto",
     "monitorizar_salida",
     "nombre_operativo",
     "normalizar_rol",
     "procedencia_por_corte",
     "profundidad_actual",
+    "recuperar_despacho_muerto",
     "registrar_alerta_procedencia",
     "registrar_procedencia",
     "resolver_modelo_rol",
     "ruta_alertas",
     "ruta_ledger",
+    "ruta_lock_workspace",
     "ruta_logs_delegacion",
     "skills_de_rol",
+    "verificar_lock_workspace",
     "verificar_procedencia",
     "verificar_procedencia_evento",
 ]
@@ -257,90 +273,45 @@ def _main(argv=None):
         help="Ejecuta en segundo plano (espera acotada) para no exceder el limite del shell (~30s)",
     )
     parser.add_argument(
-        "--espera",
-        type=int,
-        default=25,
+        "--espera", type=int, default=18,
         help="Segundos maximos a esperar en modo --detach antes de dejarlo en segundo plano",
     )
     parser.add_argument(
-        "--max-espera",
-        type=_max_espera_valida,
-        default=25.0,
+        "--max-espera", type=_max_espera_valida, default=25.0,
         help=(
             "Segundos maximos que --monitor espera el evento 'done' antes de devolver un estado "
-            f"(0..{MAX_ESPERA_MONITOR}; el shell del orquestador corta a ~30 s, ver la nota del "
-            "monitor de espera larga)"
+            f"(0..{MAX_ESPERA_MONITOR}; el shell del orquestador corta a ~30 s)"
         ),
     )
+    parser.add_argument("--intervalo", type=float, default=2.0, help="Segundos entre sondeos en --monitor")
     parser.add_argument(
-        "--intervalo",
-        type=float,
-        default=2.0,
-        help="Segundos entre sondeos del archivo de salida en modo --monitor",
-    )
-    parser.add_argument(
-        "--clave",
-        default=None,
+        "--clave", default=None,
         help="Clave de idempotencia del despacho vigilado (la devuelve --detach); si falta, se deriva de RUTA_SALIDA",
     )
     parser.add_argument(
-        "--compacto",
-        action="store_true",
-        help=(
-            "Con --monitor: imprime UNA linea JSON corta (estado, completado, iteraciones, costo_usd, "
-            "segundos esperados, cierre y procedencia) en vez del JSON completo indentado"
-        ),
+        "--compacto", action="store_true",
+        help="Con --monitor: imprime UNA linea JSON corta en vez del JSON completo indentado",
     )
     parser.add_argument(
-        "--desacoplado",
-        action="store_true",
+        "--desacoplado", action="store_true",
         help="Con --monitor: lanza vigilante en segundo plano y escribe logs/deleg_<tag>.monitor.json",
     )
     parser.add_argument(
-        "--estado",
-        action="store_true",
+        "--estado", action="store_true",
         help="Con --monitor: lee logs/deleg_<tag>.monitor.json o devuelve {'estado':'en_curso'}",
     )
     parser.add_argument(
-        "--espera-total",
-        type=_espera_total_valida,
-        default=ESPERA_TOTAL_MONITOR_DEFAULT,
+        "--espera-total", type=_espera_total_valida, default=ESPERA_TOTAL_MONITOR_DEFAULT,
         help="Segundos maximos de espera del vigilante desacoplado (default: 1500)",
     )
     parser.add_argument("--monitor-trabajador", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--tope-usd", type=float, default=None, metavar="USD", help="Tope de costo de ESTE despacho")
+    parser.add_argument("--flujo", default=None, metavar="ID", help="Flujo al que pertenece el despacho")
     parser.add_argument(
-        "--tope-usd",
-        type=float,
-        default=None,
-        metavar="USD",
-        help="Tope de costo de ESTE despacho (default: tope_usd_por_despacho de config_presupuesto.json)",
+        "--max-iteraciones", type=int, default=None, metavar="N",
+        help="Iteraciones maximas del arbol (<= 0 desactiva el freno)",
     )
-    parser.add_argument(
-        "--flujo",
-        default=None,
-        metavar="ID",
-        help="Flujo al que pertenece el despacho: su gasto acumulado no puede superar tope_usd_por_flujo",
-    )
-    parser.add_argument(
-        "--max-iteraciones",
-        type=int,
-        default=None,
-        metavar="N",
-        help=(
-            "Iteraciones maximas del arbol antes de detenerlo (default: max_iteraciones_por_despacho "
-            "de config_presupuesto.json). Sobreescribe la config; <= 0 desactiva el freno"
-        ),
-    )
-    parser.add_argument(
-        "--tope-flujo-usd",
-        type=float,
-        default=None,
-        metavar="USD",
-        help=(
-            "Tope acumulado del flujo (default: tope_usd_por_flujo de config_presupuesto.json). "
-            "Sobreescribe la config sin editarla"
-        ),
-    )
+    parser.add_argument("--tope-flujo-usd", type=float, default=None, metavar="USD", help="Tope acumulado del flujo")
     parser.add_argument(
         "--proposito",
         default=None,
@@ -454,6 +425,9 @@ def _main(argv=None):
             file=sys.stderr,
         )
         return 4
+    if resultado.get("bloqueado_por_concurrencia"):
+        print(f"AVISO: {resultado.get('motivo')}", file=sys.stderr)
+        return RC_CONCURRENCIA
     # Despacho omitido por idempotencia: NO es un exito silencioso (antes salia con 0).
     if resultado.get("omitido"):
         print(

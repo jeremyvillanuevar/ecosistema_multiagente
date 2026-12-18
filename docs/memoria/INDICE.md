@@ -27,17 +27,22 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Topología A de un solo salto (`arquitecto-ecosistema` -> `programador`, `MAX_DEPTH` = 1).
     - Memoria persistente en archivos Markdown versionados en git (Modo Nexo F1).
     - Hook `PreToolUse` fail-closed (`barrera_comandos.py`) + compuerta CI/push.
+    - Perímetro validado de repositorio (un salto, centavos); no habilitar autonomía externa tipo xQc sin cerrar `ROBUSTEZ-XQC-1..5` (ADR-005).
   - `[RECHAZADA]` — Opciones descartadas (no reproponer sin evidencia nueva):
     - `deepseek-v4.1-flash` y `claude-haiku-5.5` como reemplazo F3 de roles.
     - Restaurar `ejecutor_bionic.py` o revivir `asistente-escritorio`.
     - Reintroducir el bloque muerto `_tiers` en el SSOT.
     - Propuesta SkillOpt `20261216_0034_programador` (empeoró 9.0 -> 8.5).
     - Servicios cloud de memoria (`Mem0`, `Zep`, `Letta`, `supermemory`, `Basic Memory Cloud`) por costo, auditabilidad y lock-in.
-  - `[CORRECCION]` — Correcciones explícitas de Jeremy al arquitecto:
+  - `[CORRECCION]` — Correcciones de conducta y operación:
     - No preguntar "¿sigo?" entre ítems ya acordados.
     - No generar documentos/reportes no solicitados; contestar directo en el chat.
     - No justificar descartes cloud de memoria por privacidad genealógica, sino por costo, auditabilidad y lock-in.
     - Nunca inspeccionar ni pedir el archivo local de secretos ni variables de entorno.
+    - No lanzar dos `cline-cli` en paralelo en el mismo workspace (muerte silenciosa sin `done` ni `stderr`).
+    - No reformular tareas para esquivar la idempotencia (degrada el ruteo a fallback); esperar 90 s o usar `--force`.
+    - Lanzar comandos de despacho con `Start-Process` y leer su salida para evitar el corte de 30 s del shell.
+    - Las reglas obligatorias de sesión raíz (cierre de memoria, ejecución en serie, `--espera 18`, reintento sin fallback, hora Lima y ledgers reales) viven explícitas en `.clinerules` (`COR-008`).
     - Promover a skill/regla permanente las correcciones recurrentes (2+ ocurrencias).
 
 ## (c) Archivo histórico

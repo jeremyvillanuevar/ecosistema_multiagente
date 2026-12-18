@@ -73,7 +73,19 @@ Plan por fases para que el arquitecto de Cline siga las reglas permanentes, recu
 | MODO-NEXO-F1e | Evals de conducta del arquitecto: no repregunta lo ya decidido, respeta lo rechazado, no pide `.env` sin necesidad y no pregunta "¿sigo?" | **hecho** (17-dic-2026) | `src/systems/evals/casos_conducta.json`, `src/systems/evals/conducta.py`, `src/systems/evals/test_conducta.py`, `docs/bitacora_cline/38a_s244_modo_nexo_fase1.md` |
 | MODO-NEXO-F2 | Probar un modelo más fuerte solo para el rol arquitecto, comparado con los evals de conducta. Requiere aprobación de costo de Jeremy; afecta la decisión F3 | **pendiente** | Pedido de Jeremy 17-dic-2026 · análisis de Nexo · depende de MODO-NEXO-F1e |
 | MODO-NEXO-F3 | Disparadores con n8n o el hub de Telegram para despertar al arquitecto. Es software residente: requiere aprobación de Jeremy | **pendiente** | Pedido de Jeremy 17-dic-2026 · análisis de Nexo · depende de las fases 1 y 2 |
-| MODO-NEXO-MCP | Más adelante: evaluar un servidor MCP de memoria si los archivos crecen demasiado | **pendiente** | Pedido de Jeremy 17-dic-2026 · análisis de Nexo |
+| MODO-NEXO-MCP | Más adelante: evaluar un servidor MCP de memoria si los archivos crecen demasiado (alternativas de motor de búsqueda detrás de MCP: **BD vectorial**, **BD de grafos**, **SQLite FTS5** o **Markdown indexado**) | **pendiente** | Pedido de Jeremy 17-dic-2026 · análisis de Nexo |
+
+### Robustez para autonomía tipo xQc (evaluación del 17-dic-2026)
+
+| ID | Qué | Estado | Evidencia / hallazgo |
+| :--- | :--- | :--- | :--- |
+| ROBUSTEZ-XQC-1 | Compuerta por acción: aprobación por acción antes de efectos externos irreversibles. Hoy la autonomía es total dentro del rol y la única barrera es la lista de comandos prohibidos | **abierto** | `src/core/roles_repo.py:207-210`, `src/core/delegacion.py:426`, `src/core/barrera_comandos.py:24-27` |
+| ROBUSTEZ-XQC-2 | Sandbox y política de egreso: aislar el hijo y decidir red y destinos permitidos. Hoy `barrera_comandos.evaluar` permite POST a api.x.com, `browser_action`, checkout de compra y DM de Telegram, y bloquea `.env` y `rm -rf` | **abierto** | `src/core/barrera_comandos.py` (`evaluar`) |
+| ROBUSTEZ-XQC-3 | Idempotencia de efectos externos: no repetir acciones ya aplicadas fuera del repo. La idempotencia actual es del despacho, no del efecto | **abierto** | `src/core/delegacion.py` (idempotencia del despacho, no del efecto) |
+| ROBUSTEZ-XQC-4 | Supervisor con resume: detectar hijo muerto sin evento `done` y reanudar desde el último punto con aviso | **abierto** | Caso real del 17-dic-2026 22:00: el hijo del arquitecto murió en silencio, sin `done` y sin `stderr`, y solo se recuperó reintentando tras la ventana de 90 s |
+| ROBUSTEZ-XQC-5 | Verificación de modelo PREVIA y no post-hoc | **abierto** | `logs/model_provenance.jsonl`: 4373 MATCH, 14 MISMATCH, 37 UNKNOWN y 160 `no_verificado_por_corte`, y 12 alertas con el costo ya gastado; B2 en `src/core/runner.py:344-346`, `src/core/cierre.py:360-396` y `src/core/gate_modelos.py:127-129` |
+
+Veredicto de la evaluación: **NO ROBUSTO** para la clase de tarea xQc y **robusto en su perímetro real** (tareas de repositorio, un solo salto y presupuesto de centavos). Otras brechas documentadas y no priorizadas: **B3** misroute silencioso (`src/core/enrutador.py:44-47` y `202-240`; 3 consultas tipo xQc dieron `arquitecto-ecosistema` 0.3384 frente a `control-costos` 0.3158 sin `aviso_fallback`), **B6** inyección de prompts sin separar dato de instrucción, **B8** sin lock en el ledger ni backoff ante 402/429/502/503, **B9** redacción débil en el canal de respuesta (`src/core/monitor.py:169-189`; `qa_verificador.redactar_linea` deja pasar una clave `sk-or-v1`). Fuente: evaluación de robustez del 17-dic-2026 por los roles `investigador-ia` y `arquitecto-ecosistema` (claves `08a6c8e9710d` y `68033b188d42`) y `docs/auditorias/2026-12-14_auditoria_integral.md`.
 
 ## Brechas conocidas del circuito
 

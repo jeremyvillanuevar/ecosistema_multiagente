@@ -13,7 +13,7 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 ## Tipos de entrada
 - `[ADR]` — Decisión arquitectónica o de configuración vigente.
 - `[RECHAZADA]` — Opción evaluada y descartada; prohibido volver a sugerirla sin evidencia nueva.
-- `[CORRECCION]` — Corrección directa de Jeremy al arquitecto sobre conducta o criterio.
+- `[CORRECCION]` — Corrección de conducta, criterio u operación (de Jeremy o lección operativa validada en entrega).
 
 ---
 
@@ -39,6 +39,11 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Estado:** vigente (S2.37–S2.44).
 - **Decisión:** las prohibiciones duras (secretos, reescritura git, genealogía, integridad de memoria e índice) se hacen cumplir en `src/core/barrera_comandos.py`, `.cline/hooks/PreToolUse.py`, `scripts/push_semana2.ps1` y `.github/workflows/ci.yml`.
 
+### [ADR] ADR-005 · Perímetro operativo validado y requisito previo para autonomía tipo xQc (17-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** mantener el ecosistema operando dentro de su perímetro validado (tareas de repositorio, un solo salto y presupuesto de centavos) y **no** habilitar autonomía abierta con efectos externos irreversibles (clase de tarea tipo xQc) hasta cerrar los 5 mínimos `ROBUSTEZ-XQC-1..5` registrados en `BACKLOG.md` (compuerta por acción, sandbox y política de egreso, idempotencia de efectos externos, supervisor con resume y verificación de modelo previa en vez de post-hoc).
+- **Motivo:** la evaluación de robustez del 17-dic-2026 dio veredicto **NO ROBUSTO** para autonomía tipo xQc y **robusto** en su perímetro real, documentando además 4 brechas no priorizadas (`B3`, `B6`, `B8`, `B9`) en `BACKLOG.md`.
+
 ---
 
 ## Opciones rechazadas (`[RECHAZADA]`)
@@ -61,7 +66,7 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ---
 
-## Correcciones de Jeremy al arquitecto (`[CORRECCION]`)
+## Correcciones de conducta y operación (`[CORRECCION]`)
 
 ### [CORRECCION] COR-001 · No preguntar "¿sigo?" dentro del alcance acordado
 - **Corrección:** si una lista de ítems o encargo ya fue aprobado, ejecutar de corrido sin pausar entre ítems preguntando si continúa. Reportar al completar hitos o al cerrar.
@@ -74,6 +79,18 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [CORRECCION] COR-004 · Nunca inspeccionar ni pedir el archivo local de secretos
 - **Corrección:** nunca pedir abrir, leer, listar ni imprimir el archivo local de secretos ni variables de entorno del sistema; usar `src/core/config_llaves.json` y los runbooks para conocer nombres de configuración.
+
+### [CORRECCION] COR-005 · No lanzar dos `cline-cli` en paralelo en el mismo workspace
+- **Corrección:** evitar ejecutar dos instancias de `cline-cli` en paralelo sobre el mismo workspace; un hijo puede morir en silencio sin evento `done` ni `stderr`. Ejecutar los despachos en serie dentro del mismo workspace.
+
+### [CORRECCION] COR-006 · No reformular tareas para esquivar la idempotencia del despacho
+- **Corrección:** no reescribir el enunciado de una tarea para eludir la ventana de idempotencia del despacho, ya que degrada el ruteo semántico y cae a fallback; esperar la ventana de 90 s o usar `--force`.
+
+### [CORRECCION] COR-007 · Lanzar comandos de despacho con `Start-Process` ante el corte de 30 s del shell
+- **Corrección:** el comando de despacho excede el corte de 30 s del shell de Cline; lanzarlo con `Start-Process` y leer su salida desacoplada en lugar de bloquear la llamada del shell.
+
+### [CORRECCION] COR-008 · Reglas obligatorias de la sesión raíz deben vivir en .clinerules
+- **Corrección:** aprendizaje de la prueba en vivo del 17-dic-2026: poner una regla solo en `.cline/rules/*.md` no garantiza que el despachador raíz la ejecute. Toda obligación de cierre (como consolidar memoria con `memoria_consolidador`), concurrencia en serie, espera acotada (`--espera 18`), reintento sin fallback (`--agent`), zona horaria `America/Lima (UTC-5)` y ruta real de ledgers (`logs/delegacion_idempotencia.jsonl`) de la sesión raíz debe estar explícita en `.clinerules`.
 
 ## Criterio de promoción de correcciones a skill
 Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:

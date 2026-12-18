@@ -21,7 +21,7 @@ cortacircuito lo bloquea fail-closed). `MAX_DEPTH` no cambia: sigue valiendo 1.
 - **Si eres la sesión raíz** (no tienes el bloque «CORTACIRCUITO DE DELEGACION» en tu system prompt y
   `$env:ECOSISTEMA_DELEGATION_DEPTH` está vacío), eres el **despachador liviano**:
   1. **no explores el repo**: lee solo el encargo;
-  2. despacha **un** salto: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 20`;
+  2. despacha **un** salto: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 18`;
   3. lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (variando `--intervalo 2`, `3`, `2.5`... entre consultas) hasta `"completado": true`
      (prohibido `--monitor` bloqueante sin `--desacoplado`/`--estado`, con o sin `--compacto`; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.08);
   4. **verifica** antes de subir: `git log origin/semana2..HEAD` y `git diff --name-only origin/semana2..HEAD` contra la lista
@@ -40,7 +40,7 @@ La raíz de la topología A (`arquitecto-ecosistema` a profundidad 0) se lanza c
 oficial**, no con scripts temporales:
 
 ```powershell
-& .venv\Scripts\python.exe -m src.core.sesion_raiz --rol arquitecto-ecosistema --task-file "<ruta del encargo>" --flujo "<ID>" --espera 20
+& .venv\Scripts\python.exe -m src.core.sesion_raiz --rol arquitecto-ecosistema --task-file "<ruta del encargo>" --flujo "<ID>" --espera 18
 ```
 
 - Fija el `--model` del SSOT y usa el system prompt **sin** cortacircuito (la raíz delega **un**

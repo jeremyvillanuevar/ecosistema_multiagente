@@ -19,6 +19,10 @@ Para evitar dependencias de rutas absolutas, usar estas rutas relativas a la ra�
 | Database | ./shared/db |
 | Sys2 Genealogía | ./src/systems/genealogia |
 | Sys3 Radar | ./src/systems/radar |
+| Ledger de idempotencia | ./logs/delegacion_idempotencia.jsonl |
+| Alertas de procedencia | ./logs/alertas_despachos.jsonl |
+| Procedencia de modelos | ./logs/model_provenance.jsonl |
+| Lock de concurrencia | ./logs/delegacion_workspace.lock.json |
 
 ## 2. Capas y Sistemas
 - Capa 0 (Núcleo): ./src/core/, ./shared/db/ecosistema.db, ./src/skills/

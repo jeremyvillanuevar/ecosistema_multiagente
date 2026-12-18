@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 89 documentos con ficha, 31 excluidos de la ficha.
+Total: 90 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -73,6 +73,7 @@ Total: 89 documentos con ficha, 31 excluidos de la ficha.
 | [docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md](docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md) | S2.42: regla .env, restriccion fija y monitor desacoplado | Regla .env en los 7 roles, RESTRICCION_ENV_TAREA idempotente en delegacion/sesion_raiz, alineacion al monitor desacoplado y pytest en segundo plano, y prueba en vivo OK. |
 | [docs/bitacora_cline/38a_s244_modo_nexo_fase1.md](docs/bitacora_cline/38a_s244_modo_nexo_fase1.md) | S2.44: Modo Nexo Fase 1 (F1a-F1e) | Implementacion del contrato Modo Nexo, memoria persistente versionada, consolidador bajo demanda, memoria_check en CI/push y evals deterministas de conducta. |
 | [docs/bitacora_cline/38b_s245_puente_memoria_skillopt.md](docs/bitacora_cline/38b_s245_puente_memoria_skillopt.md) | S2.45: Puente memoria_consolidador -> lecciones SkillOpt | Sincronizacion automatica en cierre de entregas desde docs/archivo_despachos.md y [CORRECCION] de docs/memoria/decisiones.md hacia shared/lecciones_revisadas.jsonl en estado pendiente. |
+| [docs/bitacora_cline/38c_s246_fixes_prueba_desktop.md](docs/bitacora_cline/38c_s246_fixes_prueba_desktop.md) | S2.46: Fixes 5 hallazgos prueba en vivo Cline Desktop | Reglas raiz .clinerules (COR-008), ruta canonica ledgers y leer_ledger(), lock workspace, recuperacion muerte silenciosa sin fallback, --espera 18 y hora America/Lima. |
 
 ### auditoria
 
