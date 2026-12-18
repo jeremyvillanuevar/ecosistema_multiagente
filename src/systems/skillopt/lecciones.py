@@ -1,12 +1,12 @@
-"""Registro de lecciones revisadas para SkillOpt (S2.33).
+"""Registro de lecciones revisadas para SkillOpt (S2.33, puente memoria S2.45).
 
 Archivo JSONL en `shared/lecciones_revisadas.jsonl` (una leccion por linea):
-id, fecha (Lima ISO), fuente (lecciones_purga:<version> | evals:<archivo> | manual),
+id, fecha (Lima ISO), fuente (lecciones_purga:<version> | evals:<archivo> | memoria:<id> | manual),
 rol (o null = general), texto, estado (pendiente | aprobada | descartada),
 revisor (Jeremy | Nexo | null), fecha_revision, nota.
 
 Uso CLI:
-    python -m src.systems.skillopt.lecciones importar
+    python -m src.systems.skillopt.lecciones importar [--incluir-memoria] [--decisiones <ruta>] [--dry-run]
     python -m src.systems.skillopt.lecciones agregar [--rol <rol>] --texto "..." [--fuente manual]
     python -m src.systems.skillopt.lecciones listar [--estado pendiente|aprobada|descartada] [--rol <rol>]
     python -m src.systems.skillopt.lecciones revisar --id L001 --estado aprobada|descartada --revisor Jeremy|Nexo [--nota "..."]
@@ -27,6 +27,7 @@ from src.core.qa_verificador import redactar_linea
 
 _RAIZ = Path(__file__).resolve().parents[3]
 RUTA_REGISTRO = _RAIZ / "shared" / "lecciones_revisadas.jsonl"
+RUTA_DECISIONES = _RAIZ / "docs" / "memoria" / "decisiones.md"
 
 ESTADOS_VALIDOS = ("pendiente", "aprobada", "descartada")
 ESTADOS_REVISION = ("aprobada", "descartada")
@@ -35,6 +36,10 @@ MAX_TEXTO_LECCION = 600
 
 _PATRON_INFERENCIA = re.compile(r"^_Inferencia de un modelo[^_]*_\s*")
 _PATRON_ID = re.compile(r"^L(\d+)$")
+_PATRON_COR_ENCABEZADO = re.compile(r"^###\s+\[CORRECCION\]\s*(.*)$")
+_PATRON_COR_ID = re.compile(r"^(COR-[A-Za-z0-9_-]+)(?:\s*(?:[·|:\-–—]+)\s*|\s+|$)(.*)$")
+_PATRON_ETIQUETA_COR = re.compile(r"\*\*correcci[oó]n\s*:?\*\*\s*:?\s*", re.IGNORECASE)
+_PATRON_MARCADOR_MD = re.compile(r"(\*\*|__)")
 
 
 class ErrorLecciones(ValueError):
@@ -90,15 +95,16 @@ def normalizar_rol_opcional(rol: str | None) -> str | None:
 
 
 def validar_fuente(fuente: str) -> str:
-    """Valida `lecciones_purga:<version>`, `evals:<archivo>` o `manual`."""
+    """Valida `lecciones_purga:<version>`, `evals:<archivo>`, `memoria:<id>` o `manual`."""
     valor = str(fuente or "").strip()
     if valor == "manual":
         return valor
-    for prefijo in ("lecciones_purga:", "evals:"):
+    for prefijo in ("lecciones_purga:", "evals:", "memoria:"):
         if valor.startswith(prefijo) and len(valor) > len(prefijo):
             return valor
     raise ErrorLecciones(
-        f"Fuente invalida: {fuente!r}. Usa 'manual', 'lecciones_purga:<version>' o 'evals:<archivo>'."
+        f"Fuente invalida: {fuente!r}. Usa 'manual', 'lecciones_purga:<version>', "
+        "'evals:<archivo>' o 'memoria:<id>'."
     )
 
 
@@ -191,26 +197,98 @@ def extraer_lecciones_archivo_despachos(ruta_archivo: Path | None = None) -> lis
     return extraidas
 
 
-def importar_lecciones(
+def _limpiar_texto_correccion(titulo_corto: str, cuerpo_lineas: list[str]) -> str:
+    """Combina titulo corto y cuerpo limpiando marcadores Markdown simples y sanitizando."""
+    titulo = _PATRON_MARCADOR_MD.sub("", " ".join(titulo_corto.split())).strip()
+    partes_cuerpo: list[str] = []
+    for linea in cuerpo_lineas:
+        limpia = linea.strip()
+        if not limpia or limpia == "---":
+            continue
+        if limpia.startswith(("- ", "* ")):
+            limpia = limpia[2:].strip()
+        limpia = _PATRON_ETIQUETA_COR.sub("", limpia)
+        limpia = _PATRON_MARCADOR_MD.sub("", limpia).strip()
+        if limpia:
+            partes_cuerpo.append(limpia)
+    cuerpo = " ".join(partes_cuerpo).strip()
+    if titulo and cuerpo:
+        separador = " " if titulo.endswith((":", ".", "!", "?")) else ": "
+        combinado = f"{titulo}{separador}{cuerpo}"
+    else:
+        combinado = titulo or cuerpo
+    return sanitizar_sin_genealogia(combinado)
+
+
+def extraer_correcciones_memoria(ruta_decisiones: Path | None = None) -> list[dict]:
+    """Extrae secciones `### [CORRECCION] ...` de `docs/memoria/decisiones.md`."""
+    archivo = Path(ruta_decisiones) if ruta_decisiones is not None else RUTA_DECISIONES
+    if not archivo.exists():
+        return []
+
+    extraidas: list[dict] = []
+    actual: dict | None = None
+
+    def _cerrar_actual() -> None:
+        if actual is None:
+            return
+        limpio = _limpiar_texto_correccion(actual["titulo"], actual["lineas"])
+        if limpio and limpio != archivo_despachos.OMITIDO:
+            extraidas.append(
+                {
+                    "fuente": actual["fuente"],
+                    "rol": None,
+                    "texto": limpio,
+                }
+            )
+
+    for linea in archivo.read_text(encoding="utf-8").splitlines():
+        limpia = linea.strip()
+        casado = _PATRON_COR_ENCABEZADO.match(limpia)
+        if casado:
+            _cerrar_actual()
+            resto = casado.group(1).strip()
+            casado_id = _PATRON_COR_ID.match(resto)
+            if casado_id:
+                id_cor = casado_id.group(1).strip()
+                titulo = casado_id.group(2).strip()
+                fuente = f"memoria:{id_cor}"
+            else:
+                titulo = resto
+                fuente = "memoria:decisiones.md"
+            actual = {"fuente": fuente, "titulo": titulo, "lineas": []}
+            continue
+
+        if actual is not None:
+            if limpia.startswith(("## ", "### ")):
+                _cerrar_actual()
+                actual = None
+            else:
+                actual["lineas"].append(linea)
+
+    _cerrar_actual()
+    return extraidas
+
+
+def _construir_nuevas_lecciones(
+    existentes: list[dict],
+    candidatas: list[tuple[str, dict]],
     *,
-    archivo_despachos_ruta: Path | None = None,
-    registro: Path | None = None,
-    ahora: datetime | None = None,
-) -> dict:
-    """Importa lecciones de `docs/archivo_despachos.md` como pendiente (idempotente)."""
-    destino = Path(registro or RUTA_REGISTRO)
-    existentes = cargar_lecciones(destino)
+    fecha: str,
+) -> tuple[list[dict], dict[str, int]]:
+    """Deduplica candidatas por (fuente, texto) y genera registros pendientes."""
     claves_vistas = {(item.get("fuente"), item.get("texto")) for item in existentes}
-    candidatas = extraer_lecciones_archivo_despachos(archivo_despachos_ruta)
+    trabajo = list(existentes)
     nuevas: list[dict] = []
-    fecha = ahora_lima_iso(ahora)
-    for cand in candidatas:
+    por_fuente: dict[str, int] = {}
+
+    for origen, cand in candidatas:
         clave = (cand["fuente"], cand["texto"])
         if clave in claves_vistas:
             continue
         claves_vistas.add(clave)
         nueva = {
-            "id": _siguiente_id(existentes),
+            "id": _siguiente_id(trabajo),
             "fecha": fecha,
             "fuente": cand["fuente"],
             "rol": cand["rol"],
@@ -220,15 +298,96 @@ def importar_lecciones(
             "fecha_revision": None,
             "nota": None,
         }
-        existentes.append(nueva)
+        trabajo.append(nueva)
         nuevas.append(nueva)
+        por_fuente[origen] = por_fuente.get(origen, 0) + 1
+
+    return nuevas, por_fuente
+
+
+def importar_lecciones(
+    *,
+    archivo_despachos_ruta: Path | None = None,
+    registro: Path | None = None,
+    ahora: datetime | None = None,
+) -> dict:
+    """Importa lecciones de `docs/archivo_despachos.md` como pendiente (idempotente)."""
+    destino = Path(registro or RUTA_REGISTRO)
+    existentes = cargar_lecciones(destino)
+    candidatas = extraer_lecciones_archivo_despachos(archivo_despachos_ruta)
+    nuevas, _ = _construir_nuevas_lecciones(
+        existentes,
+        [("archivo_despachos", c) for c in candidatas],
+        fecha=ahora_lima_iso(ahora),
+    )
     if nuevas or not destino.exists():
+        existentes.extend(nuevas)
         guardar_lecciones(existentes, destino)
     return {
         "registro": str(destino),
         "importadas": len(nuevas),
         "omitidas_duplicadas": len(candidatas) - len(nuevas),
         "total": len(existentes),
+        "nuevas": nuevas,
+    }
+
+
+def sincronizar_lecciones_cierre(
+    *,
+    raiz: Path | None = None,
+    archivo_despachos_ruta: Path | None = None,
+    decisiones_ruta: Path | None = None,
+    registro: Path | None = None,
+    dry_run: bool = False,
+    ahora: datetime | None = None,
+) -> dict:
+    """Sincroniza lecciones de archivo_despachos y correcciones de memoria en estado pendiente."""
+    if raiz is not None:
+        base = Path(raiz)
+        if archivo_despachos_ruta is None:
+            archivo_despachos_ruta = base / "docs" / "archivo_despachos.md"
+        if decisiones_ruta is None:
+            decisiones_ruta = base / "docs" / "memoria" / "decisiones.md"
+        if registro is None:
+            registro = base / "shared" / "lecciones_revisadas.jsonl"
+    destino = Path(registro or RUTA_REGISTRO)
+
+    cand_despachos = extraer_lecciones_archivo_despachos(archivo_despachos_ruta)
+    cand_memoria = extraer_correcciones_memoria(decisiones_ruta)
+    candidatas_validas: list[tuple[str, dict]] = [
+        ("archivo_despachos", c)
+        for c in cand_despachos
+        if c.get("texto") and c.get("texto") != archivo_despachos.OMITIDO
+    ] + [
+        ("memoria", c)
+        for c in cand_memoria
+        if c.get("texto") and c.get("texto") != archivo_despachos.OMITIDO
+    ]
+
+    existentes = cargar_lecciones(destino)
+    nuevas, conteo_fuente = _construir_nuevas_lecciones(
+        existentes,
+        candidatas_validas,
+        fecha=ahora_lima_iso(ahora),
+    )
+    por_fuente = {
+        "archivo_despachos": conteo_fuente.get("archivo_despachos", 0),
+        "memoria": conteo_fuente.get("memoria", 0),
+    }
+    omitidas_duplicadas = len(candidatas_validas) - len(nuevas)
+
+    if not dry_run and nuevas:
+        existentes.extend(nuevas)
+        guardar_lecciones(existentes, destino)
+
+    return {
+        "dry_run": bool(dry_run),
+        "registro": str(destino),
+        "nuevas_detectadas": len(nuevas),
+        "importadas": 0 if dry_run else len(nuevas),
+        "omitidas_duplicadas": omitidas_duplicadas,
+        "total": len(existentes),
+        "por_fuente": por_fuente,
         "nuevas": nuevas,
     }
 
@@ -362,12 +521,31 @@ def main(argv=None) -> int:
     p_imp = sub.add_parser("importar", help="Importa lecciones de docs/archivo_despachos.md.")
     p_imp.add_argument("--archivo", default=None, help="Ruta alternativa a archivo_despachos.md.")
     p_imp.add_argument("--registro", default=None, help="Ruta alternativa al JSONL.")
+    p_imp.add_argument(
+        "--incluir-memoria",
+        action="store_true",
+        help="Incluye secciones [CORRECCION] de docs/memoria/decisiones.md.",
+    )
+    p_imp.add_argument(
+        "--decisiones",
+        default=None,
+        help="Ruta alternativa a docs/memoria/decisiones.md.",
+    )
+    p_imp.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Detecta lecciones nuevas sin crear ni escribir el JSONL.",
+    )
     p_imp.add_argument("--json", action="store_true", help="Salida en JSON.")
 
     p_agr = sub.add_parser("agregar", help="Agrega una leccion pendiente.")
     p_agr.add_argument("--rol", default=None, help="Rol destino (omitir para general).")
     p_agr.add_argument("--texto", required=True, help="Texto corto de la leccion.")
-    p_agr.add_argument("--fuente", default="manual", help="manual | evals:<archivo> | lecciones_purga:<ver>.")
+    p_agr.add_argument(
+        "--fuente",
+        default="manual",
+        help="manual | evals:<archivo> | lecciones_purga:<ver> | memoria:<id>.",
+    )
     p_agr.add_argument("--registro", default=None, help="Ruta alternativa al JSONL.")
     p_agr.add_argument("--json", action="store_true", help="Salida en JSON.")
 
@@ -390,9 +568,42 @@ def main(argv=None) -> int:
     try:
         if args.comando == "importar":
             archivo = Path(args.archivo) if args.archivo else None
-            res = importar_lecciones(archivo_despachos_ruta=archivo, registro=registro)
+            if not args.incluir_memoria and not args.decisiones and not args.dry_run:
+                res = importar_lecciones(archivo_despachos_ruta=archivo, registro=registro)
+            elif args.incluir_memoria or args.decisiones:
+                decisiones = Path(args.decisiones) if args.decisiones else None
+                res = sincronizar_lecciones_cierre(
+                    archivo_despachos_ruta=archivo,
+                    decisiones_ruta=decisiones,
+                    registro=registro,
+                    dry_run=args.dry_run,
+                )
+            else:
+                destino = Path(registro or RUTA_REGISTRO)
+                existentes = cargar_lecciones(destino)
+                candidatas = extraer_lecciones_archivo_despachos(archivo)
+                nuevas, _ = _construir_nuevas_lecciones(
+                    existentes,
+                    [("archivo_despachos", c) for c in candidatas],
+                    fecha=ahora_lima_iso(),
+                )
+                res = {
+                    "dry_run": True,
+                    "registro": str(destino),
+                    "nuevas_detectadas": len(nuevas),
+                    "importadas": 0,
+                    "omitidas_duplicadas": len(candidatas) - len(nuevas),
+                    "total": len(existentes),
+                    "nuevas": nuevas,
+                }
             if args.json:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
+            elif args.dry_run:
+                print(
+                    f"Dry-run: nuevas detectadas: {res['nuevas_detectadas']} | "
+                    f"duplicadas omitidas: {res['omitidas_duplicadas']} | "
+                    f"total actual: {res['total']}"
+                )
             else:
                 print(
                     f"Importadas: {res['importadas']} | duplicadas omitidas: "

@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 88 documentos con ficha, 31 excluidos de la ficha.
+Total: 89 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -72,6 +72,7 @@ Total: 88 documentos con ficha, 31 excluidos de la ficha.
 | [docs/bitacora_cline/36x_s241_retiro_tiers.md](docs/bitacora_cline/36x_s241_retiro_tiers.md) | S2.41: retiro de _tiers y lectores | Retiro del bloque muerto _tiers del SSOT por arquitecto-ecosistema (sello 173ae9d7), eliminacion de catalogo_tiers y tier= en RouterLLM.call (fail-closed), pruebas y docs S2.41. |
 | [docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md](docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md) | S2.42: regla .env, restriccion fija y monitor desacoplado | Regla .env en los 7 roles, RESTRICCION_ENV_TAREA idempotente en delegacion/sesion_raiz, alineacion al monitor desacoplado y pytest en segundo plano, y prueba en vivo OK. |
 | [docs/bitacora_cline/38a_s244_modo_nexo_fase1.md](docs/bitacora_cline/38a_s244_modo_nexo_fase1.md) | S2.44: Modo Nexo Fase 1 (F1a-F1e) | Implementacion del contrato Modo Nexo, memoria persistente versionada, consolidador bajo demanda, memoria_check en CI/push y evals deterministas de conducta. |
+| [docs/bitacora_cline/38b_s245_puente_memoria_skillopt.md](docs/bitacora_cline/38b_s245_puente_memoria_skillopt.md) | S2.45: Puente memoria_consolidador -> lecciones SkillOpt | Sincronizacion automatica en cierre de entregas desde docs/archivo_despachos.md y [CORRECCION] de docs/memoria/decisiones.md hacia shared/lecciones_revisadas.jsonl en estado pendiente. |
 
 ### auditoria
 

@@ -1,7 +1,7 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-16
+fecha: 2026-12-17
 tema: Runbook SkillOpt y juez agy seleccionable
 resumen: Como importar y revisar lecciones, generar propuestas de SKILL.md evaluadas en clones, aplicarlas con aprobacion humana y usar el juez agy con calibracion Haiku.
 ---
@@ -19,6 +19,10 @@ Solo las lecciones en estado `aprobada` alimentan SkillOpt. Todo texto pasa por 
 # 1) Importar bloques «### Lecciones (IA, revisar)» desde docs/archivo_despachos.md (idempotente)
 & .venv\Scripts\python.exe -m src.systems.skillopt.lecciones importar
 
+# 1b) Incluir secciones «### [CORRECCION] ...» desde docs/memoria/decisiones.md (fuente `memoria:<id>`, siempre `pendiente`)
+& .venv\Scripts\python.exe -m src.systems.skillopt.lecciones importar --incluir-memoria --dry-run
+& .venv\Scripts\python.exe -m src.systems.skillopt.lecciones importar --incluir-memoria
+
 # 2) Listar lecciones (filtros opcionales: --estado, --rol)
 & .venv\Scripts\python.exe -m src.systems.skillopt.lecciones listar --estado pendiente
 
@@ -28,6 +32,8 @@ Solo las lecciones en estado `aprobada` alimentan SkillOpt. Todo texto pasa por 
 # 4) Aprobar o descartar (SOLO revisor Jeremy o Nexo)
 & .venv\Scripts\python.exe -m src.systems.skillopt.lecciones revisar --id L001 --estado aprobada --revisor Jeremy --nota "Verificada"
 ```
+
+**Puente automático al cierre de entregas (S2.45):** al cerrar una entrega con `python -m src.core.memoria_consolidador` (cuando el agente y `memoria_check --check` pasan, y sin `--dry-run`), se ejecuta automáticamente `sincronizar_lecciones_cierre(...)` para importar de forma idempotente las lecciones nuevas de `docs/archivo_despachos.md` y las `[CORRECCION]` de `docs/memoria/decisiones.md` (fuente `memoria:<id>`, omitiendo contenido genealógico). Todas entran siempre en estado `pendiente` (`revisor: null`), sin llamadas a OpenRouter y sin modificar ningún `SKILL.md`.
 
 ## 2. Proponer y evaluar una mejora de SKILL.md
 

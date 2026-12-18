@@ -135,3 +135,146 @@ def test_cli_rechaza_revisor_invalido_con_rc1(tmp_path):
         ["revisar", "--id", "L001", "--estado", "aprobada", "--revisor", "otro", "--registro", str(registro)]
     )
     assert rc == 1
+
+
+def _decisiones_falso(tmp_path):
+    ruta = tmp_path / "docs" / "memoria" / "decisiones.md"
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(
+        "---\n"
+        "tipo: referencia\n"
+        "---\n\n"
+        "## Decisiones vigentes (`[ADR]`)\n\n"
+        "### [ADR] ADR-001 · No debe importarse como correccion\n"
+        "- **Decision:** algo.\n\n"
+        "## Correcciones (`[CORRECCION]`)\n\n"
+        "### [CORRECCION] COR-001 · No preguntar si sigo\n"
+        "- **Corrección:** ejecutar de corrido dentro del alcance acordado.\n\n"
+        "### [CORRECCION] Regla sin codigo explicito\n"
+        "- **Corrección:** responder directo en el chat en **espanol**.\n\n"
+        "### [CORRECCION] COR-099 · Dato genealogico prohibido\n"
+        "- **Corrección:** El bisabuelo Manuel Villanueva nacio en 1885 segun el GEDCOM.\n\n"
+        "## Criterio de promocion\n"
+        "- Texto final fuera de correcciones.\n",
+        encoding="utf-8",
+    )
+    return ruta
+
+
+def test_validar_fuente_acepta_memoria_y_extrae_correcciones_sin_genealogia(tmp_path):
+    assert lec.validar_fuente("memoria:COR-001") == "memoria:COR-001"
+    assert lec.validar_fuente("memoria:decisiones.md") == "memoria:decisiones.md"
+    with pytest.raises(lec.ErrorLecciones):
+        lec.validar_fuente("memoria:")
+
+    decisiones = _decisiones_falso(tmp_path)
+    extraidas = lec.extraer_correcciones_memoria(decisiones)
+    assert len(extraidas) == 2
+    assert extraidas[0]["fuente"] == "memoria:COR-001"
+    assert extraidas[0]["rol"] is None
+    assert "No preguntar si sigo" in extraidas[0]["texto"]
+    assert "**Corrección:**" not in extraidas[0]["texto"]
+    assert extraidas[1]["fuente"] == "memoria:decisiones.md"
+    assert "**espanol**" not in extraidas[1]["texto"]
+    assert "espanol" in extraidas[1]["texto"]
+    assert all("Villanueva" not in item["texto"] for item in extraidas)
+    assert all(item["texto"] != archivo_despachos.OMITIDO for item in extraidas)
+
+
+def test_sincronizar_lecciones_cierre_dry_run_idempotencia_e_invariantes(tmp_path):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    archivo = _archivo_despachos_falso(
+        docs_dir,
+        texto_mvp="Usar rutas relativas en pruebas.",
+        texto_s230="Datos de mi abuelo Rivera en 1890.",
+    )
+    decisiones = _decisiones_falso(tmp_path)
+    registro = tmp_path / "shared" / "lecciones_revisadas.jsonl"
+    skill_md = tmp_path / "src" / "skills" / "programador" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True, exist_ok=True)
+    skill_md.write_text("# Skill intacto\n", encoding="utf-8")
+
+    # 1. dry_run=True no crea ni modifica el JSONL
+    res_dry = lec.sincronizar_lecciones_cierre(raiz=tmp_path, dry_run=True)
+    assert res_dry["dry_run"] is True
+    assert res_dry["nuevas_detectadas"] == 3
+    assert res_dry["importadas"] == 0
+    assert res_dry["omitidas_duplicadas"] == 0
+    assert res_dry["total"] == 0
+    assert res_dry["por_fuente"] == {"archivo_despachos": 1, "memoria": 2}
+    assert not registro.exists()
+
+    # 2. dry_run=False escribe solo nuevas en estado pendiente y revisor None
+    res_real = lec.sincronizar_lecciones_cierre(
+        archivo_despachos_ruta=archivo,
+        decisiones_ruta=decisiones,
+        registro=registro,
+        dry_run=False,
+    )
+    assert res_real["dry_run"] is False
+    assert res_real["nuevas_detectadas"] == 3
+    assert res_real["importadas"] == 3
+    assert res_real["total"] == 3
+    assert res_real["por_fuente"] == {"archivo_despachos": 1, "memoria": 2}
+    assert registro.exists()
+
+    cargadas = lec.cargar_lecciones(registro)
+    assert len(cargadas) == 3
+    assert all(item["estado"] == "pendiente" for item in cargadas)
+    assert all(item["revisor"] is None for item in cargadas)
+    assert all(item["fecha_revision"] is None for item in cargadas)
+    assert all(item["texto"] != archivo_despachos.OMITIDO for item in cargadas)
+    assert skill_md.read_text(encoding="utf-8") == "# Skill intacto\n"
+
+    # 3. Segunda corrida es idempotente (aunque una leccion haya sido aprobada)
+    lec.revisar_leccion("L001", estado="aprobada", revisor="Jeremy", registro=registro)
+    res_dup = lec.sincronizar_lecciones_cierre(raiz=tmp_path, dry_run=False)
+    assert res_dup["nuevas_detectadas"] == 0
+    assert res_dup["importadas"] == 0
+    assert res_dup["omitidas_duplicadas"] == 3
+    assert res_dup["total"] == 3
+    assert res_dup["por_fuente"] == {"archivo_despachos": 0, "memoria": 0}
+
+
+def test_cli_importar_incluir_memoria_y_dry_run(tmp_path, capsys):
+    archivo = _archivo_despachos_falso(tmp_path, texto_mvp="Evitar comillas rotas.")
+    decisiones = _decisiones_falso(tmp_path)
+    registro = tmp_path / "lecciones.jsonl"
+
+    rc_dry = lec.main(
+        [
+            "importar",
+            "--archivo",
+            str(archivo),
+            "--decisiones",
+            str(decisiones),
+            "--incluir-memoria",
+            "--dry-run",
+            "--registro",
+            str(registro),
+            "--json",
+        ]
+    )
+    assert rc_dry == 0
+    datos_dry = json.loads(capsys.readouterr().out)
+    assert datos_dry["dry_run"] is True
+    assert datos_dry["nuevas_detectadas"] == 3
+    assert not registro.exists()
+
+    rc_imp = lec.main(
+        [
+            "importar",
+            "--archivo",
+            str(archivo),
+            "--decisiones",
+            str(decisiones),
+            "--incluir-memoria",
+            "--registro",
+            str(registro),
+        ]
+    )
+    assert rc_imp == 0
+    salida = capsys.readouterr().out
+    assert "Importadas: 3" in salida
+    assert len(lec.cargar_lecciones(registro)) == 3

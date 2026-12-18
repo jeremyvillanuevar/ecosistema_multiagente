@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.core import memoria_consolidador as mc
+from src.systems.skillopt import lecciones as lec
 
 
 def _proc(rc: int = 0, stdout: str = "", stderr: str = ""):
@@ -196,3 +197,109 @@ def test_cli_dry_run_json_y_error_si_falta_agy(tmp_path, monkeypatch, capsys):
 
     with pytest.raises(ValueError):
         mc.consolidar_memoria(raiz=tmp_path, ejecutor="desconocido")
+
+
+def _preparar_repo_memoria_falso(tmp_path):
+    (tmp_path / "docs" / "memoria").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "docs" / "memoria" / "decisiones.md").write_text(
+        "### [CORRECCION] COR-001 · No preguntar si sigo\n"
+        "- **Corrección:** ejecutar de corrido dentro del alcance.\n\n"
+        "### [CORRECCION] COR-002 · Responder en el chat\n"
+        "- **Corrección:** veredicto primero.\n",
+        encoding="utf-8",
+    )
+    skill_md = tmp_path / "src" / "skills" / "programador" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True, exist_ok=True)
+    skill_md.write_text("# Skill intacto\n", encoding="utf-8")
+    return tmp_path / "shared" / "lecciones_revisadas.jsonl", skill_md
+
+
+def test_consolidar_memoria_dry_run_reporta_lecciones_sin_escribir(tmp_path):
+    registro, skill_md = _preparar_repo_memoria_falso(tmp_path)
+
+    res = mc.consolidar_memoria(
+        raiz=tmp_path,
+        resumen="Dry run con puente SkillOpt",
+        dry_run=True,
+        ejecutar=lambda *a, **kw: _proc(0, ""),
+        verificar_fn=lambda _r: (True, []),
+    )
+
+    assert res["ok"] is True
+    assert res["lecciones_skillopt"]["dry_run"] is True
+    assert res["lecciones_skillopt"]["nuevas_detectadas"] == 2
+    assert res["lecciones_skillopt"]["importadas"] == 0
+    assert not registro.exists()
+    assert skill_md.read_text(encoding="utf-8") == "# Skill intacto\n"
+
+
+def test_consolidar_memoria_sincroniza_pendientes_e_idempotente(tmp_path):
+    registro, skill_md = _preparar_repo_memoria_falso(tmp_path)
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "git":
+            return _proc(0, "")
+        return _proc(0, "ok")
+
+    res1 = mc.consolidar_memoria(
+        raiz=tmp_path,
+        ejecutor="agy",
+        dry_run=False,
+        ejecutar=fake_run,
+        verificar_fn=lambda _r: (True, []),
+        agy_bin="agy.exe",
+    )
+    assert res1["ok"] is True
+    assert res1["lecciones_skillopt"]["importadas"] == 2
+    cargadas = lec.cargar_lecciones(registro)
+    assert len(cargadas) == 2
+    assert all(item["estado"] == "pendiente" for item in cargadas)
+    assert all(item["revisor"] is None for item in cargadas)
+    assert skill_md.read_text(encoding="utf-8") == "# Skill intacto\n"
+
+    res2 = mc.consolidar_memoria(
+        raiz=tmp_path,
+        ejecutor="agy",
+        dry_run=False,
+        ejecutar=fake_run,
+        verificar_fn=lambda _r: (True, []),
+        agy_bin="agy.exe",
+    )
+    assert res2["ok"] is True
+    assert res2["lecciones_skillopt"]["importadas"] == 0
+    assert res2["lecciones_skillopt"]["omitidas_duplicadas"] == 2
+    assert len(lec.cargar_lecciones(registro)) == 2
+
+
+def test_consolidar_memoria_no_escribe_lecciones_si_memoria_check_falla(tmp_path):
+    registro, _skill_md = _preparar_repo_memoria_falso(tmp_path)
+    estados = iter([(True, []), (False, ["fallo memoria_check"])])
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "git":
+            return _proc(0, "")
+        return _proc(0, "ok")
+
+    res = mc.consolidar_memoria(
+        raiz=tmp_path,
+        ejecutor="agy",
+        dry_run=False,
+        ejecutar=fake_run,
+        verificar_fn=lambda _r: next(estados),
+        agy_bin="agy.exe",
+    )
+
+    assert res["ok"] is False
+    assert res["lecciones_skillopt"] == {"omitida": True, "motivo": "consolidacion_no_ok"}
+    assert not registro.exists()
+
+
+def test_cli_dry_run_imprime_resumen_lecciones_skillopt(tmp_path, monkeypatch, capsys):
+    _preparar_repo_memoria_falso(tmp_path)
+    monkeypatch.setattr(mc, "verificar_memoria", lambda _r: (True, []))
+    monkeypatch.setattr(mc.subprocess, "run", lambda *a, **kw: _proc(0, ""))
+
+    rc = mc.main(["--dry-run", "--resumen", "Cli resumen", "--raiz", str(tmp_path)])
+    salida = capsys.readouterr().out
+    assert rc == 0
+    assert "SkillOpt lecciones (dry-run): nuevas_detectadas=2 | duplicadas=0 | total_actual=0 (sin escribir)" in salida
