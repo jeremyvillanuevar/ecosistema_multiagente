@@ -41,6 +41,11 @@ no se envia al modelo. Los despachos anteriores al primer cierre S2.x viven en l
 <!-- lecciones claves=02a053b9771a,1e330ead7a15,5ad6286d996a,9567dcbde92b,abaf85b1f7e5,be46c1a1ee27 -->
 _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto de las corridas; no esta verificada: revisala antes de confiar en ella._ En estas corridas se evidenció un patrón de fallos en comandos de PowerShell (rutas con barras invertidas, expresiones de búsqueda y operaciones de git) que obligaron a reintentar varias veces hasta completar los entregables. La causa probable fue el escapado y la sintaxis de las consultas, no el razonamiento del agente. Además, una corrida con rol no registrado terminó en error por límite de créditos: se solicitaron más tokens de los disponibles. Las demás finalizaron con envío verificado tras los reintentos.
 
+<a id="f1-us0"></a>
+## F1 · US0 — Evidencia declarativa vs verificada en la procedencia de modelos
+
+- 2026-12-19 (Lima) · programador · @preset/ejecutor-cohere-fp8 · cierre de F1/US0: `src/core/procedencia_reporte.py` (CLI `--json`/`--check`, por rol, solo lectura, con redacción) separa evidencia declarativa (`origen=forzado`, tautológica) de verificada (`run_result`/`agent_event`); campo aditivo `Procedencia.evidencia` + `gate_modelos.clasificar_evidencia`; `salud.leer_procedencia` y su salida separan las tres clases. Medido: 4598 registros → 145 verificados / 4255 declarativos / 198 sin evidencia; `despachador` 315 registros y 0 verificados. pytest 1105 passed (4 fallos preexistentes de `test_delegacion` por el lock del propio despacho), ruff limpio, `audit_secrets` sin secretos. Detalle: `docs/bitacora_cline/40_f1_us0_procedencia_declarativa_vs_verificada.md`
+
 <a id="s2-11"></a>
 ## S2.11 Reanudación y aislamiento del hijo
 
@@ -183,6 +188,8 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 - 2026-12-19 16:15 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.027374 · tokens no registrados · no registrado <!-- clave=c9fba5dc6ed91a5a06af3433652835a4c45e7f66ccd037929ac9a7f1cdb5796c costo=0.027374420 -->
 - 2026-12-19 16:31 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.019348 · tokens 3784875/15368 · [omitido: contenido genealogico] <!-- clave=b991b390b251828e8f4d7f5f3712746f9da810d551b321704631412b5bff0fbc costo=0.019347745 -->
 - 2026-12-19 16:39 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.002112 · tokens 193978/2171 · Mensaje ya sin BOM (bytes `83,50,46` = `S2.`). HEAD es 98aef75 con el BOM en el asunto; hago amend. <!-- clave=ed438db0a614ff5fe316beb11eb211544abeecc27dddf9717a4e926c047b4a9c costo=0.002111860 -->
+- 2026-12-19 17:05 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.015136 · tokens 1982437/10565 · [omitido: contenido genealogico] <!-- clave=57a041b486a2397ad8247d353476cd9058a201858647650e9e95ac7f88cdee3d costo=0.015135985 -->
+- 2026-12-19 18:11 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.007257 · tokens 1329768/2797 · no registrado <!-- clave=2f9d7de4b35798183e5d6c2c6f95ae220ea0c7b9197895c889732acd3a99c249 costo=0.007256580 -->
 
 <a id="s2-43"></a>
 ## S2.43 FASE 0 de autogestión y autodiagnóstico: verificador de salud unificado

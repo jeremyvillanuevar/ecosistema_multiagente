@@ -234,3 +234,120 @@ def test_s220_procedencia_desde_run_result_guarda_el_origen():
     assert (proc.ok, proc.veredicto, proc.origen) == (True, "MATCH", "run_result")
     # El veredicto por defecto sigue siendo el de las salidas antiguas.
     assert verificar_procedencia_evento("consulta-genealogia", None).origen == "agent_event"
+
+
+# --- F1/US0: clase de evidencia (declarativa vs verificada) en `Procedencia` ---
+
+
+def test_f1_la_verificacion_tautologica_es_evidencia_declarativa():
+    """La via `verificar_procedencia` compara el declarado con lo que el propio despachador pidio:
+    su MATCH no prueba nada, asi que la evidencia debe ser `declarativa`."""
+    from src.core.gate_modelos import (
+        EVIDENCIA_DECLARATIVA,
+        clasificar_evidencia,
+        verificar_procedencia,
+    )
+
+    proc = verificar_procedencia("consulta-genealogia", "deepseek/deepseek-v4.1-flash")
+
+    assert (proc.veredicto, proc.evidencia) == ("MATCH", EVIDENCIA_DECLARATIVA)
+    assert proc.origen == "forzado"
+    assert clasificar_evidencia(proc.origen, proc.modelo_real) == proc.evidencia
+    # Un MISMATCH por esa misma via tampoco es evidencia verificada: sigue siendo declarativa.
+    desvio = verificar_procedencia("consulta-genealogia", "otro/modelo")
+    assert (desvio.veredicto, desvio.evidencia) == ("MISMATCH", EVIDENCIA_DECLARATIVA)
+
+
+def test_f1_la_evidencia_es_verificada_cuando_el_modelo_lo_informa_cline():
+    from src.core.gate_modelos import EVIDENCIA_VERIFICADA, verificar_procedencia_evento
+
+    actual = verificar_procedencia_evento(
+        "consulta-genealogia",
+        ("deepseek/deepseek-v4.1-flash", "openrouter"),
+        origen="run_result",
+    )
+    antiguo = verificar_procedencia_evento(
+        "consulta-genealogia", ("deepseek/deepseek-v4.1-flash", "openrouter")
+    )
+    desvio = verificar_procedencia_evento(
+        "consulta-genealogia", ("anthropic/claude-haiku-5.5", "openrouter"), origen="run_result"
+    )
+
+    assert (actual.evidencia, actual.veredicto) == (EVIDENCIA_VERIFICADA, "MATCH")
+    assert (antiguo.evidencia, antiguo.veredicto) == (EVIDENCIA_VERIFICADA, "MATCH")
+    # Un MISMATCH desde `run_result` tambien es evidencia verificada (y prueba el desvio).
+    assert (desvio.evidencia, desvio.veredicto) == (EVIDENCIA_VERIFICADA, "MISMATCH")
+
+
+def test_f1_sin_evidencia_en_corte_y_en_evento_sin_modelo():
+    from src.core.gate_modelos import (
+        EVIDENCIA_SIN,
+        EVIDENCIA_VERIFICADA,
+        procedencia_por_corte,
+        verificar_procedencia_evento,
+    )
+
+    corte = procedencia_por_corte("consulta-genealogia")
+    sin_modelo = verificar_procedencia_evento("consulta-genealogia", None, origen="run_result")
+    sin_provider = verificar_procedencia_evento(
+        "consulta-genealogia", ("deepseek/deepseek-v4.1-flash", None), origen="agent_event"
+    )
+
+    assert (corte.evidencia, corte.veredicto) == (EVIDENCIA_SIN, "no_verificado_por_corte")
+    assert (sin_modelo.evidencia, sin_modelo.veredicto) == (EVIDENCIA_SIN, "UNKNOWN")
+    # Con id de modelo pero sin provider la fuente SI es verificada (lo informo Cline); lo que no
+    # concluye es la comparacion: el veredicto queda UNKNOWN.
+    assert (sin_provider.evidencia, sin_provider.veredicto) == (EVIDENCIA_VERIFICADA, "UNKNOWN")
+
+
+def test_f1_la_evidencia_se_persiste_y_el_campo_es_aditivo(tmp_path):
+    from src.core.gate_modelos import Procedencia, verificar_procedencia_evento
+
+    destino = registrar_procedencia(
+        verificar_procedencia_evento(
+            "consulta-genealogia",
+            ("deepseek/deepseek-v4.1-flash", "openrouter"),
+            origen="run_result",
+        ),
+        tmp_path / "prov.jsonl",
+    )
+    registro = json.loads(destino.read_text(encoding="utf-8").strip().splitlines()[0])
+
+    assert (registro["origen"], registro["evidencia"]) == ("run_result", "verificada")
+
+    # La construccion anterior (sin `evidencia`) sigue siendo valida: el campo es aditivo.
+    heredada = Procedencia(
+        rol="x",
+        modelo_declarado="m",
+        modelo_real="m",
+        provider_declarado="p",
+        provider_real="p",
+        prioridad="mid",
+        veredicto="MATCH",
+        ok=True,
+        ts="t",
+    )
+    assert heredada.evidencia == "declarativa"
+    assert heredada.origen == "forzado"
+
+
+def test_f1_la_evidencia_se_normaliza_aunque_se_construya_a_mano(tmp_path):
+    """Invariante: `evidencia` SIEMPRE coincide con `clasificar_evidencia(origen, modelo_real)`."""
+    from src.core.gate_modelos import Procedencia, clasificar_evidencia
+
+    for origen, modelo in (("run_result", "m"), ("forzado", "m"), ("corte", ""), ("raro", "m")):
+        proc = Procedencia(
+            rol="x",
+            modelo_declarado="m",
+            modelo_real=modelo,
+            provider_declarado="p",
+            provider_real="p",
+            prioridad="mid",
+            veredicto="MATCH",
+            ok=True,
+            ts="t",
+            origen=origen,
+            evidencia="lo-que-sea",  # se normaliza en __post_init__
+        )
+        assert proc.evidencia == clasificar_evidencia(origen, modelo)
+

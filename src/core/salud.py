@@ -15,7 +15,9 @@ Que agrega:
        allowlist del guardrail) sin pytest; `src/core/test_paridad_roles_modelos.py` sigue siendo
        el candado de regresion de esa paridad.
     3. La evidencia de `logs/`, SOLO LECTURA: `model_provenance.jsonl` (MATCH, MISMATCH, UNKNOWN,
-       no_verificado_por_corte), `alertas_despachos.jsonl` (numero de alertas),
+       no_verificado_por_corte, y la separacion entre evidencia VERIFICADA
+       `origen=run_result`/`agent_event` y DECLARATIVA `origen=forzado`, cuyo MATCH es tautologico),
+       `alertas_despachos.jsonl` (numero de alertas),
        `delegacion_idempotencia.jsonl` (ultimo estado por clave y despachos lanzados sin cierre) y
        los grupos `deleg_*` sin `.cierre.json` cuyo `pid` del `.meta.json` ya esta muerto (muerte
        silenciosa), mas la retencion vencida de esos grupos (`retencion_logs.planificar`, que es
@@ -49,6 +51,12 @@ from pathlib import Path
 from typing import Any
 
 from src.core.consola import habilitar_utf8
+from src.core.gate_modelos import (
+    EVIDENCIA_DECLARATIVA,
+    EVIDENCIA_SIN,
+    EVIDENCIA_VERIFICADA,
+    clasificar_evidencia,
+)
 from src.core.retencion_logs import planificar
 from src.core.tiempo_lima import ahora_lima
 
@@ -363,8 +371,21 @@ def ejecutar_chequeo(
 
 
 def leer_procedencia(directorio: Path | str) -> dict[str, int]:
-    """Conteo por veredicto de `logs/model_provenance.jsonl` (MATCH, MISMATCH, UNKNOWN, corte)."""
+    """Conteo por veredicto y por CLASE DE EVIDENCIA de `logs/model_provenance.jsonl`.
+
+    Ademas del conteo por veredicto (MATCH, MISMATCH, UNKNOWN, corte), separa las clases de
+    evidencia con el MISMO criterio que `gate_modelos.clasificar_evidencia`:
+
+    - `verificada`: `origen="run_result"`/`"agent_event"` con modelo informado; es la unica que
+      dice algo del modelo que corrio.
+    - `declarativa`: `origen="forzado"` (o sin campo `origen`, lineas antiguas); el modelo real lo
+      aporta el propio despachador, asi que un MATCH ahi es tautologico y NO es prueba.
+    - `sin_evidencia`: cortes y origenes no reconocidos (nada que comparar).
+
+    Sin esa separacion, un `MATCH` tautologico se leia como si fuera una verificacion real.
+    """
     conteo = {veredicto: 0 for veredicto in VEREDICTOS_PROCEDENCIA}
+    evidencia = {EVIDENCIA_VERIFICADA: 0, EVIDENCIA_DECLARATIVA: 0, EVIDENCIA_SIN: 0}
     otros = 0
     registros = _leer_jsonl(Path(directorio) / "model_provenance.jsonl")
     for registro in registros:
@@ -373,6 +394,9 @@ def leer_procedencia(directorio: Path | str) -> dict[str, int]:
             conteo[veredicto] += 1
         else:
             otros += 1
+        clase = clasificar_evidencia(registro.get("origen"), registro.get("modelo_real"))
+        evidencia[clase] = evidencia.get(clase, 0) + 1
+    conteo.update(evidencia)
     conteo["otros"] = otros
     conteo["total"] = len(registros)
     return conteo
@@ -622,6 +646,16 @@ def formatear(veredicto: Veredicto, ahora: datetime | None = None) -> str:
     for chequeo in veredicto.chequeos:
         lineas.append(
             f"{chequeo.id:<18} {chequeo.estado:<11} {chequeo.rc:>3}  {chequeo.detalle}"
+        )
+    procedencia = veredicto.metricas.get("procedencia") or {}
+    if procedencia:
+        lineas.append("")
+        lineas.append(
+            "PROCEDENCIA (evidencia): "
+            f"verificada {procedencia.get(EVIDENCIA_VERIFICADA, 0)}"
+            f" · declarativa {procedencia.get(EVIDENCIA_DECLARATIVA, 0)} (MATCH tautologico, no es prueba)"
+            f" · sin_evidencia {procedencia.get(EVIDENCIA_SIN, 0)}"
+            f" · total {procedencia.get('total', 0)}"
         )
     lineas.append("")
     if veredicto.hallazgos:

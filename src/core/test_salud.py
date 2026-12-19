@@ -144,6 +144,48 @@ def test_registros_sin_veredicto_reconocido_se_reportan(logs_limpios: Path) -> N
     assert veredicto.metricas["procedencia"]["otros"] == 2
 
 
+def test_leer_procedencia_separa_declarativa_de_verificada(logs_limpios: Path) -> None:
+    """F1/US0: un MATCH con `origen=forzado` es declarativo (tautologico) y no cuenta como prueba."""
+    _jsonl(
+        logs_limpios / "model_provenance.jsonl",
+        [
+            {"veredicto": "MATCH", "origen": "forzado", "modelo_real": "m"},
+            {"veredicto": "MATCH", "origen": "forzado", "modelo_real": "m"},
+            {"veredicto": "MATCH", "origen": "run_result", "modelo_real": "m"},
+            {"veredicto": "MATCH", "origen": "agent_event", "modelo_real": "m"},
+            {"veredicto": "no_verificado_por_corte", "origen": "corte", "modelo_real": ""},
+            {"veredicto": "MATCH"},  # linea antigua sin `origen`: tambien declarativa
+        ],
+    )
+
+    conteo = salud.leer_procedencia(logs_limpios)
+
+    assert conteo["total"] == 6
+    assert conteo["MATCH"] == 5
+    assert conteo["declarativa"] == 3
+    assert conteo["verificada"] == 2
+    assert conteo["sin_evidencia"] == 1
+
+
+def test_la_salida_legible_y_el_json_muestran_la_separacion_de_evidencia(logs_limpios: Path) -> None:
+    _jsonl(
+        logs_limpios / "model_provenance.jsonl",
+        [
+            {"veredicto": "MATCH", "origen": "forzado", "modelo_real": "m"},
+            {"veredicto": "MATCH", "origen": "run_result", "modelo_real": "m"},
+        ],
+    )
+
+    veredicto = _evaluar(logs_limpios)
+    legible = salud.formatear(veredicto)
+    datos = json.loads(salud.veredicto_json(veredicto))
+
+    assert "PROCEDENCIA (evidencia): verificada 1 · declarativa 1" in legible
+    assert "MATCH tautologico" in legible
+    assert datos["metricas"]["procedencia"]["verificada"] == 1
+    assert datos["metricas"]["procedencia"]["declarativa"] == 1
+
+
 def test_bytes_no_utf8_en_logs_o_config_no_abortan(tmp_path: Path) -> None:
     """Un ledger o un JSON con bytes invalidos degrada el diagnostico; nunca lanza excepcion."""
     logs = tmp_path / "logs"

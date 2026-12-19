@@ -9,6 +9,10 @@ Motivacion (incidente session_1796575531144_tdfnn):
 Este modulo aporta la gobernanza que faltaba:
     1. Verificador fail-closed: compara el modelo DECLARADO por rol vs el modelo REAL.
     2. Log de procedencia (logs/model_provenance.jsonl) para auditar cada spawn.
+    3. Clase de EVIDENCIA en cada registro (`Procedencia.evidencia`): `declarativa` cuando el
+       modelo real lo aporta el propio despachador (un MATCH ahi es tautologico) y `verificada`
+       cuando lo informa Cline (`run_result`/`agent_event`). El reporte que separa ambas vive en
+       `src/core/procedencia_reporte.py` (F1 del roadmap de procedencia de modelos, US0).
 
 Regla: si el rol no esta registrado, o el modelo real no coincide con el declarado,
 se BLOQUEA (fail-closed) y se registra la evidencia. NO hay degradacion silenciosa.
@@ -43,6 +47,18 @@ VEREDICTO_UNKNOWN = "UNKNOWN"  # Cline no registro el modelo en ningun agent_eve
 VEREDICTO_NO_VERIFICADO_POR_CORTE = "no_verificado_por_corte"
 ORIGEN_CORTE = "corte"
 
+# De donde sale el modelo con el que se compara el declarado (`Procedencia.origen`).
+ORIGEN_FORZADO = "forzado"  # lo que el despachador PIDIO (verificar_procedencia: tautologico)
+ORIGEN_RUN_RESULT = "run_result"  # lo que cline-cli informo al cerrar (forma actual)
+ORIGEN_AGENT_EVENT = "agent_event"  # lo que Cline registro en su salida (forma antigua)
+ORIGEN_DESCONOCIDO = "desconocido"  # el cierre no encontro ninguna fuente
+ORIGENES_VERIFICADOS = (ORIGEN_RUN_RESULT, ORIGEN_AGENT_EVENT)
+
+# Clase de evidencia de un registro de procedencia (campo aditivo `Procedencia.evidencia`).
+EVIDENCIA_DECLARATIVA = "declarativa"  # el modelo lo aporta el propio despachador: un MATCH es tautologico
+EVIDENCIA_VERIFICADA = "verificada"  # el modelo lo informa Cline: el MATCH dice algo
+EVIDENCIA_SIN = "sin_evidencia"  # ni declarativa ni verificada (corte u origen no reconocido)
+
 
 class ModeloNoAutorizadoError(RuntimeError):
     """Se lanza cuando un agente intenta correr con un modelo no declarado (fail-closed)."""
@@ -61,7 +77,46 @@ class Procedencia:
     veredicto: str
     ok: bool
     ts: str
-    origen: str = "forzado"  # "forzado" (lo que el despachador pidio) | "agent_event" (lo que Cline registro)
+    origen: str = ORIGEN_FORZADO  # "forzado" (lo que el despachador pidio) | "agent_event" (lo que Cline registro)
+    # Clase de evidencia (aditivo, F1/US0): `declarativa` si el modelo lo aporta el propio
+    # despachador (un MATCH ahi es tautologico), `verificada` si lo informa Cline
+    # (`run_result`/`agent_event`) y `sin_evidencia` en cortes u origenes no reconocidos.
+    # El valor por defecto conserva la construccion posicional/nombrada anterior.
+    evidencia: str = EVIDENCIA_DECLARATIVA
+
+    def __post_init__(self) -> None:
+        """Normaliza `evidencia` desde `origen`/`modelo_real`: la clase NUNCA queda incoherente.
+
+        El campo es aditivo (tiene default), pero su valor siempre coincide con
+        `clasificar_evidencia`, aunque alguien construya el registro a mano con otro `origen`.
+        `Procedencia` es `frozen`: se fija con `object.__setattr__`.
+        """
+        object.__setattr__(self, "evidencia", clasificar_evidencia(self.origen, self.modelo_real))
+
+
+def clasificar_evidencia(origen: str | None, modelo_real: str | None = "") -> str:
+    """Clase de evidencia de un registro de procedencia, a partir de su `origen` y su modelo real.
+
+    Es el criterio UNICO (lo usan `Procedencia`, `src/core/procedencia_reporte.py` y
+    `salud.leer_procedencia`). La clase dice DE DONDE sale el modelo; el `veredicto` del registro
+    dice si la comparacion concluyo (un `UNKNOWN` desde `run_result` sigue siendo evidencia
+    verificada, solo que no concluyente):
+
+    - `run_result` / `agent_event` CON modelo informado => `verificada`: el modelo lo aporta
+      Cline, asi que un MATCH dice algo del modelo que corrio.
+    - `run_result` / `agent_event` SIN modelo => `sin_evidencia` (no hay nada que comparar).
+    - `forzado` (o sin campo `origen`: lineas antiguas) => `declarativa`: el modelo real es el
+      que el propio despachador pidio, asi que el MATCH es tautologico.
+    - `corte`, `desconocido` o cualquier otro valor => `sin_evidencia` (fail-closed: no se
+      asume prueba donde no la hay).
+    """
+    etiqueta = str(origen or "").strip()
+    if etiqueta in ORIGENES_VERIFICADOS:
+        return EVIDENCIA_VERIFICADA if str(modelo_real or "").strip() else EVIDENCIA_SIN
+    if etiqueta in ("", ORIGEN_FORZADO):
+        return EVIDENCIA_DECLARATIVA
+    return EVIDENCIA_SIN
+
 
 
 def cargar_registro() -> dict:
@@ -195,6 +250,11 @@ def verificar_procedencia(rol: str, modelo_real: str, provider_real: str | None 
 
     Fail-closed por diseno: un rol desconocido se marca como no autorizado (ok=False),
     igual que un mismatch. Nunca degrada en silencio a un modelo por defecto.
+
+    Ojo (F1/US0): el `modelo_real` de esta via lo aporta el propio despachador (es lo que
+    PIDIO), asi que su evidencia es `declarativa` y un MATCH aqui es TAUTOLOGICO: no prueba que
+    Cline usara ese modelo. Para la evidencia que si prueba algo, ver
+    `verificar_procedencia_evento` (origen `run_result`/`agent_event`).
     """
     declarado = modelo_declarado(rol)
     if declarado is None:
@@ -215,6 +275,7 @@ def verificar_procedencia(rol: str, modelo_real: str, provider_real: str | None 
         veredicto=veredicto,
         ok=ok,
         ts=datetime.now(UTC).isoformat(),
+        origen=ORIGEN_FORZADO,
     )
 
 
