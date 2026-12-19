@@ -28,6 +28,7 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Memoria persistente en archivos Markdown versionados en git (Modo Nexo F1).
     - Hook `PreToolUse` fail-closed (`barrera_comandos.py`) + compuerta CI/push.
     - Perímetro validado de repositorio (un salto, centavos); no habilitar autonomía externa tipo xQc sin cerrar `ROBUSTEZ-XQC-1..5` (ADR-005).
+    - Verificador unificado de salud bajo demanda y solo lectura (`src/core/salud.py`, `critico` solo gobernanza, evidencia de `logs/` como `degradado`; sin enganchar a CI hasta limpiar deuda histórica, ADR-006).
   - `[RECHAZADA]` — Opciones descartadas (no reproponer sin evidencia nueva):
     - `deepseek-v4.1-flash` y `claude-haiku-5.5` como reemplazo F3 de roles.
     - Restaurar `ejecutor_bionic.py` o revivir `asistente-escritorio`.
@@ -43,6 +44,7 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - No reformular tareas para esquivar la idempotencia (degrada el ruteo a fallback); esperar 90 s o usar `--force`.
     - Lanzar comandos de despacho con `Start-Process` y leer su salida para evitar el corte de 30 s del shell.
     - Las reglas obligatorias de sesión raíz (cierre de memoria, ejecución en serie, `--espera 18`, reintento sin fallback, hora Lima y ledgers reales) viven explícitas en `.clinerules` (`COR-008`).
+    - Regenerar `INDICE.md` con `gen_indice_docs` después de `git add` de archivos `.md` nuevos y verificar `--check` antes del commit (`COR-009`).
     - Promover a skill/regla permanente las correcciones recurrentes (2+ ocurrencias).
 
 ## (c) Archivo histórico

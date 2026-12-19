@@ -44,6 +44,11 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Decisión:** mantener el ecosistema operando dentro de su perímetro validado (tareas de repositorio, un solo salto y presupuesto de centavos) y **no** habilitar autonomía abierta con efectos externos irreversibles (clase de tarea tipo xQc) hasta cerrar los 5 mínimos `ROBUSTEZ-XQC-1..5` registrados en `BACKLOG.md` (compuerta por acción, sandbox y política de egreso, idempotencia de efectos externos, supervisor con resume y verificación de modelo previa en vez de post-hoc).
 - **Motivo:** la evaluación de robustez del 17-dic-2026 dio veredicto **NO ROBUSTO** para autonomía tipo xQc y **robusto** en su perímetro real, documentando además 4 brechas no priorizadas (`B3`, `B6`, `B8`, `B9`) en `BACKLOG.md`.
 
+### [ADR] ADR-006 · Verificador unificado de salud bajo demanda y solo lectura (FASE 0, 19-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** centralizar el diagnóstico del ecosistema en `src/core/salud.py` (`evaluar()`, CLI `python -m src.core.salud` con `--json` y `--check`), ejecutado bajo demanda (sin daemon ni red) y en modo **solo lectura** (no repara, no purga ni sella). Reutiliza los chequeos existentes como subproceso (`sys.executable -m ...`: `memoria_check`, `gen_indice_docs`, `candado_ssot`, `gen_registro_roles`, `audit_secrets`) más paridad nativa del SSOT sin `pytest`, e inspecciona los ledgers de `logs/` degradando ante bytes no UTF-8 (`errors="replace"`). Regla de severidad: `critico` solo ante fallos de gobernanza (`candado_ssot`, `paridad_modelos`, `secretos`); el resto de chequeos y toda evidencia histórica en `logs/` clasifican como `degradado`.
+- **Motivo:** reemplaza el health check manual disperso (`HEALTH-1`, FASE 0 de `ROBUSTEZ-XQC-4/5`). Aún no se engancha `--check` como compuerta bloqueante de CI/push hasta limpiar la evidencia histórica degradante del repositorio.
+
 ---
 
 ## Opciones rechazadas (`[RECHAZADA]`)
@@ -91,6 +96,9 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [CORRECCION] COR-008 · Reglas obligatorias de la sesión raíz deben vivir en .clinerules
 - **Corrección:** aprendizaje de la prueba en vivo del 17-dic-2026: poner una regla solo en `.cline/rules/*.md` no garantiza que el despachador raíz la ejecute. Toda obligación de cierre (como consolidar memoria con `memoria_consolidador`), concurrencia en serie, espera acotada (`--espera 18`), reintento sin fallback (`--agent`), zona horaria `America/Lima (UTC-5)` y ruta real de ledgers (`logs/delegacion_idempotencia.jsonl`) de la sesión raíz debe estar explícita en `.clinerules`.
+
+### [CORRECCION] COR-009 · Regenerar `INDICE.md` con `gen_indice_docs` después de `git add`
+- **Corrección:** `python -m src.core.gen_indice_docs` indexa únicamente archivos `.md` rastreados (`git ls-files`) y `INDICE.md` nunca se edita a mano. Al añadir un `.md` nuevo (como una bitácora), hacer `git add` del archivo primero, ejecutar `gen_indice_docs`, agregar `INDICE.md` y confirmar `gen_indice_docs --check` en verde antes del commit.
 
 ## Criterio de promoción de correcciones a skill
 Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:
