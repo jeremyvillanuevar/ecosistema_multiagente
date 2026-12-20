@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 94 documentos con ficha, 31 excluidos de la ficha.
+Total: 95 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -37,6 +37,7 @@ Total: 94 documentos con ficha, 31 excluidos de la ficha.
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_BUZON_ORDENES.md](shared/RUNBOOK_BUZON_ORDENES.md) | Runbook: buzon residente de ordenes (Telegram y consola) | Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico. |
 | [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
+| [shared/RUNBOOK_MODELO_SESION_RAIZ.md](shared/RUNBOOK_MODELO_SESION_RAIZ.md) | Modelo de la sesion raiz de Cline Desktop (preset fp8) | Como dejar la sesion raiz de Cline Desktop en @preset/ejecutor-cohere-fp8: donde vive el modelo, los pasos de la UI, la via sancionada que lo fuerza y como verificarlo sin tocar ~/.cline. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
 | [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
 | [shared/RUNBOOK_SKILLOPT.md](shared/RUNBOOK_SKILLOPT.md) | Runbook SkillOpt y juez agy seleccionable | Como importar y revisar lecciones, generar propuestas de SKILL.md evaluadas en clones, aplicarlas con aprobacion humana y usar el juez agy con calibracion Haiku. |

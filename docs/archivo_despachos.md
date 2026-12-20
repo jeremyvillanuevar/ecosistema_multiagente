@@ -194,6 +194,7 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 - 2026-12-19 20:31 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.039418 · tokens 6876233/33346 · no registrado <!-- clave=3f777878d2864f5eadb529a28fe4c5519b45ec8e88a2562aa68a24e56b3f0648 costo=0.039417615 -->
 - 2026-12-19 20:40 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.005336 · tokens 764372/2515 · This request requires more credits, or fewer max_tokens. You requested up to 131072 tokens, but can only afford 101686. To increase, visit https://openrouter.ai/workspaces/default/keys/*** and adjust… <!-- clave=5e7c82ca1b309b009e6cc2a6dec02b3d07769f5d3b9ef539229c15c81cc9524d costo=0.005335980 -->
 - 2026-12-19 21:14 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.012391 · tokens 1976980/14018 · [omitido: contenido genealogico] <!-- clave=7fa73a4ca6e6d3a0cb4a2a2942d126d1b27817957448c38e7c9e2b47230896c8 costo=0.012391190 -->
+- 2026-12-20 09:54 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.009220 · tokens 1050603/11456 · Now cleanup temp artifacts and run the verification gates. <!-- clave=04245d82b76ca0c0de9befa39843dd9d5025b0d28cb7b40dbb50a2c97014303e costo=0.009219695 -->
 
 <a id="s2-43"></a>
 ## S2.43 FASE 0 de autogestión y autodiagnóstico: verificador de salud unificado
