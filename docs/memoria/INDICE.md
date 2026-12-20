@@ -29,6 +29,7 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Hook `PreToolUse` fail-closed (`barrera_comandos.py`) + compuerta CI/push.
     - Perímetro validado de repositorio (un salto, centavos); no habilitar autonomía externa tipo xQc sin cerrar `ROBUSTEZ-XQC-1..5` (ADR-005).
     - Verificador unificado de salud bajo demanda y solo lectura (`src/core/salud.py`, `critico` solo gobernanza, evidencia de `logs/` como `degradado`; sin enganchar a CI hasta limpiar deuda histórica, ADR-006).
+    - Procedencia de modelos separa evidencia `verificada` (`run_result`/`agent_event`) de `declarativa` (`origen=forzado`, tautológica) y `sin_evidencia` vía `gate_modelos.clasificar_evidencia` y `procedencia_reporte.py` (sin cablear `--check` a CI mientras existan 6 roles históricos sin verificación, ADR-007).
   - `[RECHAZADA]` — Opciones descartadas (no reproponer sin evidencia nueva):
     - `deepseek-v4.1-flash` y `claude-haiku-5.5` como reemplazo F3 de roles.
     - Restaurar `ejecutor_bionic.py` o revivir `asistente-escritorio`.
@@ -45,6 +46,7 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Lanzar comandos de despacho con `Start-Process` y leer su salida para evitar el corte de 30 s del shell.
     - Las reglas obligatorias de sesión raíz (cierre de memoria, ejecución en serie, `--espera 18`, reintento sin fallback, hora Lima y ledgers reales) viven explícitas en `.clinerules` (`COR-008`).
     - Regenerar `INDICE.md` con `gen_indice_docs` después de `git add` de archivos `.md` nuevos y verificar `--check` antes del commit (`COR-009`).
+    - Acotar encargos de `programador` con margen bajo el tope de 120 iteraciones; si muere sin `done` no hace commit ni escribe en `docs/archivo_despachos.md`, auditar `git status`, `archivo_despachos.md` y `salud` antes de cerrar (`COR-010`).
     - Promover a skill/regla permanente las correcciones recurrentes (2+ ocurrencias).
 
 ## (c) Archivo histórico

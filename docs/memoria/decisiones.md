@@ -49,6 +49,11 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Decisión:** centralizar el diagnóstico del ecosistema en `src/core/salud.py` (`evaluar()`, CLI `python -m src.core.salud` con `--json` y `--check`), ejecutado bajo demanda (sin daemon ni red) y en modo **solo lectura** (no repara, no purga ni sella). Reutiliza los chequeos existentes como subproceso (`sys.executable -m ...`: `memoria_check`, `gen_indice_docs`, `candado_ssot`, `gen_registro_roles`, `audit_secrets`) más paridad nativa del SSOT sin `pytest`, e inspecciona los ledgers de `logs/` degradando ante bytes no UTF-8 (`errors="replace"`). Regla de severidad: `critico` solo ante fallos de gobernanza (`candado_ssot`, `paridad_modelos`, `secretos`); el resto de chequeos y toda evidencia histórica en `logs/` clasifican como `degradado`.
 - **Motivo:** reemplaza el health check manual disperso (`HEALTH-1`, FASE 0 de `ROBUSTEZ-XQC-4/5`). Aún no se engancha `--check` como compuerta bloqueante de CI/push hasta limpiar la evidencia histórica degradante del repositorio.
 
+### [ADR] ADR-007 · Evidencia declarativa vs verificada en procedencia de modelos (F1 US0, 19-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** usar `gate_modelos.clasificar_evidencia(origen, modelo_real)` como criterio único compartido entre `Procedencia.evidencia` (campo aditivo normalizado en `__post_init__`), `src/core/procedencia_reporte.py` (CLI `--json`/`--check`, por rol, solo lectura y con redacción) y `src/core/salud.py` (`leer_procedencia`). Regla fail-closed: `origen=forzado` (o líneas antiguas sin `origen`) clasifica como `declarativa` (un `MATCH` ahí es tautológico y no prueba el modelo cobrado); `run_result`/`agent_event` con modelo informado clasifica como `verificada`; cualquier otro caso (`corte`, `desconocido`, sin modelo) clasifica como `sin_evidencia`. No cablear `procedencia_reporte --check` en CI ni en `salud.CHEQUEOS` mientras existan los 6 roles históricos sin evidencia verificada (`rol-genealogia`, `despachador`, `rol-aula`, `rol-admin`, `rol-arquitecto`, `rol-investigador`).
+- **Motivo:** en la medición real de `logs/model_provenance.jsonl` (4598 registros), 4253 `MATCH` eran declarativos/tautológicos (incluido `despachador` con 315 registros y 0 verificados) frente a solo 133 `MATCH` verificados. Tratar `origen=forzado` como prueba ocultaba el hueco real de verificación del modelo usado (F1).
+
 ---
 
 ## Opciones rechazadas (`[RECHAZADA]`)
@@ -99,6 +104,9 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [CORRECCION] COR-009 · Regenerar `INDICE.md` con `gen_indice_docs` después de `git add`
 - **Corrección:** `python -m src.core.gen_indice_docs` indexa únicamente archivos `.md` rastreados (`git ls-files`) y `INDICE.md` nunca se edita a mano. Al añadir un `.md` nuevo (como una bitácora), hacer `git add` del archivo primero, ejecutar `gen_indice_docs`, agregar `INDICE.md` y confirmar `gen_indice_docs --check` en verde antes del commit.
+
+### [CORRECCION] COR-010 · Acotar encargos de `programador` bajo el tope de 120 iteraciones y auditar cierre si muere sin `done`
+- **Corrección:** aprendizaje operativo de F1/US0 (19-dic-2026, despacho `programador` `4b577a676e4a`): si un hijo agota el tope de 120 iteraciones, muere sin evento `done`, sin hacer commit y sin registrar línea automática en `docs/archivo_despachos.md`. Dividir encargos extensos (implementación, QA y cierre documental) en pasos acotados con margen bajo el tope y, ante cualquier corte sin `done`, verificar `git status`, `docs/archivo_despachos.md` y `python -m src.core.salud` antes de relanzar o cerrar la entrega.
 
 ## Criterio de promoción de correcciones a skill
 Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:
