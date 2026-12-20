@@ -190,6 +190,7 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 - 2026-12-19 16:39 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.002112 · tokens 193978/2171 · Mensaje ya sin BOM (bytes `83,50,46` = `S2.`). HEAD es 98aef75 con el BOM en el asunto; hago amend. <!-- clave=ed438db0a614ff5fe316beb11eb211544abeecc27dddf9717a4e926c047b4a9c costo=0.002111860 -->
 - 2026-12-19 17:05 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.015136 · tokens 1982437/10565 · [omitido: contenido genealogico] <!-- clave=57a041b486a2397ad8247d353476cd9058a201858647650e9e95ac7f88cdee3d costo=0.015135985 -->
 - 2026-12-19 18:11 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.007257 · tokens 1329768/2797 · no registrado <!-- clave=2f9d7de4b35798183e5d6c2c6f95ae220ea0c7b9197895c889732acd3a99c249 costo=0.007256580 -->
+- 2026-12-19 20:14 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.024896 · tokens 5055014/17028 · [omitido: contenido genealogico] <!-- clave=9a3df10abbe9234ae96b0e699cc5341377d563e9799dbcfaef3f6f5b7bcfd699 costo=0.024896130 -->
 
 <a id="s2-43"></a>
 ## S2.43 FASE 0 de autogestión y autodiagnóstico: verificador de salud unificado
@@ -202,8 +203,6 @@ Cierre sin despachos de código: la compuerta del paso 0 midió que el payload d
 implementó el hook de captura ni `src/core/procedencia_sesion.py` (habría sido evidencia
 fabricada) y F2 se salta a F3. Evidencia y decisión en
 `docs/bitacora_cline/41_f2_procedencia_sesion.md`.
-
 Nota de contabilidad: este cierre **no** fija `version_vigente` en
 `src/core/config_archivo_despachos.json` (sigue en `S2.42`); el desfase está registrado como
 `F2-H2` en `BACKLOG.md`.
-
