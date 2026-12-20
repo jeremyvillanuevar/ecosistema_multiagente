@@ -1,7 +1,7 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-17
+fecha: 2026-12-20
 tema: Registro de decisiones ADR, rechazadas y correcciones
 resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CORRECCION], incluyendo criterio de promocion a skill.
 ---
@@ -54,6 +54,11 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Decisión:** usar `gate_modelos.clasificar_evidencia(origen, modelo_real)` como criterio único compartido entre `Procedencia.evidencia` (campo aditivo normalizado en `__post_init__`), `src/core/procedencia_reporte.py` (CLI `--json`/`--check`, por rol, solo lectura y con redacción) y `src/core/salud.py` (`leer_procedencia`). Regla fail-closed: `origen=forzado` (o líneas antiguas sin `origen`) clasifica como `declarativa` (un `MATCH` ahí es tautológico y no prueba el modelo cobrado); `run_result`/`agent_event` con modelo informado clasifica como `verificada`; cualquier otro caso (`corte`, `desconocido`, sin modelo) clasifica como `sin_evidencia`. No cablear `procedencia_reporte --check` en CI ni en `salud.CHEQUEOS` mientras existan los 6 roles históricos sin evidencia verificada (`rol-genealogia`, `despachador`, `rol-aula`, `rol-admin`, `rol-arquitecto`, `rol-investigador`).
 - **Motivo:** en la medición real de `logs/model_provenance.jsonl` (4598 registros), 4253 `MATCH` eran declarativos/tautológicos (incluido `despachador` con 315 registros y 0 verificados) frente a solo 133 `MATCH` verificados. Tratar `origen=forzado` como prueba ocultaba el hueco real de verificación del modelo usado (F1).
 
+### [ADR] ADR-008 · Resolución externa, opt-in y fail-closed de modelos en OpenRouter (F3, 20-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** resolver el modelo real detrás de un alias `@preset/<slug>` mediante `src/core/procedencia_openrouter.py` (`ClienteOpenRouter` inyectable, solo lectura, biblioteca estándar `urllib`, pruebas sin red) y exponerlo en `procedencia_reporte` únicamente de forma **opt-in** (`--modelo-real`). Separar explícitamente dos alcances que no deben confundirse: `configurado` (`GET /api/v1/presets/<slug>`, sin gasto de tokens) y `servido` (`GET /api/v1/generation?id=<id>`, consistencia eventual ~12 s tras un 404 inicial). Regla fail-closed: cualquier error HTTP/red/`HTTPException`, JSON inválido, campo `model` ausente, slug con `/` o `..` (path traversal) o falta de llave devuelve `verificado=False` (`sin_evidencia`). Leer la llave solo por `llaves_proposito.leer_llave` y redactar toda salida textual y JSON. Mantener `src/core/salud.py` sin llamadas de red y **no** escribir en `logs/model_provenance.jsonl` hasta agregar un `origen` dedicado en `gate_modelos.clasificar_evidencia`.
+- **Motivo y evidencia medida:** compuerta positiva medida en vivo contra OpenRouter (`docs/bitacora_cline/42_f3_procedencia_openrouter.md`, costo US$0.00000171 por 1 token). El alias `@preset/ejecutor-cohere-fp8` resuelve a `deepseek/deepseek-v4.1-flash-1017` en `/presets` y `deepseek/deepseek-v4.1-flash-20261017` en `/generation`, con proveedor solo `Cohere`, cuantización `fp8` y `allow_fallbacks: false`. Nota técnica: las dos fuentes usan sufijos de fecha distintos, por lo que cualquier comparación futura requiere normalizar el sufijo para evitar `MISMATCH` falsos.
+
 ---
 
 ## Opciones rechazadas (`[RECHAZADA]`)
@@ -73,6 +78,10 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [RECHAZADA] REC-005 · Servicios de memoria en la nube (`Mem0`, `Zep`, `Letta`, `supermemory`, `Basic Memory Cloud`)
 - **Por qué se rechazó:** reevaluación explícita del 17-dic-2026. Se descartan por **costo recurrente**, **falta de auditabilidad local en git** y **lock-in** con proveedor externo (no por privacidad de genealogía).
+
+### [RECHAZADA] REC-006 · Verificar el modelo de la sesión de escritorio mediante el hook `PreToolUse` (F2, 19-dic-2026)
+- **Por qué se rechazó:** en la compuerta del paso 0 de F2 (`docs/bitacora_cline/41_f2_procedencia_sesion.md`), el volcado de claves del payload real de `.cline/hooks/PreToolUse.py` (`hookName = "tool_call"`) confirmó ausencia total de `model` y `provider` (`rutas_modelo: []`). Implementar `procedencia_sesion.py` o un hook sobre `PreToolUse` fabricaría evidencia declarativa/tautológica.
+- **Regla:** no volver a proponer captura de modelo por `PreToolUse` salvo que cambie el contrato de Cline o se mida en otro `hookName` distinto que sí transporte el modelo real.
 
 ---
 
@@ -107,6 +116,9 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [CORRECCION] COR-010 · Acotar encargos de `programador` bajo el tope de 120 iteraciones y auditar cierre si muere sin `done`
 - **Corrección:** aprendizaje operativo de F1/US0 (19-dic-2026, despacho `programador` `4b577a676e4a`): si un hijo agota el tope de 120 iteraciones, muere sin evento `done`, sin hacer commit y sin registrar línea automática en `docs/archivo_despachos.md`. Dividir encargos extensos (implementación, QA y cierre documental) en pasos acotados con margen bajo el tope y, ante cualquier corte sin `done`, verificar `git status`, `docs/archivo_despachos.md` y `python -m src.core.salud` antes de relanzar o cerrar la entrega.
+
+### [CORRECCION] COR-011 · Commitear el delta de contabilidad post-despacho antes del push y añadir archivos siempre por nombre
+- **Corrección:** patrón medido en F2 (19-dic-2026) y reconfirmado en F3 (20-dic-2026, `F2-H5` en `BACKLOG.md`): el cierre automático de un despacho actualiza `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md` **después** del commit del hijo, provocando que `scripts/push_semana2.ps1` aborte por cambios rastreados sin commit. Mientras `F2-H5` siga abierto, revisar `git status`, commitear explícitamente esa contabilidad antes de ejecutar el push y añadir siempre archivos **por nombre** verificando `git diff --cached --name-only` (nunca `git add -A`, para no arrastrar sidecars locales sin rastrear).
 
 ## Criterio de promoción de correcciones a skill
 Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:

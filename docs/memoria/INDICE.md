@@ -1,7 +1,7 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-17
+fecha: 2026-12-20
 tema: Indice de memoria persistente del proyecto
 resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jeremy, memoria del proyecto (ADR, rechazadas, correcciones) y archivo historico.
 ---
@@ -30,12 +30,14 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Perímetro validado de repositorio (un salto, centavos); no habilitar autonomía externa tipo xQc sin cerrar `ROBUSTEZ-XQC-1..5` (ADR-005).
     - Verificador unificado de salud bajo demanda y solo lectura (`src/core/salud.py`, `critico` solo gobernanza, evidencia de `logs/` como `degradado`; sin enganchar a CI hasta limpiar deuda histórica, ADR-006).
     - Procedencia de modelos separa evidencia `verificada` (`run_result`/`agent_event`) de `declarativa` (`origen=forzado`, tautológica) y `sin_evidencia` vía `gate_modelos.clasificar_evidencia` y `procedencia_reporte.py` (sin cablear `--check` a CI mientras existan 6 roles históricos sin verificación, ADR-007).
+    - Resolución externa, opt-in y fail-closed de modelos vía OpenRouter (`src/core/procedencia_openrouter.py`, separando `configurado` de `servido`; `@preset/ejecutor-cohere-fp8` resuelve a `deepseek/deepseek-v4.1-flash-1017`, solo `Cohere`, `fp8`; sin red en `salud.py` y sin escribir al ledger hasta añadir `origen` en `gate_modelos`, ADR-008).
   - `[RECHAZADA]` — Opciones descartadas (no reproponer sin evidencia nueva):
     - `deepseek-v4.1-flash` y `claude-haiku-5.5` como reemplazo F3 de roles.
     - Restaurar `ejecutor_bionic.py` o revivir `asistente-escritorio`.
     - Reintroducir el bloque muerto `_tiers` en el SSOT.
     - Propuesta SkillOpt `20261216_0034_programador` (empeoró 9.0 -> 8.5).
     - Servicios cloud de memoria (`Mem0`, `Zep`, `Letta`, `supermemory`, `Basic Memory Cloud`) por costo, auditabilidad y lock-in.
+    - Capturar el modelo de la sesión de escritorio desde el hook `PreToolUse` (compuerta F2 negativa: el payload no trae `model` ni `provider`, REC-006).
   - `[CORRECCION]` — Correcciones de conducta y operación:
     - No preguntar "¿sigo?" entre ítems ya acordados.
     - No generar documentos/reportes no solicitados; contestar directo en el chat.
@@ -47,6 +49,7 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Las reglas obligatorias de sesión raíz (cierre de memoria, ejecución en serie, `--espera 18`, reintento sin fallback, hora Lima y ledgers reales) viven explícitas en `.clinerules` (`COR-008`).
     - Regenerar `INDICE.md` con `gen_indice_docs` después de `git add` de archivos `.md` nuevos y verificar `--check` antes del commit (`COR-009`).
     - Acotar encargos de `programador` con margen bajo el tope de 120 iteraciones; si muere sin `done` no hace commit ni escribe en `docs/archivo_despachos.md`, auditar `git status`, `archivo_despachos.md` y `salud` antes de cerrar (`COR-010`).
+    - Commitear el delta de contabilidad post-despacho (`archivo_despachos.md` y `ESTADO_PROYECTO.md`) antes de `push_semana2.ps1` y añadir siempre archivos por nombre verificando `git diff --cached --name-only` (`COR-011`).
     - Promover a skill/regla permanente las correcciones recurrentes (2+ ocurrencias).
 
 ## (c) Archivo histórico
