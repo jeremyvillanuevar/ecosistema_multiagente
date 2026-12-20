@@ -101,8 +101,23 @@ otros tres son hallazgos del mismo cierre, no del encargo.
 | F2-H2 | `src/core/config_archivo_despachos.json` sigue con `version_vigente = "S2.42"` aunque `docs/archivo_despachos.md` ya tiene S2.43 (y con este cierre, S2.44): el cierre de cada despacho apunta a una sección anterior a la vigente | **abierto** | `src/core/config_archivo_despachos.json` (`version_vigente`) frente a las secciones `## S2.43` y `## S2.44` de `docs/archivo_despachos.md` |
 | F2-H3 | `shared/db/` aparece sin rastrear por los sidecar de SQLite (`-shm`/`-wal`): `.gitignore` cubre `*.db` y `shared/db/*.db`, pero no `*.db-shm`/`*.db-wal` | **abierto** (no bloquea la compuerta; ensucia `git status`) | `git status --porcelain -uall -- shared/db` → `shared/db/genealogia_checkpoints.db-shm` y `shared/db/genealogia_checkpoints.db-wal` |
 | F2-H4 | El cierre de memoria con `--ejecutor agy` caducó a los 300 s: repetirlo cuando agy esté disponible para sincronizar `shared/lecciones_revisadas.jsonl` | **abierto** | `python -m src.core.memoria_consolidador --ejecutor agy` agotó los 300 s en el cierre de S2.43; las lecciones quedaron sin sincronizar |
+| F2-H5 | El **cierre automático de cada despacho** toca `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md` **después** del commit del hijo, así que la compuerta `scripts/push_semana2.ps1` aborta con «hay cambios rastreados sin commit» y la sesión raíz necesita un commit extra de contabilidad para poder subir. Evaluar que ese cierre entre en el commit de la entrega o que la compuerta lo tolere explícitamente | **abierto** | Medido en F2 (19-dic-2026): `deleg_9a3df10abbe9`, US$0.024896, S2.42 `Corridas 11 → 12`; reconfirmado en F3 (20-dic-2026) |
+
+### F3 · procedencia del lado de OpenRouter (20-dic-2026)
+
+El alias `@preset/<slug>` deja de ser opaco: la API de OpenRouter dice qué modelo hay detrás.
+Detalle y evidencia en `docs/bitacora_cline/42_f3_procedencia_openrouter.md`.
+
+| ID | Qué | Estado | Evidencia / hallazgo |
+| :--- | :--- | :--- | :--- |
+| F3-US0 | ¿Qué modelo se cobra detrás de `@preset/ejecutor-cohere-fp8`? Ninguna fuente del repo lo podía decir (F2 demostró que el hook no trae el modelo) | **hecho** (20-dic-2026) | `src/core/procedencia_openrouter.py` (cliente inyectable, fail-closed, `--modelo`/`--generacion`/`--json`/`--check`) · `src/core/test_procedencia_openrouter.py` (56 pruebas sin red) · `procedencia_reporte --modelo-real` · medido en vivo: el alias apunta a `deepseek/deepseek-v4.1-flash-1017`, proveedor solo `Cohere`, `fp8`, `allow_fallbacks: false`; costo de la compuerta US$0.00000171 |
+| F3-H1 | El sufijo de fecha del modelo difiere entre fuentes: el preset dice `deepseek/deepseek-v4.1-flash-1017` y el registro de la generación `deepseek/deepseek-v4.1-flash-20261017`. Comparar por igualdad exacta dará MISMATCH falsos | **abierto** | Medido el 20-dic-2026 (`GET /api/v1/presets/ejecutor-cohere-fp8` frente a `GET /api/v1/generation?id=gen-1797729777-lDewyVfaOjQc9UTPO30z`) |
+| F3-H2 | `GET /api/v1/generation?id=` no es consistente al instante: 404 en la consulta inmediata y 200 unos 12 s después. Quien use esa vía debe reintentar o aceptar `sin_evidencia` | **abierto** | Medido el 20-dic-2026 con el mismo id (404 → 200) |
+| F3-H3 | `guardrails_llm._resultado` descarta `data["id"]` (el id de generación): la vía «generación → modelo servido» no se puede usar desde `llamar_llm_seguro` sin tocar ese módulo | **abierto** | `src/core/guardrails_llm.py` (`_resultado`) frente al contrato medido de `/api/v1/generation` |
+| F3-H4 | La resolución por OpenRouter **no se registra** en `logs/model_provenance.jsonl` porque `gate_modelos.clasificar_evidencia` no conoce un `origen` nuevo (`openrouter`) y lo contaría como `sin_evidencia`. Falta añadir ese origen para que el ledger acepte la fuente | **abierto** | `src/core/gate_modelos.py` (`clasificar_evidencia`); decisión y motivo en `docs/bitacora_cline/42_f3_procedencia_openrouter.md` §6 |
 
 ## Brechas conocidas del circuito
+
 
 | Brecha | Dato medido |
 | :--- | :--- |

@@ -22,16 +22,22 @@ Que hace:
        que un `MATCH` tautologico no se pueda presentar como prueba.
     2. CLI `python -m src.core.procedencia_reporte` (tabla legible), `--json` (una sola linea
        JSON parseable) y `--check` (compuerta: rc 1 si algun rol solo tiene evidencia declarativa).
+    3. Con `--modelo-real <ref>` (opt-in, F3) resuelve el modelo REAL detras de una referencia
+       declarada (`@preset/<slug>`) preguntandole a OpenRouter, via
+       `src/core/procedencia_openrouter.py`, y lo presenta como evidencia `verificada`. Es la
+       UNICA ruta de este modulo que puede usar red, y solo cuando se pide explicitamente.
 
-Reglas duras: SOLO LECTURA (no crea el ledger si falta, no lo modifica), sin red, sin daemon, no
-abre `.env` ni la base de datos, y **redacta** cualquier texto que venga del ledger antes de
-imprimirlo. El criterio de clasificacion es UNO solo: `gate_modelos.clasificar_evidencia`.
+Reglas duras: SOLO LECTURA (no crea el ledger si falta, no lo modifica), **sin red por defecto**
+(la unica excepcion es `--modelo-real`, que consulta la API de OpenRouter a proposito), sin
+daemon, no abre `.env` ni la base de datos, y **redacta** cualquier texto que venga del ledger
+antes de imprimirlo. El criterio de clasificacion es UNO solo: `gate_modelos.clasificar_evidencia`.
 
 Uso:
     python -m src.core.procedencia_reporte
     python -m src.core.procedencia_reporte --json
     python -m src.core.procedencia_reporte --check
     python -m src.core.procedencia_reporte --ruta <otro.jsonl>   # pruebas
+    python -m src.core.procedencia_reporte --modelo-real "@preset/ejecutor-cohere-fp8"
 """
 
 from __future__ import annotations
@@ -280,6 +286,19 @@ def verificar(reporte: Reporte) -> tuple[int, str]:
     )
 
 
+def resolver_modelo_real(declarado: str, cliente=None):
+    """Modelo REAL detras de una referencia declarada (`@preset/<slug>`), via OpenRouter (F3).
+
+    Delega en `src/core/procedencia_openrouter.py`, que es la unica fuente del criterio y del
+    fail-closed (sin evidencia devuelve `verificado=False` con motivo, nunca `verificado` por
+    defecto). El import es diferido a proposito: sin `--modelo-real` este modulo no toca la red,
+    ni la llave por proposito, ni el cliente HTTP.
+    """
+    from src.core.procedencia_openrouter import verificar
+
+    return verificar(declarado, cliente=cliente)
+
+
 def formatear(reporte: Reporte, ahora: datetime | None = None) -> str:
     """Reporte legible: cabecera con la fuente, totales, tabla por rol y roles sin verificar."""
     marca = ahora_lima(ahora).strftime("%Y-%m-%d %H:%M")
@@ -354,7 +373,26 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--ruta", default=None, help="Ledger alternativo (pruebas).")
+    parser.add_argument(
+        "--modelo-real",
+        metavar="REF",
+        default=None,
+        help=(
+            "Resuelve el modelo REAL detras de una referencia declarada (p.ej. @preset/<slug>) "
+            "preguntando a OpenRouter. Es la unica opcion de este modulo que usa red."
+        ),
+    )
     args = parser.parse_args(argv)
+
+    if args.modelo_real is not None:
+        from src.core.procedencia_openrouter import formatear as formatear_resolucion
+        from src.core.procedencia_openrouter import resolucion_json
+
+        resolucion = resolver_modelo_real(args.modelo_real)
+        print(resolucion_json(resolucion) if args.json else formatear_resolucion(resolucion))
+        if args.check:
+            return 0 if resolucion.verificado else 1
+        return 0
 
     reporte = leer_reporte(args.ruta)
     print(reporte_json(reporte) if args.json else formatear(reporte))

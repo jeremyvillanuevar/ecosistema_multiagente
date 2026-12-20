@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 93 documentos con ficha, 31 excluidos de la ficha.
+Total: 94 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -33,7 +33,7 @@ Total: 93 documentos con ficha, 31 excluidos de la ficha.
 | [docs/memoria/INDICE.md](docs/memoria/INDICE.md) | Indice de memoria persistente del proyecto | Indice compacto (<= 150 lineas) que separa preferencias globales de Jeremy, memoria del proyecto (ADR, rechazadas, correcciones) y archivo historico. |
 | [docs/memoria/decisiones.md](docs/memoria/decisiones.md) | Registro de decisiones ADR, rechazadas y correcciones | Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CORRECCION], incluyendo criterio de promocion a skill. |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
-| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 19-dic-2026: MVP en main, roadmap S2.11-S2.44 (F2 cerrado con resultado negativo: el payload del hook no trae el modelo) y bloques A-E cerrados. |
+| [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 20-dic-2026: MVP en main, roadmap S2.11-S2.45 (F3 cerrado con la compuerta del paso 0 positiva: el alias del preset se resuelve contra la API de OpenRouter) y bloques A-E cerrados. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
 | [shared/RUNBOOK_BUZON_ORDENES.md](shared/RUNBOOK_BUZON_ORDENES.md) | Runbook: buzon residente de ordenes (Telegram y consola) | Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico. |
 | [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
@@ -77,6 +77,7 @@ Total: 93 documentos con ficha, 31 excluidos de la ficha.
 | [docs/bitacora_cline/39_salud_autodiagnostico.md](docs/bitacora_cline/39_salud_autodiagnostico.md) | FASE 0 autodiagnostico: verificador unificado de salud | src/core/salud.py agrega en un solo veredicto los 6 chequeos existentes y la evidencia de logs/ (procedencia, alertas, idempotencia, muerte silenciosa, retencion), solo lectura, con --json y --check. |
 | [docs/bitacora_cline/40_f1_us0_procedencia_declarativa_vs_verificada.md](docs/bitacora_cline/40_f1_us0_procedencia_declarativa_vs_verificada.md) | F1 US0 procedencia declarativa vs verificada | Reporte de procedencia por rol que separa evidencia declarativa (origen forzado) de verificada (run_result/agent_event), campo evidencia en Procedencia y salud con la separacion. |
 | [docs/bitacora_cline/41_f2_procedencia_sesion.md](docs/bitacora_cline/41_f2_procedencia_sesion.md) | F2 procedencia de la sesion de escritorio | Compuerta del paso 0 NEGATIVA medida: el payload del hook PreToolUse de Cline no trae el modelo ni el provider, asi que no se implemento el hook ni procedencia_sesion.py y F2 salta a F3. |
+| [docs/bitacora_cline/42_f3_procedencia_openrouter.md](docs/bitacora_cline/42_f3_procedencia_openrouter.md) | F3 procedencia del modelo del lado de OpenRouter | Compuerta del paso 0 positiva medida en vivo: el alias @preset/ejecutor-cohere-fp8 resuelve a deepseek/deepseek-v4.1-flash-1017 (Cohere, fp8); cliente inyectable, fail-closed y pruebas sin red. |
 
 ### auditoria
 

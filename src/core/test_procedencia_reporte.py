@@ -250,3 +250,57 @@ def test_no_escribe_ni_modifica_nada(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert antes == _foto()
 
 
+def test_cli_modelo_real_resuelve_el_alias_sin_tocar_el_ledger(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    """`--modelo-real` (F3) resuelve el alias y NO lee ni crea el ledger de procedencia."""
+    from src.core.procedencia_openrouter import (
+        ALCANCE_CONFIGURADO,
+        FUENTE_PRESET,
+        Resolucion,
+    )
+
+    pedidos: list[str] = []
+
+    def resolver_falso(declarado, cliente=None):
+        pedidos.append(declarado)
+        return Resolucion(
+            declarado=declarado,
+            verificado=True,
+            modelo_real="deepseek/deepseek-v4.1-flash-1017",
+            fuente=FUENTE_PRESET,
+            alcance=ALCANCE_CONFIGURADO,
+            motivo="modelo configurado del preset",
+        )
+
+    monkeypatch.setattr(pr, "resolver_modelo_real", resolver_falso)
+    ruta = tmp_path / "no_existe.jsonl"
+
+    codigo = pr.main(["--modelo-real", "@preset/ejecutor-cohere-fp8", "--ruta", str(ruta), "--json", "--check"])
+    datos = json.loads(capsys.readouterr().out.strip())
+
+    assert codigo == 0
+    assert pedidos == ["@preset/ejecutor-cohere-fp8"]
+    assert datos["verificado"] is True
+    assert datos["evidencia"] == "verificada"
+    assert datos["modelo_real"] == "deepseek/deepseek-v4.1-flash-1017"
+    assert datos["alcance"] == ALCANCE_CONFIGURADO
+    assert not ruta.exists()  # no crea el ledger
+
+
+def test_cli_modelo_real_sin_evidencia_sale_con_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    from src.core.procedencia_openrouter import Resolucion
+
+    monkeypatch.setattr(
+        pr, "resolver_modelo_real", lambda declarado, cliente=None: Resolucion(declarado=declarado, motivo="limite de tasa (429)")
+    )
+
+    assert pr.main(["--modelo-real", "@preset/ejecutor-cohere-fp8", "--check"]) == 1
+    legible = capsys.readouterr().out
+    assert "sin_evidencia" in legible
+    assert "limite de tasa (429)" in legible
+
+
+

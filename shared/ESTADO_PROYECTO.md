@@ -1,9 +1,9 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-19
+fecha: 2026-12-20
 tema: Estado del proyecto
-resumen: Estado al 19-dic-2026: MVP en main, roadmap S2.11-S2.44 (F2 cerrado con resultado negativo: el payload del hook no trae el modelo) y bloques A-E cerrados.
+resumen: Estado al 20-dic-2026: MVP en main, roadmap S2.11-S2.45 (F3 cerrado con la compuerta del paso 0 positiva: el alias del preset se resuelve contra la API de OpenRouter) y bloques A-E cerrados.
 
 ---
 
@@ -27,7 +27,7 @@ resumen: Estado al 19-dic-2026: MVP en main, roadmap S2.11-S2.44 (F2 cerrado con
 | Robustez de despacho (timeout) | Finalizado | Idempotencia *record-on-success* + modo `--detach` (bounded-wait) en `delegacion.py`; tests en `test_delegacion.py`; dictamen en `docs/ARQUITECTURA_CIRCUITO_DELEGACION.md` §9 |
 | MVP (etapa anterior a S2.11) | Finalizado | 8 despachos del 6-dic (anteriores al primer cierre S2.x) archivados en su etapa real (`docs/archivo_despachos.md#mvp`) | Corridas: 8 · US$1.0898 · ver docs/archivo_despachos.md#mvp |
 
-### Semana 2 (S2.11 – S2.44)
+### Semana 2 (S2.11 – S2.45)
 
 
 | Tarea | Estado | Evidencia | Corridas |
@@ -65,9 +65,10 @@ resumen: Estado al 19-dic-2026: MVP en main, roadmap S2.11-S2.44 (F2 cerrado con
 | S2.39 Backlog autocorregible (solo propuestas), diagnóstico MENORES y propuesta HEREDADOS | Finalizado (revisión manual sin agenda; propuestas MENORES/HEREDADOS pendientes de Jeremy) | `src/core/backlog_revision.py` (stdlib, `--dry-run`, redacción), `src/core/test_backlog_revision.py`, `docs/propuesta_menores.md`, `BACKLOG.md` y bitácora (`docs/bitacora_cline/36v_backlog_autocorregible_menores_heredados.md`) | Corridas: 0 · US$0.0000 |
 | S2.40 Retiro de asistente-escritorio, rechazo SkillOpt y cierre HEREDADOS | Finalizado (pendiente en MENORES: perfil nemotron) | SSOT (1a2f30f9) y limpieza sin asistente-escritorio, rechazo SkillOpt, cierre HEREDADOS y conftest (`docs/bitacora_cline/36w_s240_retiro_asistente_skillopt_heredados.md`) | Corridas: 1 · US$0.0016 · ver docs/archivo_despachos.md#s2-40 |
 | S2.41 Retiro del bloque muerto _tiers del SSOT | Finalizado (pendiente en MENORES: perfil nemotron) | SSOT (173ae9d7) sin _tiers por arquitecto-ecosistema despachado; lectores retirados de roles_repo, guardrails_llm (RouterLLM.call exige model, fail-closed) y precios_ssot; pruebas y docs alineadas (bitácora docs/bitacora_cline/36x_s241_retiro_tiers.md) | Corridas: 2 · US$0.0045 · ver docs/archivo_despachos.md#s2-41 |
-| S2.42 Regla .env en roles de planificación, restricción automática en delegacion y monitor desacoplado | Finalizado (prueba en vivo OK: sin acceso a .env y sin cortes de 30 s) | Regla .env en SKILL.md de los 7 roles, `RESTRICCION_ENV_TAREA` idempotente en `roles_repo`/`delegacion`/`sesion_raiz`, y `.clinerules`/`flujo_autonomo`/`PROTOCOLOS_OPERATIVOS`/skills alineados al monitor `--desacoplado`/`--estado` y `pytest` en segundo plano (1 intento fallido sin costo + 1 corrida buena; `docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md`) | Corridas: 12 · US$0.1605 · ver docs/archivo_despachos.md#s2-42 |
+| S2.42 Regla .env en roles de planificación, restricción automática en delegacion y monitor desacoplado | Finalizado (prueba en vivo OK: sin acceso a .env y sin cortes de 30 s) | Regla .env en SKILL.md de los 7 roles, `RESTRICCION_ENV_TAREA` idempotente en `roles_repo`/`delegacion`/`sesion_raiz`, y `.clinerules`/`flujo_autonomo`/`PROTOCOLOS_OPERATIVOS`/skills alineados al monitor `--desacoplado`/`--estado` y `pytest` en segundo plano (1 intento fallido sin costo + 1 corrida buena; `docs/bitacora_cline/36y_s242_regla_env_monitor_desacoplado.md`) | Corridas: 14 · US$0.2053 · ver docs/archivo_despachos.md#s2-42 |
 | S2.43 FASE 0 de autogestión y autodiagnóstico: verificador de salud unificado | Finalizado (veredicto real del repo: `degradado` con 6/6 chequeos `ok` y 6 hallazgos de evidencia histórica) | `src/core/salud.py` (API `evaluar()` + CLI `python -m src.core.salud`, `--json`/`--check`): agrega los chequeos existentes como subproceso (`memoria_check`, `gen_indice_docs`, `candado_ssot`, `gen_registro_roles`, `audit_secrets`) y la paridad nativa del SSOT de modelos, y lee sin modificar `logs/model_provenance.jsonl`, `logs/alertas_despachos.jsonl`, `logs/delegacion_idempotencia.jsonl` y `logs/deleg_*.meta.json` (muerte silenciosa y retención vencida); solo lectura, sin red, sin daemon (`src/core/test_salud.py`, `docs/bitacora_cline/39_salud_autodiagnostico.md`) | Corridas: 2 · US$0.0274+ · ver docs/bitacora_cline/39_salud_autodiagnostico.md |
 | S2.44 F2 · compuerta de procedencia de la sesión de escritorio | **Finalizado con resultado NEGATIVO** (el payload del hook no trae el modelo: no se implementa el hook y se salta a F3) | Se instrumentó temporalmente `.cline/hooks/PreToolUse.py` para volcar **solo nombres de claves** a `logs/hook_payload_debug.jsonl` y se revirtió (blob idéntico `f5790ad1`): las 13 claves del payload (`agent_id`, `clineVersion`, `hookName`, `iteration`, `parent_agent_id`, `preToolUse`, `sessionContext`, `taskId`, `timestamp`, `tool_call`, `userId`, `workspaceInfo`, `workspaceRoots`) y las 20 rutas de clave a profundidad ≤ 4 no incluyen ninguna clave con `model`/`provider` (`rutas_modelo: []`, `model: null`); por tanto no se creó `src/core/procedencia_sesion.py` ni hook de captura (sería evidencia fabricada) (`docs/bitacora_cline/41_f2_procedencia_sesion.md`) | Corridas: 0 · US$0.0000 |
+| S2.45 F3 · procedencia del modelo del lado de OpenRouter | Finalizado (compuerta del paso 0 **positiva y medida en vivo**: el alias `@preset/ejecutor-cohere-fp8` apunta a `deepseek/deepseek-v4.1-flash-1017`, proveedor solo `Cohere`, cuantización `fp8`, `allow_fallbacks: false`) | `src/core/procedencia_openrouter.py` (cliente inyectable, fail-closed ante 401/402/408/429/502/503 y sin dependencias nuevas; CLI `--modelo`/`--generacion`/`--json`/`--check`) + `src/core/test_procedencia_openrouter.py` (80 pruebas sin red, 24 de las correcciones de agy) + `procedencia_reporte --modelo-real` (opt-in; el camino por defecto sigue sin red); `salud.py` sin tocar a propósito (su invariante es no usar red) y la fuente aún no se escribe en el ledger (`F3-H4`) (`docs/bitacora_cline/42_f3_procedencia_openrouter.md`) | Corridas: 1 · US$0.0000017 de red · ver docs/archivo_despachos.md#s2-45 |
 
 ### Roadmap de procedencia de modelos (F1–F2)
 

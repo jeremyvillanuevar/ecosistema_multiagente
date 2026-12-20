@@ -191,6 +191,8 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 - 2026-12-19 17:05 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.015136 · tokens 1982437/10565 · [omitido: contenido genealogico] <!-- clave=57a041b486a2397ad8247d353476cd9058a201858647650e9e95ac7f88cdee3d costo=0.015135985 -->
 - 2026-12-19 18:11 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.007257 · tokens 1329768/2797 · no registrado <!-- clave=2f9d7de4b35798183e5d6c2c6f95ae220ea0c7b9197895c889732acd3a99c249 costo=0.007256580 -->
 - 2026-12-19 20:14 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.024896 · tokens 5055014/17028 · [omitido: contenido genealogico] <!-- clave=9a3df10abbe9234ae96b0e699cc5341377d563e9799dbcfaef3f6f5b7bcfd699 costo=0.024896130 -->
+- 2026-12-19 20:31 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.039418 · tokens 6876233/33346 · no registrado <!-- clave=3f777878d2864f5eadb529a28fe4c5519b45ec8e88a2562aa68a24e56b3f0648 costo=0.039417615 -->
+- 2026-12-19 20:40 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.005336 · tokens 764372/2515 · This request requires more credits, or fewer max_tokens. You requested up to 131072 tokens, but can only afford 101686. To increase, visit https://openrouter.ai/workspaces/default/keys/*** and adjust… <!-- clave=5e7c82ca1b309b009e6cc2a6dec02b3d07769f5d3b9ef539229c15c81cc9524d costo=0.005335980 -->
 
 <a id="s2-43"></a>
 ## S2.43 FASE 0 de autogestión y autodiagnóstico: verificador de salud unificado
@@ -206,3 +208,10 @@ fabricada) y F2 se salta a F3. Evidencia y decisión en
 Nota de contabilidad: este cierre **no** fija `version_vigente` en
 `src/core/config_archivo_despachos.json` (sigue en `S2.42`); el desfase está registrado como
 `F2-H2` en `BACKLOG.md`.
+
+<a id="s2-45"></a>
+## S2.45 F3 · procedencia del modelo del lado de OpenRouter (el alias deja de ser opaco)
+
+_(La línea de despacho de esta entrega la agrega el cierre automático; hoy cae en la sección de
+`version_vigente` — `S2.42` — por `F2-H2`/`F2-H5` de `BACKLOG.md`. Evidencia y costo de la
+compuerta en `docs/bitacora_cline/42_f3_procedencia_openrouter.md`.)_
