@@ -25,7 +25,13 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from src.core import archivo_despachos, buzon_telegram, finops_agentes, presupuesto
+from src.core import (
+    archivo_despachos,
+    bolsas_motores,
+    buzon_telegram,
+    finops_agentes,
+    presupuesto,
+)
 from src.core.eventos import (
     _extras_de_tope,
     _ruta_hermana,
@@ -124,9 +130,7 @@ def notificar_procedencia_rechazada(cierre, enviar_fn=None, ahora=None) -> str:
     clave_corta = str(datos.get("clave") or "")[:12]
     try:
         mensaje = formatear_aviso_procedencia(datos, ahora=ahora)
-        if enviar_fn is None and not (
-            buzon_telegram.configurado() and buzon_telegram.chat_configurado()
-        ):
+        if enviar_fn is None and not (buzon_telegram.configurado() and buzon_telegram.chat_configurado()):
             logger.warning(
                 "Aviso Telegram por procedencia rechazada no enviado: falta configuracion "
                 f"(rol={rol}, clave={clave_corta})"
@@ -134,9 +138,7 @@ def notificar_procedencia_rechazada(cierre, enviar_fn=None, ahora=None) -> str:
             return "fallido"
         if buzon_telegram.enviar(mensaje, enviar_fn=enviar_fn):
             return "enviado"
-        logger.warning(
-            f"Aviso Telegram por procedencia rechazada fallido (rol={rol}, clave={clave_corta})"
-        )
+        logger.warning(f"Aviso Telegram por procedencia rechazada fallido (rol={rol}, clave={clave_corta})")
         return "fallido"
     except Exception as exc:  # noqa: BLE001 - fail-soft: un fallo de aviso nunca tumba el cierre
         logger.warning(f"Fallo inesperado en aviso Telegram de procedencia ({type(exc).__name__})")
@@ -220,10 +222,7 @@ def _permite_texto_parcial(agent_id: str | None) -> bool:
 
 def _finalizar_cierre_detenido(ruta_salida, meta, ruta_cierre, estado, cierre, metricas):
     """Persiste el cierre detenido en el ledger, finops_log, `.cierre.json` y archivo de despachos."""
-    anotar_despacho(
-        meta["clave"], Path(meta["panel"]), estado=estado,
-        extra={**cierre, "verificado": False},
-    )
+    anotar_despacho(meta["clave"], Path(meta["panel"]), estado=estado, extra={**cierre, "verificado": False})
     _registrar_en_finops(cierre, metricas)  # C3: espejo fail-soft en finops_log
     ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
     _archivar_en_archivo(cierre, ruta_salida)  # S2.29b: linea en docs/archivo_despachos.md
@@ -287,8 +286,7 @@ def _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones):
         iteraciones = presupuesto.iteraciones_acumuladas(ruta_salida)
     maximo = marcador.get("max_iteraciones", meta.get("max_iteraciones"))
     cierre, metricas = _cierre_cortado_comun(
-        ruta_salida, meta, "detenido_por_iteraciones", costo, iteraciones,
-        iteraciones=int(iteraciones), max_iteraciones=maximo,
+        ruta_salida, meta, "detenido_por_iteraciones", costo, iteraciones, iteraciones=int(iteraciones), max_iteraciones=maximo
     )
     logger.warning(
         f"Despacho '{meta['agent_id']}' DETENIDO por iteraciones: {cierre['iteraciones']} (maximo {maximo})"
@@ -343,6 +341,14 @@ def cerrar_despacho(
     if ruta_iteraciones is not None and ruta_iteraciones.exists():
         return _cerrar_por_iteraciones(ruta_salida, meta, ruta_cierre, ruta_iteraciones)
 
+    if meta.get("motor") == "agy":
+        return bolsas_motores.ejecutar_cierre_agy(
+            ruta_salida, meta, ruta_cierre, returncode=returncode,
+            registrar_fn=registrar_procedencia, anotar_fn=anotar_despacho,
+            finops_fn=_registrar_en_finops, archivar_fn=_archivar_en_archivo,
+            liberar_lock_fn=liberar_lock_workspace,
+        )
+
     inicio = reloj()
     run_result = buscar_run_result(ruta_salida)
     modelo_despacho = buscar_modelo_despacho(ruta_salida)
@@ -369,6 +375,7 @@ def cerrar_despacho(
     registrar_procedencia(proc)
     metricas = extraer_metricas(run_result)
     extras_tope = _extras_de_tope(meta)
+    traza = bolsas_motores.trazabilidad_cierre_cline(meta, metricas)
     procedencia = {
         "agent_id": meta["agent_id"],
         "modelo_declarado": proc.modelo_declarado,
@@ -376,6 +383,7 @@ def cerrar_despacho(
         "provider_cline": proc.provider_real,
         "procedencia": proc.veredicto,
         "origen_procedencia": proc.origen,
+        **traza,
         **metricas,
         **extras_tope,
     }
@@ -387,10 +395,7 @@ def cerrar_despacho(
         # H-7: el rechazo es un FALLO DURO, no un aviso. Se anota en el ledger (modelo declarado,
         # modelo real, costo y verificado=false) para que quede rastro y se deja una alerta local
         # legible. `ESTADOS_NO_BLOQUEANTES` hace que esa linea NO bloquee la idempotencia.
-        anotar_despacho(
-            meta["clave"], Path(meta["panel"]), estado=estado,
-            extra={**procedencia, "verificado": False},
-        )
+        anotar_despacho(meta["clave"], Path(meta["panel"]), estado=estado, extra={**procedencia, "verificado": False})
         alerta = {
             "estado": estado,
             "agent_id": meta["agent_id"],
@@ -416,17 +421,11 @@ def cerrar_despacho(
             f"Despacho '{meta['agent_id']}' completado SIN verificar el modelo "
             f"(procedencia=UNKNOWN, origen={proc.origen}): declarado={proc.modelo_declarado!r}"
         )
-        anotar_despacho(
-            meta["clave"], Path(meta["panel"]), estado=estado,
-            extra={**procedencia, "verificado": False},
-        )
+        anotar_despacho(meta["clave"], Path(meta["panel"]), estado=estado, extra={**procedencia, "verificado": False})
     elif exito:
         estado = "completado"
         verificado = True
-        anotar_despacho(
-            meta["clave"], Path(meta["panel"]), estado=estado,
-            extra={**procedencia, "verificado": True},
-        )
+        anotar_despacho(meta["clave"], Path(meta["panel"]), estado=estado, extra={**procedencia, "verificado": True})
     else:
         estado = "fallido"
         verificado = False
@@ -435,6 +434,7 @@ def cerrar_despacho(
         "estado": estado,
         "agent_id": meta["agent_id"],
         "clave": meta["clave"],
+        **traza,
         **extras_tope,
         "modelo_declarado": proc.modelo_declarado,
         "modelo_cline": proc.modelo_real or None,

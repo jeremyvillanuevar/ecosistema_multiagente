@@ -1,0 +1,64 @@
+{
+  "_comentario": "Configuracion declarativa multi-bolsa de motores y modelos (extensible a N bolsas). Permite cambiar orden, politica, bolsa forzada y modelos permitidos sin editar codigo.",
+  "orden_cascada": [
+    "agy-gemini",
+    "agy-claude",
+    "openrouter"
+  ],
+  "politica_activa": "cascada",
+  "bolsa_forzada": null,
+  "cooldown_sin_reset_min": 30,
+  "bolsas": {
+    "agy-gemini": {
+      "motor": "agy",
+      "habilitada": true,
+      "grupo_cuota": "Gemini Models",
+      "bucket_ids": [
+        "gemini-weekly",
+        "gemini-5h"
+      ],
+      "piso_reserva_fraccion": 0.10,
+      "modelo_default": "gemini-helium-low",
+      "modelos_por_rol": {
+        "arquitecto-ecosistema": "gemini-helium-medium"
+      },
+      "modelos_permitidos": [
+        "gemini-helium-low",
+        "gemini-helium-medium",
+        "gemini-helium-high",
+        "gemini-4-hydrogen-low",
+        "gemini-4-hydrogen-medium",
+        "gemini-4-hydrogen-high",
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high"
+      ],
+      "modo_permisos": "accept-edits"
+    },
+    "agy-claude": {
+      "motor": "agy",
+      "habilitada": true,
+      "grupo_cuota": "Claude and GPT models",
+      "bucket_ids": [
+        "3p-weekly",
+        "3p-5h"
+      ],
+      "piso_reserva_fraccion": 0.10,
+      "modelo_default": "claude-sonnet-5-5-low",
+      "modelos_por_rol": {},
+      "modelos_permitidos": [
+        "claude-sonnet-5-5-low",
+        "claude-sonnet-5-5-medium",
+        "claude-sonnet-5-5-high",
+        "claude-opus-5-5-low",
+        "claude-opus-5-5-medium"
+      ],
+      "modo_permisos": "accept-edits"
+    },
+    "openrouter": {
+      "motor": "cline",
+      "habilitada": true,
+      "fuente_modelo": "ssot"
+    }
+  }
+}

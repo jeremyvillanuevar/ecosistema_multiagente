@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from src.core import llaves_proposito, presupuesto
+from src.core import bolsas_motores, llaves_proposito, presupuesto
 from src.core.auditoria import log_execution
 from src.core.cierre import cerrar_despacho
 from src.core.cortacircuito import (
@@ -29,7 +29,7 @@ from src.core.cortacircuito import (
     profundidad_actual,
 )
 from src.core.eventos import _ruta_hermana
-from src.core.gate_modelos import registrar_procedencia, verificar_procedencia
+from src.core.gate_modelos import registrar_procedencia
 from src.core.ledger import (
     ESTADOS_COMPLETADOS,
     IDEMPOTENCIA_TTL_SEGUNDOS,
@@ -65,7 +65,10 @@ def _leer_si_existe(ruta, limite: int = 20000) -> str:
         return ""
 
 
-def _escribir_meta(out_path, *, agent_id, provider, model, clave, panel, pid, tope_usd, flujo, max_iteraciones, sesion=None):
+def _escribir_meta(
+    out_path, *, agent_id, provider, model, clave, panel, pid, tope_usd, flujo, max_iteraciones,
+    sesion=None, motor=None, bolsa_id=None, fallback_desde=None,
+):
     """Escribe `deleg_<tag>.meta.json` junto a `out_path` para cerrar el ciclo."""
     meta = {
         "agent_id": agent_id,
@@ -81,12 +84,19 @@ def _escribir_meta(out_path, *, agent_id, provider, model, clave, panel, pid, to
     }
     if sesion is not None:
         meta["sesion"] = sesion
+    if motor is not None:
+        meta["motor"] = motor
+    if bolsa_id is not None:
+        meta["bolsa_id"] = bolsa_id
+    if fallback_desde is not None:
+        meta["fallback_desde"] = fallback_desde
     _ruta_hermana(out_path, "meta").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
 
 def _despachar_en_segundo_plano(
     agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, tope_usd=None,
     flujo=None, max_iteraciones=None, env=None, sesion=None, env_vigilante=None,
+    motor=None, bolsa_id=None, fallback_desde=None,
 ):
     """Lanza el hijo con salida a archivo y espera hasta `espera` segundos.
 
@@ -124,10 +134,22 @@ def _despachar_en_segundo_plano(
     _ruta_hermana(out_path, "cierre").unlink(missing_ok=True)
     _ruta_hermana(out_path, "tope").unlink(missing_ok=True)
     _ruta_hermana(out_path, "iteraciones").unlink(missing_ok=True)
-    proc = subprocess.Popen(
-        cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL,
-        env=entorno_hijo(profundidad) if env is None else env, cwd=str(_ROOT),
-    )
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL,
+            env=entorno_hijo(profundidad) if env is None else env, cwd=str(_ROOT),
+        )
+    except OSError as exc:
+        fo.close()
+        fe.close()
+        if motor != "agy":
+            raise
+        return {
+            "agent_id": agent_id, "provider": provider, "model": model, "prioridad": prioridad,
+            "detached": True, "completado": False, "returncode": 127,
+            "salida": str(out_path), "error": str(err_path), "clave": clave,
+            "stdout": "", "stderr": str(exc),
+        }
     if sesion != "raiz":
         adquirir_lock_workspace(pid=proc.pid, agent_id=agent_id, clave=clave, salida=out_path)
     sigue_corriendo = False
@@ -137,6 +159,7 @@ def _despachar_en_segundo_plano(
                 out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
                 panel=panel, pid=proc.pid, tope_usd=tope_usd, flujo=flujo,
                 max_iteraciones=max_iteraciones, sesion=sesion,
+                motor=motor, bolsa_id=bolsa_id, fallback_desde=fallback_desde,
             )
         if tope_usd is not None:
             _lanzar_vigilante(
@@ -223,6 +246,9 @@ def lanzar_agente_rol(
     max_iteraciones=None,
     tope_flujo_usd=None,
     proposito=None,
+    bolsa=None,
+    modelo=None,
+    politica=None,
 ):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
 
@@ -329,151 +355,116 @@ def lanzar_agente_rol(
             logger.warning(bloqueo_lock["motivo"])
             return _con_nombre_operativo({**bloqueo_lock, "agent_id": agent_id, "clave": clave}, agent_id)
 
-    cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
-    # Proposito de llave (S2.31): `diario` no toca el comando; `pruebas-juez` agrega --config.
-    cmd = llaves_proposito.aplicar_a_comando(cmd, proposito)
-    logger.info(
-        f"Spawn '{agent_id}' | {provider}/{model} | prioridad={prioridad} "
-        f"| depth={profundidad} | proposito={proposito} | dry_run={dry_run}"
-    )
+    bolsa_actual = bolsa
+    modelo_actual = modelo
+    bolsas_saltadas: list[str] = []
+    motivos_saltos: list[str] = []
 
-    # Gobernanza de modelos: registra la procedencia (declarado vs real forzado).
-    # Aqui el modelo es forzado por construir_comando, por lo que debe dar MATCH.
-    registrar_procedencia(verificar_procedencia(agent_id, model, provider))
+    while True:
+        seleccion = bolsas_motores.resolver_motor_rol(
+            agent_id,
+            bolsa_override=bolsa_actual,
+            modelo_override=modelo_actual,
+            politica_override=politica,
+            persistir_breaker=not dry_run,
+        )
+        provider = seleccion["provider"]
+        model = seleccion["model"]
+        prioridad = seleccion["prioridad"]
+        motor_pub = "openrouter" if seleccion["motor"] == "cline" else seleccion["motor"]
+        fallback_str = " -> ".join(bolsas_saltadas) if bolsas_saltadas else None
 
-    if dry_run:
+        cmd, env, env_vigilante = bolsas_motores.preparar_ejecucion(
+            agent_id, task, seleccion,
+            timeout=timeout, json_output=json_output, yolo=yolo,
+            profundidad=profundidad, proposito=proposito,
+            construir_cline_fn=construir_comando,
+            aplicar_proposito_fn=llaves_proposito.aplicar_a_comando,
+            entorno_proposito_fn=llaves_proposito.entorno_con_proposito,
+            sin_llave_fn=llaves_proposito.sin_llave,
+            proposito_diario=llaves_proposito.PROPOSITO_DIARIO,
+            dry_run=dry_run,
+        )
+        logger.info(
+            f"Spawn '{agent_id}' | {provider}/{model} | bolsa={seleccion['bolsa_id']} "
+            f"| prioridad={prioridad} | depth={profundidad} | proposito={proposito} | dry_run={dry_run}"
+        )
+        bolsas_motores.registrar_procedencia_bolsa(seleccion, registrar_procedencia)
+
+        if dry_run:
+            return _con_nombre_operativo(
+                bolsas_motores.resultado_dry_run(
+                    seleccion, cmd, profundidad=profundidad, tope_efectivo=tope_efectivo,
+                    flujo=flujo, limite_iter=limite_iter, tope_flujo=tope_flujo, proposito=proposito,
+                ),
+                agent_id,
+            )
+
+        if detach:
+            resultado = _despachar_en_segundo_plano(
+                agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera,
+                tope_usd=tope_efectivo, flujo=flujo, max_iteraciones=limite_iter,
+                env=env, env_vigilante=env_vigilante,
+                motor=motor_pub, bolsa_id=seleccion["bolsa_id"], fallback_desde=fallback_str,
+            )
+            resultado["tope_usd"] = tope_efectivo
+            resultado["max_iteraciones"] = limite_iter
+            resultado["tope_flujo_usd"] = tope_flujo
+            resultado["proposito"] = proposito
+        else:
+            tmp = Path(tempfile.mkdtemp(prefix="ecosistema_deleg_sync_"))
+            out_path = tmp / "deleg_sync.out.json"
+            err_path = tmp / "deleg_sync.err.txt"
+            vencido = False
+            proc_pid = None
+            rc = 0
+            try:
+                try:
+                    with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
+                        proc = subprocess.Popen(
+                            cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, env=env, cwd=str(_ROOT),
+                        )
+                        proc_pid = proc.pid
+                        adquirir_lock_workspace(pid=proc_pid, agent_id=agent_id, clave=clave, salida=out_path)
+                        rc = _esperar_hijo(
+                            proc, out_path, tope_efectivo, timeout,
+                            intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=limite_iter,
+                        )
+                        if rc is _SIGUE_CORRIENDO:
+                            vencido = True
+                            presupuesto.detener_proceso(proc.pid)
+                            try:
+                                proc.wait(timeout=10)
+                            except subprocess.TimeoutExpired:
+                                logger.error(f"Despacho '{agent_id}' no murio 10 s tras detenerlo (pid={proc.pid})")
+                            rc = proc.returncode if proc.returncode is not None else -1
+                except OSError as exc:
+                    if motor_pub != "agy":
+                        raise
+                    rc = 127
+                    err_path.write_text(str(exc), encoding="utf-8")
+                resultado = bolsas_motores.cerrar_y_armar_resultado_sync(
+                    out_path, err_path, pid=proc_pid, rc=rc, vencido=vencido,
+                    agent_id=agent_id, provider=provider, model=model, clave=clave, panel=panel,
+                    tope_efectivo=tope_efectivo, flujo=flujo, limite_iter=limite_iter,
+                    tope_flujo=tope_flujo, proposito=proposito, motor=motor_pub,
+                    bolsa_id=seleccion["bolsa_id"], fallback_desde=fallback_str,
+                    leer_fn=_leer_si_existe, escribir_meta_fn=_escribir_meta, cerrar_fn=cerrar_despacho,
+                )
+            finally:
+                if proc_pid is not None:
+                    liberar_lock_workspace(clave=clave, pid=proc_pid)
+                shutil.rmtree(tmp, ignore_errors=True)
+
+        debe_saltar, bolsas_saltadas, motivos_saltos = bolsas_motores.evaluar_fallback_tras_ejecucion(
+            seleccion, resultado, bolsas_saltadas=bolsas_saltadas,
+            motivos_saltos=motivos_saltos, politica=seleccion["politica"],
+        )
+        if debe_saltar:
+            bolsa_actual = seleccion["candidatas_restantes"][0]
+            modelo_actual = None
+            continue
         return _con_nombre_operativo(
-            {
-                "agent_id": agent_id,
-                "provider": provider,
-                "model": model,
-                "prioridad": prioridad,
-                "profundidad": profundidad,
-                "dry_run": True,
-                "tope_usd": tope_efectivo,
-                "flujo": flujo,
-                "max_iteraciones": limite_iter,
-                "tope_flujo_usd": tope_flujo,
-                "proposito": proposito,
-                "comando": cmd,
-            },
+            bolsas_motores.enriquecer_resultado_bolsa(resultado, seleccion, bolsas_saltadas, motivos_saltos),
             agent_id,
         )
-
-    # Modo segundo plano: evita que el limite del shell (~30s) mate el despacho.
-    # El entorno del proposito se prepara ANTES de lanzar: si falta la llave, fail-closed.
-    env = llaves_proposito.entorno_con_proposito(entorno_hijo(profundidad), proposito)
-    env_vigilante = None
-    if proposito != llaves_proposito.PROPOSITO_DIARIO:
-        # El vigilante de presupuesto no necesita la credencial: se le da el entorno sin llave.
-        env_vigilante = llaves_proposito.sin_llave(env)
-    if detach:
-        resultado = _despachar_en_segundo_plano(
-            agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera,
-            tope_usd=tope_efectivo, flujo=flujo, max_iteraciones=limite_iter,
-            env=env, env_vigilante=env_vigilante,
-        )
-        resultado["tope_usd"] = tope_efectivo
-        resultado["max_iteraciones"] = limite_iter
-        resultado["tope_flujo_usd"] = tope_flujo
-        resultado["proposito"] = proposito
-        return _con_nombre_operativo(resultado, agent_id)
-
-    # Via sincrona (legado): bloquea hasta que el hijo termina, comprobando el costo contra el
-    # tope en cada vuelta. La salida va a un directorio temporal (el tope se mide sobre el JSONL
-    # incremental, igual que en --detach) que se borra al terminar.
-    tmp = Path(tempfile.mkdtemp(prefix="ecosistema_deleg_sync_"))
-    out_path = tmp / "deleg_sync.out.json"
-    err_path = tmp / "deleg_sync.err.txt"
-    vencido = False
-    cierre = None
-    proc_pid = None
-    try:
-        with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
-            proc = subprocess.Popen(
-                cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, env=env, cwd=str(_ROOT),
-            )
-            proc_pid = proc.pid
-            adquirir_lock_workspace(pid=proc_pid, agent_id=agent_id, clave=clave, salida=out_path)
-            rc = _esperar_hijo(
-                proc, out_path, tope_efectivo, timeout,
-                intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=limite_iter,
-            )
-            if rc is _SIGUE_CORRIENDO:
-                vencido = True
-                presupuesto.detener_proceso(proc.pid)
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    logger.error(f"Despacho '{agent_id}' no murio 10 s tras detenerlo (pid={proc.pid})")
-                rc = proc.returncode if proc.returncode is not None else -1
-        stdout = _leer_si_existe(out_path)
-        stderr = _leer_si_existe(err_path)
-        costo = presupuesto.costo_acumulado(out_path)
-        detenido = presupuesto.ruta_marcador(out_path).exists()
-        detenido_iter = presupuesto.ruta_marcador_iteraciones(out_path).exists()
-        extra = {"agent_id": agent_id, "totalCost": costo, "tope_usd": tope_efectivo}
-        if flujo:
-            extra["flujo"] = flujo
-        if vencido:
-            motivo = "tope" if detenido else ("iteraciones" if detenido_iter else "timeout")
-            logger.error(f"Despacho '{agent_id}' detenido por {motivo} (sincrono): arbol terminado, rc={rc}, costo US$ {costo:.6f}")
-        if detenido:
-            logger.error(f"Despacho '{agent_id}' DETENIDO por tope (sincrono): US$ {costo:.6f}")
-            if clave is not None:
-                anotar_despacho(clave, panel, estado="detenido_por_tope", extra=extra)
-        elif detenido_iter:
-            logger.error(f"Despacho '{agent_id}' DETENIDO por iteraciones (sincrono): {presupuesto.iteraciones_acumuladas(out_path)} (maximo {limite_iter})")
-            if clave is not None:
-                anotar_despacho(clave, panel, estado="detenido_por_iteraciones", extra=extra)
-        elif vencido:
-            pass
-        else:
-            if rc != 0:
-                logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | stderr={stderr[:500]}")
-            if clave is not None:
-                _escribir_meta(
-                    out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
-                    panel=panel, pid=proc.pid, tope_usd=tope_efectivo, flujo=flujo,
-                    max_iteraciones=limite_iter,
-                )
-                cierre = cerrar_despacho(out_path, returncode=rc, gracia=0.0)
-    finally:
-        if proc_pid is not None:
-            liberar_lock_workspace(clave=clave, pid=proc_pid)
-        shutil.rmtree(tmp, ignore_errors=True)
-    estado_cierre = cierre.get("estado") if cierre is not None else None
-    rechazada = estado_cierre == "procedencia_rechazada"
-    completado = (
-        not detenido and not detenido_iter and not vencido and rc == 0
-        and (cierre is None or cierre["estado"] in ESTADOS_COMPLETADOS)
-    )
-    resultado = {
-        "agent_id": agent_id,
-        "provider": provider,
-        "model": model,
-        "returncode": rc,
-        "completado": completado,
-        "detenido_por_tope": detenido,
-        "detenido_por_iteraciones": detenido_iter,
-        "costo_usd": costo,
-        "tope_usd": tope_efectivo,
-        "flujo": flujo,
-        "max_iteraciones": limite_iter,
-        "tope_flujo_usd": tope_flujo,
-        "proposito": proposito,
-        "stdout": "" if rechazada else stdout,
-        "stderr": stderr,
-    }
-    if cierre is not None:
-        resultado["cierre"] = cierre
-    if detenido:
-        resultado["estado"] = "detenido_por_tope"
-    elif detenido_iter:
-        resultado["estado"] = "detenido_por_iteraciones"
-    elif vencido:
-        resultado["timeout"] = True
-        resultado["estado"] = "detenido_por_timeout"
-    elif estado_cierre in ("procedencia_rechazada", "detenido_por_barrera"):
-        resultado["estado"] = estado_cierre
-    return _con_nombre_operativo(resultado, agent_id)

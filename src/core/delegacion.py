@@ -322,6 +322,12 @@ def _main(argv=None):
             "heredada o 'diario'"
         ),
     )
+    parser.add_argument("--bolsa", default=None, metavar="ID", help="Bolsa de motor/cuota a usar (override).")
+    parser.add_argument("--modelo", default=None, metavar="SLUG", help="Slug de modelo dentro de la bolsa.")
+    parser.add_argument(
+        "--politica", default=None, choices=("cascada", "solo-bolsa", "openrouter"),
+        help="Politica de seleccion de bolsa/motor.",
+    )
     args = parser.parse_args(argv)
 
     if (args.desacoplado or args.estado or args.monitor_trabajador) and not args.monitor:
@@ -403,6 +409,9 @@ def _main(argv=None):
             max_iteraciones=args.max_iteraciones,
             tope_flujo_usd=args.tope_flujo_usd,
             proposito=args.proposito,
+            bolsa=args.bolsa,
+            modelo=args.modelo,
+            politica=args.politica,
         )
     except (
         llaves_proposito.PropositoDesconocidoError,
@@ -412,6 +421,12 @@ def _main(argv=None):
         # Fail-closed: no se lanzo nada. El mensaje nombra proposito y ruta, nunca el valor.
         print(f"ERROR de llave/proposito: {exc}", file=sys.stderr)
         return RC_LLAVE_PROPOSITO
+    except ValueError as exc:
+        print(f"ERROR de configuracion/modelo: {exc}", file=sys.stderr)
+        return 2
+    except RuntimeError as exc:
+        print(f"ERROR de bolsa/motor: {exc}", file=sys.stderr)
+        return 2
     if decision is not None:
         resultado = {**resultado, "enrutamiento": decision.a_dict()}
         if aviso_fallback:

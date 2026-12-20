@@ -1,0 +1,680 @@
+"""Pruebas unitarias exhaustivas de `src.core.bolsas_motores` e integracion multi-bolsa.
+
+Todo es hermetico y en `tmp_path`: nunca escribe en `logs/`, `shared/db/`,
+`docs/archivo_despachos.md` ni en `src/core/config_bolsas_motores.json`.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src.core import bolsas_motores, cierre, gate_modelos, memoria_consolidador, runner
+from src.core.delegacion import lanzar_agente_rol
+
+_CONFIG_REAL = Path(__file__).resolve().parent / "config_bolsas_motores.json"
+
+
+def _aislar_entorno(tmp_path: Path, monkeypatch, *, politica: str | None = None) -> dict[str, Path]:
+    """Aisla rutas de configuracion, breaker, ledger, logs y procedencia dentro de `tmp_path`."""
+    if politica is None:
+        monkeypatch.delenv(bolsas_motores.ENV_POLITICA_MOTOR, raising=False)
+    else:
+        monkeypatch.setenv(bolsas_motores.ENV_POLITICA_MOTOR, politica)
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+
+    cfg_path = tmp_path / "config_bolsas_motores.json"
+    cfg_path.write_text(_CONFIG_REAL.read_text(encoding="utf-8"), encoding="utf-8")
+    breaker_path = tmp_path / "agy_estado.json"
+    ledger_path = tmp_path / "ledger.jsonl"
+    logs_dir = tmp_path / "logs"
+    prov_path = tmp_path / "model_provenance.jsonl"
+
+    monkeypatch.setenv(bolsas_motores.ENV_CONFIG_BOLSAS, str(cfg_path))
+    monkeypatch.setenv(bolsas_motores.ENV_AGY_ESTADO, str(breaker_path))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(ledger_path))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(logs_dir))
+    monkeypatch.setattr(gate_modelos, "_LOG_PROCEDENCIA", prov_path)
+    monkeypatch.setattr(runner, "registrar_procedencia", gate_modelos.registrar_procedencia)
+    monkeypatch.setattr(cierre, "registrar_procedencia", gate_modelos.registrar_procedencia)
+
+    return {
+        "config": cfg_path,
+        "breaker": breaker_path,
+        "ledger": ledger_path,
+        "logs": logs_dir,
+        "provenance": prov_path,
+    }
+
+
+def _payload_agy_usage(
+    *,
+    gemini_5h: float = 0.80,
+    gemini_weekly: float = 0.75,
+    claude_5h: float = 0.65,
+    claude_weekly: float = 0.90,
+    reset_gemini_5h: str = "2026-12-20T22:00:00Z",
+    reset_gemini_weekly: str = "2026-12-27T00:00:00Z",
+    reset_claude_5h: str = "2026-12-20T23:00:00Z",
+    reset_claude_weekly: str = "2026-12-27T00:00:00Z",
+    grupos_extra: list[dict] | None = None,
+) -> dict:
+    """Genera un JSON identico al de `agy usage --json`."""
+    grupos = [
+        {
+            "name": "Gemini Models",
+            "buckets": [
+                {
+                    "id": "gemini-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": gemini_weekly,
+                    "reset_time": reset_gemini_weekly,
+                },
+                {
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": gemini_5h,
+                    "reset_time": reset_gemini_5h,
+                },
+            ],
+        },
+        {
+            "name": "Claude and GPT models",
+            "buckets": [
+                {
+                    "id": "3p-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": claude_weekly,
+                    "reset_time": reset_claude_weekly,
+                },
+                {
+                    "id": "3p-5h",
+                    "window": "5h",
+                    "remaining_fraction": claude_5h,
+                    "reset_time": reset_claude_5h,
+                },
+            ],
+        },
+    ]
+    if grupos_extra:
+        grupos.extend(grupos_extra)
+    return {"status": "SUCCESS", "command": {"data": {"groups": grupos}}}
+
+
+def _cuotas_desde_payload(config: dict, payload: dict) -> dict:
+    """Ejecuta `leer_cuotas_agy` sobre un payload falso sin tocar binarios reales."""
+    return bolsas_motores.leer_cuotas_agy(
+        config,
+        agy_bin="agy-falso.exe",
+        ejecutar=lambda *a, **k: SimpleNamespace(
+            returncode=0, stdout=json.dumps(payload), stderr=""
+        ),
+    )
+
+
+class _PopenFalso:
+    """Proceso falso configurable para simular ejecucion sincrona en `runner`."""
+
+    def __init__(self, *, returncode: int = 0, stdout: str = "", stderr: str = "", expira: bool = False):
+        self.pid = 7777
+        self._rc = returncode
+        self._stdout = stdout
+        self._stderr = stderr
+        self._expira = expira
+        self.returncode = None
+
+    def escribir_salidas(self, fo, fe) -> None:
+        if self._stdout:
+            fo.write(self._stdout.encode("utf-8"))
+            fo.flush()
+        if self._stderr:
+            fe.write(self._stderr.encode("utf-8"))
+            fe.flush()
+
+    def wait(self, timeout=None):
+        if self._expira:
+            raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
+        self.returncode = self._rc
+        return self._rc
+
+
+# --- (a) Cascada de 3 bolsas y extensibilidad a 4+ bolsas ---
+
+
+def test_cascada_tres_bolsas_y_caida_progresiva(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+
+    # 1) Todas con cuota -> agy-gemini
+    cuotas_ok = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    sel1 = bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas_ok)
+    assert sel1["bolsa_id"] == "agy-gemini"
+    assert sel1["motor"] == "agy"
+    assert sel1["provider"] == "agy"
+    assert sel1["model"] == "gemini-helium-low"
+    assert sel1["candidatas_restantes"] == ["agy-claude", "openrouter"]
+
+    # 2) agy-gemini agotada -> cae a agy-claude
+    cuotas_claude = _cuotas_desde_payload(cfg, _payload_agy_usage(gemini_5h=0.05))
+    sel2 = bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas_claude)
+    assert sel2["bolsa_id"] == "agy-claude"
+    assert sel2["motor"] == "agy"
+    assert sel2["model"] == "claude-sonnet-5-5-low"
+    assert sel2["candidatas_restantes"] == ["openrouter"]
+    assert [d["bolsa_id"] for d in sel2["bolsas_descartadas"]] == ["agy-gemini"]
+
+    # 3) agy-gemini y agy-claude agotadas -> cae a openrouter (SSOT)
+    cuotas_or = _cuotas_desde_payload(cfg, _payload_agy_usage(gemini_5h=0.02, claude_weekly=0.04))
+    sel3 = bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas_or)
+    assert sel3["bolsa_id"] == "openrouter"
+    assert sel3["motor"] == "cline"
+    assert sel3["provider"] == "openrouter"
+    assert sel3["model"] == "@preset/ejecutor-cohere-fp8"
+    assert sel3["candidatas_restantes"] == []
+    assert [d["bolsa_id"] for d in sel3["bolsas_descartadas"]] == ["agy-gemini", "agy-claude"]
+
+
+def test_extensibilidad_cuatro_o_mas_bolsas_solo_por_config(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cfg["orden_cascada"] = ["agy-gemini", "agy-extra", "agy-claude", "openrouter"]
+    cfg["bolsas"]["agy-extra"] = {
+        "motor": "agy",
+        "habilitada": True,
+        "grupo_cuota": "Extra Models",
+        "bucket_ids": ["extra-5h", "extra-weekly"],
+        "piso_reserva_fraccion": 0.15,
+        "modelo_default": "extra-model-fast",
+        "modelos_por_rol": {"documentador": "extra-model-doc"},
+        "modelos_permitidos": ["extra-model-fast", "extra-model-doc"],
+        "modo_permisos": "accept-edits",
+    }
+    bolsas_motores.guardar_config(cfg, rutas["config"])
+
+    payload = _payload_agy_usage(
+        gemini_5h=0.01,
+        grupos_extra=[
+            {
+                "name": "Extra Models",
+                "buckets": [
+                    {"id": "extra-5h", "window": "5h", "remaining_fraction": 0.40, "reset_time": "2026-12-20T22:00:00Z"},
+                    {"id": "extra-weekly", "window": "weekly", "remaining_fraction": 0.50, "reset_time": "2026-12-27T00:00:00Z"},
+                ],
+            }
+        ],
+    )
+    cuotas = _cuotas_desde_payload(cfg, payload)
+    sel = bolsas_motores.resolver_motor_rol("documentador", cuotas=cuotas)
+
+    assert sel["bolsa_id"] == "agy-extra"
+    assert sel["motor"] == "agy"
+    assert sel["model"] == "extra-model-doc"
+    assert sel["candidatas_restantes"] == ["agy-claude", "openrouter"]
+
+
+def test_cuotas_error_binario_o_timeout_cae_a_openrouter_y_sin_bolsas_falla_cerrado(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+
+    def timeout_exec(*a, **k):
+        raise subprocess.TimeoutExpired(cmd="agy", timeout=15)
+
+    cuotas_to = bolsas_motores.leer_cuotas_agy(cfg, agy_bin="agy-falso.exe", ejecutar=timeout_exec)
+    assert cuotas_to["ok"] is False
+    sel = bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas_to)
+    assert sel["bolsa_id"] == "openrouter"
+
+    # Si openrouter tambien esta deshabilitada -> fail-closed
+    cfg["bolsas"]["openrouter"]["habilitada"] = False
+    bolsas_motores.guardar_config(cfg, rutas["config"])
+    with pytest.raises(bolsas_motores.BolsaNoDisponibleError):
+        bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas_to)
+
+
+# --- (b) Piso de reserva (5h y semanal) y modelos_por_rol ---
+
+
+@pytest.mark.parametrize(
+    ("gemini_5h", "gemini_weekly", "esperada"),
+    [
+        (0.099, 0.90, "agy-claude"),  # 5h bajo piso 0.10
+        (0.90, 0.099, "agy-claude"),  # semanal bajo piso 0.10
+        (0.10, 0.10, "agy-gemini"),   # exactamente en el piso sigue disponible
+    ],
+)
+def test_piso_reserva_fraccion_5h_y_semanal(tmp_path, monkeypatch, gemini_5h, gemini_weekly, esperada):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(
+        cfg, _payload_agy_usage(gemini_5h=gemini_5h, gemini_weekly=gemini_weekly)
+    )
+    sel = bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas)
+    assert sel["bolsa_id"] == esperada
+
+
+def test_modelos_por_rol_arquitecto_y_default_para_otros_roles(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+
+    sel_arq = bolsas_motores.resolver_motor_rol("arquitecto-ecosistema", cuotas=cuotas)
+    assert sel_arq["bolsa_id"] == "agy-gemini"
+    assert sel_arq["model"] == "gemini-helium-medium"
+
+    sel_prog = bolsas_motores.resolver_motor_rol("rol-aula", cuotas=cuotas)
+    assert sel_prog["agent_id"] == "programador"
+    assert sel_prog["model"] == "gemini-helium-low"
+
+
+# --- (c) Activacion, persistencia y expiracion del circuit breaker ---
+
+
+def test_circuit_breaker_activacion_persistencia_y_expiracion(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    t0 = datetime(2026, 12, 20, 17, 0, 0, tzinfo=UTC)
+    reset_5h = "2026-12-20T18:30:00Z"
+
+    # Al inicio no existe el archivo
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+    assert not rutas["breaker"].exists()
+
+    # persistir_breaker=False (simulacion/dry-run) NO escribe agy_estado.json
+    cuotas_bajas = _cuotas_desde_payload(
+        cfg, _payload_agy_usage(gemini_5h=0.05, reset_gemini_5h=reset_5h)
+    )
+    sel_sim = bolsas_motores.resolver_motor_rol(
+        "programador", cuotas=cuotas_bajas, ahora_utc=t0, persistir_breaker=False
+    )
+    assert sel_sim["bolsa_id"] == "agy-claude"
+    assert not rutas["breaker"].exists()
+
+    # persistir_breaker=True activa y persiste el bloqueo en agy_estado.json
+    sel_real = bolsas_motores.resolver_motor_rol(
+        "programador", cuotas=cuotas_bajas, ahora_utc=t0, persistir_breaker=True
+    )
+    assert sel_real["bolsa_id"] == "agy-claude"
+    assert rutas["breaker"].is_file()
+    persistido = bolsas_motores.cargar_estado_breaker(rutas["breaker"])
+    assert persistido["agy-gemini"]["bloqueada_hasta_utc"] == reset_5h
+    assert "cuota_baja_piso" in persistido["agy-gemini"]["motivo"]
+
+    # Incluso si las cuotas subieran, mientras no venza el breaker se descarta agy-gemini
+    cuotas_altas = _cuotas_desde_payload(cfg, _payload_agy_usage(gemini_5h=0.95))
+    sel_durante = bolsas_motores.resolver_motor_rol(
+        "programador", cuotas=cuotas_altas, ahora_utc=t0 + timedelta(minutes=30)
+    )
+    assert sel_durante["bolsa_id"] == "agy-claude"
+    assert any(
+        d["bolsa_id"] == "agy-gemini" and d["motivo"].startswith("circuit_breaker:")
+        for d in sel_durante["bolsas_descartadas"]
+    )
+
+    # Al pasar bloqueada_hasta_utc expira automaticamente y vuelve a agy-gemini
+    t_expirado = datetime(2026, 12, 20, 18, 30, 1, tzinfo=UTC)
+    bloqueada, _ = bolsas_motores.esta_bloqueada("agy-gemini", persistido, t_expirado)
+    assert bloqueada is False
+    sel_despues = bolsas_motores.resolver_motor_rol(
+        "programador", cuotas=cuotas_altas, ahora_utc=t_expirado
+    )
+    assert sel_despues["bolsa_id"] == "agy-gemini"
+
+
+# --- (d) Fallback automatico solo ante cuota/rate-limit/auth/binario ---
+
+
+@pytest.mark.parametrize(
+    ("rc", "stderr", "error_txt", "esperado"),
+    [
+        (1, "429 RESOURCE_EXHAUSTED: quota exceeded", "", True),
+        (1, "", "Rate limit reached for model", True),
+        (1, "User is not logged in; auth required", "", True),
+        (127, "[Errno 2] No such file or directory: 'agy'", "", True),
+        (1, "'agy' is not recognized as an internal or external command", "", True),
+        (1, "AssertionError: 1 != 2", "", False),
+        (1, "", "Task failed due to syntax error", False),
+        (0, "429 warning", "", False),
+    ],
+)
+def test_es_error_fallback_agy_clasifica_solo_errores_de_motor(rc, stderr, error_txt, esperado):
+    es_fb, motivo = bolsas_motores.es_error_fallback_agy(rc, stderr, error_txt)
+    assert es_fb is esperado
+    if esperado:
+        assert motivo.startswith("fallback_agy:")
+    else:
+        assert motivo == ""
+
+
+def test_runner_fallback_cascada_agy_gemini_claude_openrouter(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+
+    comandos_lanzados: list[list[str]] = []
+
+    def fake_popen(cmd, stdout=None, stderr=None, **kwargs):
+        comandos_lanzados.append(list(cmd))
+        n = len(comandos_lanzados)
+        if n == 1:
+            # 1) agy-gemini falla por cuota/429
+            proc = _PopenFalso(returncode=1, stderr="HTTP 429 quota exhausted")
+            proc.escribir_salidas(stdout, stderr)
+            return proc
+        if n == 2:
+            # 2) agy-claude falla por binario ausente (OSError -> rc=127)
+            raise FileNotFoundError("No such file or directory: agy")
+        # 3) openrouter (cline-cli) completa con procedencia valida
+        modelo_ssot = "@preset/ejecutor-cohere-fp8"
+        jsonl = (
+            json.dumps({"type": "say", "say": "text", "text": "Completado"}) + "\n"
+            + json.dumps(
+                {
+                    "type": "run_result",
+                    "finishReason": "completed",
+                    "model": {"id": modelo_ssot, "provider": "openrouter"},
+                    "usage": {"inputTokens": 100, "outputTokens": 20, "totalCost": 0.0012},
+                }
+            )
+            + "\n"
+        )
+        proc = _PopenFalso(returncode=0, stdout=jsonl)
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
+
+    res = lanzar_agente_rol("programador", "corregir bug", detach=False, dry_run=False, forzar=True)
+
+    assert len(comandos_lanzados) == 3
+    assert res["completado"] is True
+    assert res["motor"] == "openrouter"
+    assert res["bolsa_id"] == "openrouter"
+    assert res["fallback_desde"] == "agy-gemini -> agy-claude"
+    assert res["costo_openrouter_usd"] == pytest.approx(0.0012)
+    assert res["cierre"]["fallback_desde"] == "agy-gemini -> agy-claude"
+
+    # El circuit breaker quedo persistido para las dos bolsas fallidas
+    breaker = bolsas_motores.cargar_estado_breaker(rutas["breaker"])
+    assert "agy-gemini" in breaker
+    assert "agy-claude" in breaker
+
+
+def test_runner_no_hace_fallback_ante_error_normal_ni_timeout(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+
+    # Caso A: error normal de tarea en agy-gemini -> NO salta a agy-claude
+    intentos: list[list[str]] = []
+
+    def popen_error_tarea(cmd, stdout=None, stderr=None, **kwargs):
+        intentos.append(list(cmd))
+        proc = _PopenFalso(returncode=1, stderr="pytest failed: AssertionError")
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_error_tarea)
+    res_err = lanzar_agente_rol("programador", "tarea normal", detach=False, forzar=True)
+    assert len(intentos) == 1
+    assert res_err["completado"] is False
+    assert res_err["motor"] == "agy"
+    assert res_err["bolsa_id"] == "agy-gemini"
+    assert "fallback_desde" not in res_err
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+
+    # Caso B: timeout del hijo -> NO salta y NO activa breaker
+    intentos_to: list[list[str]] = []
+
+    def popen_timeout(cmd, stdout=None, stderr=None, **kwargs):
+        intentos_to.append(list(cmd))
+        return _PopenFalso(returncode=-1, expira=True)
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_timeout)
+    monkeypatch.setattr(runner, "_esperar_hijo", lambda *a, **k: runner._SIGUE_CORRIENDO)
+    monkeypatch.setattr(runner.presupuesto, "detener_proceso", lambda _pid: True)
+    res_to = lanzar_agente_rol("programador", "tarea lenta", timeout=1, detach=False, forzar=True)
+    assert len(intentos_to) == 1
+    assert res_to["timeout"] is True
+    assert res_to["estado"] == "detenido_por_timeout"
+    assert res_to["motor"] == "agy"
+    assert res_to["bolsa_id"] == "agy-gemini"
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+
+
+# --- (e) CLI de bolsas_motores ---
+
+
+def test_cli_estado_json_y_simular(tmp_path, monkeypatch, capsys):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+
+    rc = bolsas_motores.main(
+        ["--estado"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+        cuotas_inyectadas=cuotas,
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Estado multi-bolsa" in out
+    assert "agy-gemini" in out
+    assert "Lima" in out
+
+    rc_json = bolsas_motores.main(
+        ["--estado", "--json"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+        cuotas_inyectadas=cuotas,
+    )
+    datos = json.loads(capsys.readouterr().out)
+    assert rc_json == 0
+    assert datos["politica_activa"] == "cascada"
+    assert datos["bolsas"]["agy-gemini"]["cuota_disponible"] is True
+
+    rc_sim = bolsas_motores.main(
+        ["--simular", "arquitecto-ecosistema", "--json"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+        cuotas_inyectadas=cuotas,
+    )
+    sim = json.loads(capsys.readouterr().out)
+    assert rc_sim == 0
+    assert sim["bolsa_id"] == "agy-gemini"
+    assert sim["model"] == "gemini-helium-medium"
+    assert not rutas["breaker"].exists()
+
+
+def test_cli_admin_modelos_orden_politica_habilitar_y_reset_breaker(tmp_path, monkeypatch, capsys):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+
+    # --cambiar-modelo valida modelos_permitidos y permite override con --forzar
+    rc_bad = bolsas_motores.main(
+        ["--bolsa", "agy-gemini", "--cambiar-modelo", "modelo-no-listado"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+    )
+    assert rc_bad == 2
+    assert "no permitido" in capsys.readouterr().err
+
+    rc_forzar = bolsas_motores.main(
+        ["--bolsa", "agy-gemini", "--cambiar-modelo", "modelo-experimental", "--forzar"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+    )
+    assert rc_forzar == 0
+    capsys.readouterr()
+    assert bolsas_motores.cargar_config(rutas["config"])["bolsas"]["agy-gemini"]["modelo_default"] == "modelo-experimental"
+
+    # --cambiar-modelo por rol
+    rc_rol = bolsas_motores.main(
+        ["--bolsa", "agy-gemini", "--rol", "programador", "--cambiar-modelo", "gemini-helium-high"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+    )
+    assert rc_rol == 0
+    capsys.readouterr()
+    assert (
+        bolsas_motores.cargar_config(rutas["config"])["bolsas"]["agy-gemini"]["modelos_por_rol"]["programador"]
+        == "gemini-helium-high"
+    )
+
+    # --cambiar-orden
+    rc_ord = bolsas_motores.main(
+        ["--cambiar-orden", "agy-claude,openrouter,agy-gemini"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+    )
+    assert rc_ord == 0
+    capsys.readouterr()
+    assert bolsas_motores.cargar_config(rutas["config"])["orden_cascada"] == [
+        "agy-claude",
+        "openrouter",
+        "agy-gemini",
+    ]
+
+    # --politica solo-bolsa y regreso a cascada
+    rc_pol_bad = bolsas_motores.main(
+        ["--politica", "solo-bolsa"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+    )
+    assert rc_pol_bad == 2
+    capsys.readouterr()
+
+    rc_pol = bolsas_motores.main(
+        ["--politica", "solo-bolsa", "--bolsa", "agy-claude"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+    )
+    assert rc_pol == 0
+    capsys.readouterr()
+    cfg_pol = bolsas_motores.cargar_config(rutas["config"])
+    assert cfg_pol["politica_activa"] == "solo-bolsa"
+    assert cfg_pol["bolsa_forzada"] == "agy-claude"
+
+    # --deshabilitar / --habilitar
+    assert bolsas_motores.main(["--deshabilitar", "agy-gemini"], ruta_config_path=rutas["config"]) == 0
+    assert bolsas_motores.cargar_config(rutas["config"])["bolsas"]["agy-gemini"]["habilitada"] is False
+    assert bolsas_motores.main(["--habilitar", "agy-gemini"], ruta_config_path=rutas["config"]) == 0
+    assert bolsas_motores.cargar_config(rutas["config"])["bolsas"]["agy-gemini"]["habilitada"] is True
+    capsys.readouterr()
+
+    # --reset-breaker individual y global
+    bolsas_motores.bloquear_bolsa("agy-gemini", "cuota", cooldown_min=15, ruta=rutas["breaker"])
+    bolsas_motores.bloquear_bolsa("agy-claude", "cuota", cooldown_min=15, ruta=rutas["breaker"])
+    assert bolsas_motores.main(
+        ["--reset-breaker", "agy-gemini"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+    ) == 0
+    estado_parcial = bolsas_motores.cargar_estado_breaker(rutas["breaker"])
+    assert "agy-gemini" not in estado_parcial
+    assert "agy-claude" in estado_parcial
+
+    assert bolsas_motores.main(
+        ["--reset-breaker"],
+        ruta_config_path=rutas["config"],
+        ruta_breaker_path=rutas["breaker"],
+    ) == 0
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+
+
+# --- (f) Traduccion de salida JSON de agy a .cierre.json ---
+
+
+def test_cierre_agy_traduce_json_a_cierre_con_trazabilidad_y_procedencia_valida(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    out_path = rutas["logs"] / "deleg_agy123.out.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path = rutas["logs"] / "deleg_agy123.meta.json"
+    cierre_path = rutas["logs"] / "deleg_agy123.cierre.json"
+
+    out_path.write_text(
+        json.dumps(
+            {
+                "status": "SUCCESS",
+                "model": "gemini-helium-medium",
+                "response": "Entrega cerrada correctamente",
+                "num_turns": 3,
+                "duration_seconds": 4.25,
+                "usage": {"input_tokens": 1000, "cache_read_tokens": 600, "output_tokens": 150},
+            }
+        ),
+        encoding="utf-8",
+    )
+    meta_path.write_text(
+        json.dumps(
+            {
+                "agent_id": "arquitecto-ecosistema",
+                "provider": "agy",
+                "model": "gemini-helium-medium",
+                "clave": "clave-agy-test-001",
+                "panel": str(rutas["ledger"]),
+                "pid": 9999,
+                "motor": "agy",
+                "bolsa_id": "agy-gemini",
+                "fallback_desde": "agy-extra",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    res_cierre = cierre.cerrar_despacho(out_path, returncode=0)
+
+    assert res_cierre["estado"] == "completado"
+    assert res_cierre["estado"] != "procedencia_rechazada"
+    assert res_cierre["motor"] == "agy"
+    assert res_cierre["bolsa_id"] == "agy-gemini"
+    assert res_cierre["costo_usd"] == 0.0
+    assert res_cierre["costo_openrouter_usd"] == 0.0
+    assert res_cierre["fallback_desde"] == "agy-extra"
+    assert res_cierre["procedencia"] == "MATCH"
+    assert res_cierre["verificado"] is True
+    assert res_cierre["inputTokens"] == 1000
+    assert res_cierre["cacheReadTokens"] == 600
+    assert res_cierre["outputTokens"] == 150
+    assert res_cierre["iterations"] == 3
+    assert res_cierre["durationMs"] == 4250
+    assert res_cierre["tasaCache"] == pytest.approx(0.6)
+
+    en_disco = json.loads(cierre_path.read_text(encoding="utf-8"))
+    assert en_disco["motor"] == "agy"
+    assert en_disco["bolsa_id"] == "agy-gemini"
+    assert en_disco["costo_openrouter_usd"] == 0.0
+    assert en_disco["fallback_desde"] == "agy-extra"
+
+    # Idempotente en segunda llamada
+    assert cierre.cerrar_despacho(out_path, returncode=0) == en_disco
+
+
+# --- (g) --model explicito en memoria_consolidador.construir_comando_ejecutor('agy', ...) ---
+
+
+def test_memoria_consolidador_construir_comando_agy_incluye_model_explicito(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cfg["bolsas"]["agy-gemini"]["modelos_por_rol"]["documentador"] = "gemini-4-hydrogen-low"
+    bolsas_motores.guardar_config(cfg, rutas["config"])
+
+    cmd = memoria_consolidador.construir_comando_ejecutor(
+        "agy",
+        "Consolida cierre",
+        raiz=tmp_path,
+        agy_bin="agy-falso.exe",
+        timeout_s=120,
+    )
+
+    assert cmd[0] == "agy-falso.exe"
+    assert "--model" in cmd
+    idx_modelo = cmd.index("--model")
+    assert cmd[idx_modelo + 1] == "gemini-4-hydrogen-low"
+    assert "--print-timeout" in cmd
+    assert "-p" in cmd

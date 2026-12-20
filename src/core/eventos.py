@@ -72,6 +72,21 @@ def buscar_evento_done(ruta_salida):
             run_result = obj
     crudo = done if done is not None else run_result
     if crudo is None:
+        try:
+            texto = Path(ruta_salida).read_text(encoding="utf-8", errors="replace").strip()
+            obj = json.loads(texto) if texto else None
+        except (OSError, json.JSONDecodeError):
+            obj = None
+        if isinstance(obj, dict) and "status" in obj and ("response" in obj or "error" in obj or "usage" in obj):
+            ok = str(obj.get("status") or "").strip().upper() == "SUCCESS" and not obj.get("error")
+            return {
+                "tipo": "agy_result",
+                "reason": "completed" if ok else "error",
+                "texto": obj.get("response") or obj.get("error") or "",
+                "iteraciones": obj.get("num_turns"),
+                "uso": obj.get("usage"),
+                "crudo": obj,
+            }
         return None
     return {
         "tipo": "done" if done is not None else "run_result",

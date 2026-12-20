@@ -17,7 +17,9 @@ tests de roles.
 from __future__ import annotations
 
 import json
+import math
 import os
+import shutil
 from pathlib import Path
 
 # Raiz del proyecto (roles_repo.py esta en src/core/)
@@ -214,3 +216,41 @@ def construir_comando(agent_id, task, timeout=0, json_output=True, yolo=True):
         cmd += ["--timeout", str(timeout)]
     cmd.append(agregar_restriccion_env(task))
     return cmd, provider, model, prioridad
+
+
+def encontrar_agy() -> str | None:
+    """Localiza el ejecutable de `agy` (%LOCALAPPDATA%\\agy\\bin\\agy.exe o PATH)."""
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        candidato = Path(local) / "agy" / "bin" / "agy.exe"
+        if candidato.exists():
+            return str(candidato)
+    return shutil.which("agy")
+
+
+def construir_comando_agy(
+    agent_id: str,
+    task: str,
+    model: str,
+    timeout: int = 0,
+    modo_permisos: str = "accept-edits",
+    json_output: bool = True,
+    agy_bin: str | None = None,
+) -> list[str]:
+    """Construye el comando CLI de `agy` inyectando system prompt y restricciones en `-p`."""
+    agent_id = normalizar_rol(agent_id)
+    resolver_modelo_rol(agent_id)
+    system_prompt = cargar_system_prompt(agent_id) + _bloque_skills(agent_id) + _GUARDRAIL_TERMINAL
+    prompt = f"{system_prompt}\n\n## TAREA\n{agregar_restriccion_env(task)}"
+
+    binario = agy_bin or encontrar_agy() or "agy"
+    cmd = [binario, "--model", str(model)]
+    if modo_permisos:
+        cmd += ["--mode", str(modo_permisos)]
+    if timeout and int(timeout) > 0:
+        minutos = max(1, math.ceil(int(timeout) / 60))
+        cmd += ["--print-timeout", f"{minutos}m"]
+    if json_output:
+        cmd += ["--output-format", "json"]
+    cmd += ["-p", prompt]
+    return cmd

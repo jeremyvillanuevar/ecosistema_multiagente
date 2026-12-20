@@ -15,13 +15,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import shutil
+import math
 import subprocess
 import sys
 from pathlib import Path
 
-from src.core import roles_repo
+from src.core import bolsas_motores, roles_repo
 from src.core.consola import habilitar_utf8
 from src.core.memoria_check import MAX_LINEAS_INDICE, verificar_memoria
 from src.systems.skillopt.lecciones import sincronizar_lecciones_cierre
@@ -32,12 +31,7 @@ EJECUTORES_VALIDOS = ("agy", "cline")
 
 def encontrar_agy() -> str | None:
     """Localiza el ejecutable de `agy` (%LOCALAPPDATA%\\agy\\bin\\agy.exe o PATH)."""
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        candidato = Path(local) / "agy" / "bin" / "agy.exe"
-        if candidato.exists():
-            return str(candidato)
-    return shutil.which("agy")
+    return roles_repo.encontrar_agy()
 
 
 def _correr_git(args: list[str], raiz: Path, ejecutar, *, strip: bool = True) -> tuple[int, str]:
@@ -164,7 +158,9 @@ def construir_comando_ejecutor(
         binario = agy_bin or encontrar_agy()
         if not binario:
             raise FileNotFoundError("agy no esta instalado ni en LOCALAPPDATA ni en PATH")
-        return [binario, "--print-timeout", "5m", "-p", prompt]
+        modelo = bolsas_motores.resolver_modelo_agy_para_rol("documentador")
+        minutos = max(1, math.ceil(max(1, int(timeout_s)) / 60))
+        return [binario, "--model", modelo, "--print-timeout", f"{minutos}m", "-p", prompt]
     if ejecutor == "cline":
         cmd, _provider, _model, _prioridad = roles_repo.construir_comando(
             "documentador",
