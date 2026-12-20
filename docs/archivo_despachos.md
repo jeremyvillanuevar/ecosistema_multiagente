@@ -193,3 +193,17 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 
 <a id="s2-43"></a>
 ## S2.43 FASE 0 de autogestión y autodiagnóstico: verificador de salud unificado
+
+<a id="s2-44"></a>
+## S2.44 F2 · compuerta de procedencia de la sesión de escritorio (resultado negativo)
+
+Cierre sin despachos de código: la compuerta del paso 0 midió que el payload del hook
+`PreToolUse` de Cline **no trae el modelo ni el provider** en ninguna profundidad, así que no se
+implementó el hook de captura ni `src/core/procedencia_sesion.py` (habría sido evidencia
+fabricada) y F2 se salta a F3. Evidencia y decisión en
+`docs/bitacora_cline/41_f2_procedencia_sesion.md`.
+
+Nota de contabilidad: este cierre **no** fija `version_vigente` en
+`src/core/config_archivo_despachos.json` (sigue en `S2.42`); el desfase está registrado como
+`F2-H2` en `BACKLOG.md`.
+
