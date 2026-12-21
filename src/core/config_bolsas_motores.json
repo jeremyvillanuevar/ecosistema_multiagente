@@ -1,5 +1,6 @@
 {
   "_comentario": "Configuracion declarativa multi-bolsa de motores y modelos (extensible a N bolsas). Permite cambiar orden, politica, bolsa forzada y modelos permitidos sin editar codigo.",
+  "_comentario_permisos": "modo_permisos='auto' fue verificado en Windows headless para permitir comandos (Bash); 'accept-edits' auto-deniega comandos y deja response vacio.",
   "orden_cascada": [
     "agy-gemini",
     "agy-claude",
@@ -33,7 +34,7 @@
         "gemini-4-neon-medium",
         "gemini-4-neon-high"
       ],
-      "modo_permisos": "accept-edits"
+      "modo_permisos": "auto"
     },
     "agy-claude": {
       "motor": "agy",
@@ -53,7 +54,7 @@
         "claude-opus-5-5-low",
         "claude-opus-5-5-medium"
       ],
-      "modo_permisos": "accept-edits"
+      "modo_permisos": "auto"
     },
     "openrouter": {
       "motor": "cline",

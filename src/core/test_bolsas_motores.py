@@ -14,7 +14,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.core import bolsas_motores, cierre, gate_modelos, memoria_consolidador, runner
+from src.core import (
+    bolsas_motores,
+    cierre,
+    gate_modelos,
+    ledger,
+    memoria_consolidador,
+    roles_repo,
+    runner,
+)
 from src.core.delegacion import lanzar_agente_rol
 
 _CONFIG_REAL = Path(__file__).resolve().parent / "config_bolsas_motores.json"
@@ -678,3 +686,279 @@ def test_memoria_consolidador_construir_comando_agy_incluye_model_explicito(tmp_
     assert cmd[idx_modelo + 1] == "gemini-4-hydrogen-low"
     assert "--print-timeout" in cmd
     assert "-p" in cmd
+
+
+# --- (h) Permisos headless auto, validacion estricta de cierre agy y fallback sin breaker ---
+
+
+def test_cierre_agy_falla_con_denied_actions_y_no_bloquea_idempotencia(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    out_path = rutas["logs"] / "deleg_agy_denied.out.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cierre_path = rutas["logs"] / "deleg_agy_denied.cierre.json"
+    clave = "clave-agy-denied-001"
+
+    # Simula un registro previo "lanzado" en el ledger para verificar que "fallido" lo reemplaza como ultimo estado
+    ledger.anotar_despacho(clave, rutas["ledger"], estado="lanzado")
+    out_path.write_text(
+        json.dumps(
+            {
+                "status": "SUCCESS",
+                "model": "gemini-helium-low",
+                "response": "",
+                "denied_actions": [{"action": "command", "display_name": "Bash"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    meta = {
+        "agent_id": "consulta-genealogia",
+        "provider": "agy",
+        "model": "gemini-helium-low",
+        "clave": clave,
+        "panel": str(rutas["ledger"]),
+        "pid": 4321,
+        "motor": "agy",
+        "bolsa_id": "agy-gemini",
+    }
+
+    cierre_obj, _metricas, _proc = bolsas_motores.construir_cierre_agy(out_path, meta, returncode=0)
+    assert cierre_obj["estado"] != "completado"
+    assert cierre_obj["estado"] == "fallido"
+    assert cierre_obj["verificado"] is False
+    assert cierre_obj["motivo_fallo"] == "acciones_denegadas_headless"
+    assert "Bash" in cierre_obj["acciones_denegadas"]
+    assert cierre_obj["denied_actions"] == [{"action": "command", "display_name": "Bash"}]
+    assert cierre_obj["response"] == ""
+
+    res_exec = bolsas_motores.ejecutar_cierre_agy(
+        out_path,
+        meta,
+        cierre_path,
+        returncode=0,
+        registrar_fn=lambda _p: None,
+        anotar_fn=ledger.anotar_despacho,
+        finops_fn=lambda *_a: None,
+        archivar_fn=lambda *_a: None,
+        liberar_lock_fn=lambda **_k: None,
+    )
+    assert res_exec["estado"] == "fallido"
+    lineas = [json.loads(line) for line in rutas["ledger"].read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert lineas[-1]["clave"] == clave
+    assert lineas[-1]["estado"] == "fallido"
+    assert lineas[-1]["motivo_fallo"] == "acciones_denegadas_headless"
+    assert lineas[-1]["verificado"] is False
+    assert ledger.despacho_reciente(clave, rutas["ledger"]) is False
+
+
+def test_cierre_agy_falla_con_response_vacia_y_acepta_response_normal(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    out_vacio = rutas["logs"] / "deleg_agy_vacio.out.json"
+    out_vacio.parent.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "agent_id": "programador",
+        "provider": "agy",
+        "model": "gemini-helium-low",
+        "clave": "clave-agy-vacio-001",
+        "panel": str(rutas["ledger"]),
+        "pid": 1111,
+        "motor": "agy",
+        "bolsa_id": "agy-gemini",
+    }
+
+    out_vacio.write_text(
+        json.dumps({"status": "SUCCESS", "model": "gemini-helium-low", "response": "   "}),
+        encoding="utf-8",
+    )
+    cierre_vacio, _, _ = bolsas_motores.construir_cierre_agy(out_vacio, meta, returncode=0)
+    assert cierre_vacio["estado"] == "fallido"
+    assert cierre_vacio["estado"] != "completado"
+    assert cierre_vacio["verificado"] is False
+    assert cierre_vacio["motivo_fallo"] == "respuesta_vacia_agy"
+
+    out_ok = rutas["logs"] / "deleg_agy_ok.out.json"
+    out_ok.write_text(
+        json.dumps({"status": "SUCCESS", "model": "gemini-helium-low", "response": "OK_CMD"}),
+        encoding="utf-8",
+    )
+    cierre_ok, _, _ = bolsas_motores.construir_cierre_agy(out_ok, meta, returncode=0)
+    assert cierre_ok["estado"] == "completado"
+    assert cierre_ok["verificado"] is True
+    assert cierre_ok["response"] == "OK_CMD"
+    assert "motivo_fallo" not in cierre_ok
+
+
+def test_comando_agy_usa_mode_auto_desde_config_real_sin_skip_permissions(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg_real = bolsas_motores.cargar_config(_CONFIG_REAL)
+    assert cfg_real["bolsas"]["agy-gemini"]["modo_permisos"] == "auto"
+    assert cfg_real["bolsas"]["agy-claude"]["modo_permisos"] == "auto"
+
+    cuotas_gemini = _cuotas_desde_payload(cfg_real, _payload_agy_usage())
+    sel_gemini = bolsas_motores.resolver_motor_rol("consulta-genealogia", cuotas=cuotas_gemini)
+    cmd_gem, _env_g, _ = bolsas_motores.preparar_ejecucion(
+        "consulta-genealogia",
+        "consulta de prueba",
+        sel_gemini,
+        timeout=60,
+        json_output=True,
+        yolo=True,
+        profundidad=0,
+        proposito="diario",
+        construir_cline_fn=roles_repo.construir_comando,
+        aplicar_proposito_fn=lambda c, _p: c,
+        entorno_proposito_fn=lambda e, _p: e,
+        sin_llave_fn=lambda e: e,
+        dry_run=True,
+    )
+
+    cuotas_claude = _cuotas_desde_payload(cfg_real, _payload_agy_usage(gemini_5h=0.01))
+    sel_claude = bolsas_motores.resolver_motor_rol("consulta-genealogia", cuotas=cuotas_claude)
+    cmd_cla, _env_c, _ = bolsas_motores.preparar_ejecucion(
+        "consulta-genealogia",
+        "consulta de prueba",
+        sel_claude,
+        timeout=60,
+        json_output=True,
+        yolo=True,
+        profundidad=0,
+        proposito="diario",
+        construir_cline_fn=roles_repo.construir_comando,
+        aplicar_proposito_fn=lambda c, _p: c,
+        entorno_proposito_fn=lambda e, _p: e,
+        sin_llave_fn=lambda e: e,
+        dry_run=True,
+    )
+
+    cmd_default = roles_repo.construir_comando_agy("programador", "hola", "gemini-helium-low")
+
+    for cmd in (cmd_gem, cmd_cla, cmd_default):
+        assert "--mode" in cmd
+        assert cmd[cmd.index("--mode") + 1] == "auto"
+        assert "--dangerously-skip-permissions" not in cmd
+
+    # Confirma que limpiar rutas temporales no altero nada del repo
+    assert rutas["config"].is_file()
+
+
+@pytest.mark.parametrize(
+    ("payload_stdout", "motivo_esperado"),
+    [
+        (
+            {
+                "status": "SUCCESS",
+                "response": "",
+                "denied_actions": [{"action": "command", "display_name": "Bash"}],
+            },
+            "fallback_agy:acciones_denegadas_headless",
+        ),
+        (
+            {"status": "SUCCESS", "response": "   "},
+            "fallback_agy:respuesta_vacia_agy",
+        ),
+    ],
+)
+def test_evaluar_fallback_agy_salta_sin_bloquear_breaker_por_entorno_headless(
+    tmp_path, monkeypatch, payload_stdout, motivo_esperado
+):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    seleccion = {
+        "bolsa_id": "agy-gemini",
+        "motor": "agy",
+        "politica": "cascada",
+        "candidatas_restantes": ["agy-claude", "openrouter"],
+    }
+    resultado = {
+        "returncode": 0,
+        "completado": False,
+        "stdout": json.dumps(payload_stdout),
+        "stderr": "",
+    }
+
+    debe_saltar, saltadas, motivos = bolsas_motores.evaluar_fallback_tras_ejecucion(
+        seleccion,
+        resultado,
+        bolsas_saltadas=[],
+        motivos_saltos=[],
+        politica="cascada",
+        ruta_breaker=rutas["breaker"],
+    )
+
+    assert debe_saltar is True
+    assert saltadas == ["agy-gemini"]
+    assert motivos == [motivo_esperado]
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+    assert not rutas["breaker"].exists()
+
+
+def test_runner_fallback_headless_agy_avanza_sin_bucle_ni_breaker(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+
+    comandos_lanzados: list[list[str]] = []
+
+    def fake_popen(cmd, stdout=None, stderr=None, **kwargs):
+        comandos_lanzados.append(list(cmd))
+        n = len(comandos_lanzados)
+        if n == 1:
+            # 1) agy-gemini rc=0 con denied_actions -> no bloquea breaker, salta a agy-claude
+            proc = _PopenFalso(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "status": "SUCCESS",
+                        "model": "gemini-helium-low",
+                        "response": "",
+                        "denied_actions": [{"action": "command", "display_name": "Bash"}],
+                    }
+                ),
+            )
+            proc.escribir_salidas(stdout, stderr)
+            return proc
+        if n == 2:
+            # 2) agy-claude rc=0 con response vacia -> no vuelve a agy-gemini, salta a openrouter
+            proc = _PopenFalso(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "status": "SUCCESS",
+                        "model": "claude-sonnet-5-5-low",
+                        "response": "  ",
+                    }
+                ),
+            )
+            proc.escribir_salidas(stdout, stderr)
+            return proc
+        # 3) openrouter completa
+        modelo_ssot = "@preset/ejecutor-cohere-fp8"
+        jsonl = (
+            json.dumps({"type": "say", "say": "text", "text": "OK"}) + "\n"
+            + json.dumps(
+                {
+                    "type": "run_result",
+                    "finishReason": "completed",
+                    "model": {"id": modelo_ssot, "provider": "openrouter"},
+                    "usage": {"inputTokens": 50, "outputTokens": 10, "totalCost": 0.0005},
+                }
+            )
+            + "\n"
+        )
+        proc = _PopenFalso(returncode=0, stdout=jsonl)
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
+
+    res = lanzar_agente_rol("programador", "prueba headless fallback", detach=False, dry_run=False, forzar=True)
+
+    assert len(comandos_lanzados) == 3
+    assert res["completado"] is True
+    assert res["bolsa_id"] == "openrouter"
+    assert res["fallback_desde"] == "agy-gemini -> agy-claude"
+    assert (
+        res["fallback_motivo"]
+        == "fallback_agy:acciones_denegadas_headless; fallback_agy:respuesta_vacia_agy"
+    )
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}

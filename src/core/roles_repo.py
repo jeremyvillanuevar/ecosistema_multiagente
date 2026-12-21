@@ -233,7 +233,7 @@ def construir_comando_agy(
     task: str,
     model: str,
     timeout: int = 0,
-    modo_permisos: str = "accept-edits",
+    modo_permisos: str = "auto",
     json_output: bool = True,
     agy_bin: str | None = None,
 ) -> list[str]:

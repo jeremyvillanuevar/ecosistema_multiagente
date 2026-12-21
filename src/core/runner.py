@@ -223,7 +223,7 @@ def _despachar_en_segundo_plano(
         "stdout": "" if rechazada else _leer_si_existe(out_path),
         "stderr": _leer_si_existe(err_path),
     }
-    if estado_cierre in ("procedencia_rechazada", "detenido_por_barrera"):
+    if estado_cierre in ("procedencia_rechazada", "detenido_por_barrera", "fallido"):
         resultado["estado"] = estado_cierre
     if sesion is not None:
         resultado["sesion"] = sesion
@@ -355,24 +355,20 @@ def lanzar_agente_rol(
             logger.warning(bloqueo_lock["motivo"])
             return _con_nombre_operativo({**bloqueo_lock, "agent_id": agent_id, "clave": clave}, agent_id)
 
-    bolsa_actual = bolsa
-    modelo_actual = modelo
-    bolsas_saltadas: list[str] = []
-    motivos_saltos: list[str] = []
+    estado_fb = bolsas_motores.iniciar_estado_fallback(bolsa, modelo)
 
     while True:
-        seleccion = bolsas_motores.resolver_motor_rol(
-            agent_id,
-            bolsa_override=bolsa_actual,
-            modelo_override=modelo_actual,
-            politica_override=politica,
-            persistir_breaker=not dry_run,
+        seleccion, cierre_fb = bolsas_motores.resolver_siguiente_bolsa(
+            agent_id, estado_fb, politica=politica, dry_run=dry_run
         )
+        if cierre_fb is not None:
+            return _con_nombre_operativo(cierre_fb, agent_id)
+        assert seleccion is not None
         provider = seleccion["provider"]
         model = seleccion["model"]
         prioridad = seleccion["prioridad"]
         motor_pub = "openrouter" if seleccion["motor"] == "cline" else seleccion["motor"]
-        fallback_str = " -> ".join(bolsas_saltadas) if bolsas_saltadas else None
+        fallback_str = " -> ".join(estado_fb["bolsas_saltadas"]) if estado_fb["bolsas_saltadas"] else None
 
         cmd, env, env_vigilante = bolsas_motores.preparar_ejecucion(
             agent_id, task, seleccion,
@@ -456,15 +452,7 @@ def lanzar_agente_rol(
                     liberar_lock_workspace(clave=clave, pid=proc_pid)
                 shutil.rmtree(tmp, ignore_errors=True)
 
-        debe_saltar, bolsas_saltadas, motivos_saltos = bolsas_motores.evaluar_fallback_tras_ejecucion(
-            seleccion, resultado, bolsas_saltadas=bolsas_saltadas,
-            motivos_saltos=motivos_saltos, politica=seleccion["politica"],
-        )
-        if debe_saltar:
-            bolsa_actual = seleccion["candidatas_restantes"][0]
-            modelo_actual = None
+        final = bolsas_motores.avanzar_o_cerrar_fallback(seleccion, resultado, estado_fb)
+        if final is None:
             continue
-        return _con_nombre_operativo(
-            bolsas_motores.enriquecer_resultado_bolsa(resultado, seleccion, bolsas_saltadas, motivos_saltos),
-            agent_id,
-        )
+        return _con_nombre_operativo(final, agent_id)
