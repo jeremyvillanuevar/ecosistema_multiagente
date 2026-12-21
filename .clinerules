@@ -27,6 +27,7 @@ Ante cualquier consulta con tarea de dominio:
    `python -m src.core.delegacion --auto --task "<consulta del usuario>" --detach --espera 18`
    (rol explícito, si el usuario lo nombra: `--agent <rol>` en lugar de `--auto`).
    **Espera acotada a 18 s:** siempre por debajo del corte de ~30 s del shell de Cline Desktop.
+   - **Vía preferida vía MCP:** si el servidor MCP `ecosistema-despacho` está disponible en Cline Desktop, preferir la tool `despachar_y_esperar` (evita el corte de 30 s del shell y el sondeo de `--monitor`); `delegacion.py` por CLI queda como respaldo.
 3. Si el JSON devuelve `"completado": false`, el hijo sigue corriendo. VIGÍLALO en modo
    desacoplado (vuelve al instante, sin riesgo de corte a 30 s), usando la ruta de `"salida"`:
    - Lanza **UNA vez**: `python -m src.core.delegacion --monitor "<salida>" --desacoplado`

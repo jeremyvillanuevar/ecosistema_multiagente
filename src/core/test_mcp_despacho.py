@@ -1,0 +1,418 @@
+"""Pruebas unitarias y end-to-end para el servidor MCP stdio `src/core/mcp_despacho.py`."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from src.core import bolsas_motores, enrutador, logging_config, mcp_despacho, runner
+from src.core.cortacircuito import DelegacionBloqueadaError
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _llamar_tool(name: str, arguments: dict | None = None, req_id: int = 1) -> dict:
+    resp = mcp_despacho.procesar_mensaje(
+        {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments if arguments is not None else {}},
+        }
+    )
+    assert resp is not None
+    return resp
+
+
+def test_protocolo_basico_initialize_ping_notificaciones_y_errores():
+    # initialize soporta versiones declaradas y cae a 2025-06-18 si no
+    r_ok = mcp_despacho.procesar_mensaje(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}
+    )
+    assert r_ok["result"]["protocolVersion"] == "2025-11-25"
+    assert r_ok["result"]["serverInfo"]["name"] == "ecosistema-despacho"
+
+    r_fb = mcp_despacho.procesar_mensaje(
+        {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}}
+    )
+    assert r_fb["result"]["protocolVersion"] == "2025-06-18"
+
+    # Notificaciones sin id no devuelven respuesta
+    assert mcp_despacho.procesar_mensaje({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    assert mcp_despacho.procesar_mensaje({"jsonrpc": "2.0", "method": "notifications/cancelled"}) is None
+
+    # ping y tools/list
+    assert mcp_despacho.procesar_mensaje({"jsonrpc": "2.0", "id": 3, "method": "ping"}) == {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {},
+    }
+    tools = mcp_despacho.procesar_mensaje({"jsonrpc": "2.0", "id": 4, "method": "tools/list"})["result"]["tools"]
+    nombres = {t["name"] for t in tools}
+    assert nombres == {"despachar_y_esperar", "estado_bolsas"}
+
+    # Batch -> -32600, metodo desconocido -> -32601, tool desconocida -> -32602
+    assert mcp_despacho.procesar_mensaje([{"jsonrpc": "2.0", "id": 1, "method": "ping"}])["error"]["code"] == -32600
+    assert mcp_despacho.procesar_mensaje({"jsonrpc": "2.0", "id": 5, "method": "foo/bar"})["error"]["code"] == -32601
+    assert _llamar_tool("tool_inexistente", {}, req_id=6)["error"]["code"] == -32602
+
+
+def test_servidor_loop_stdio_json_invalido_y_eof():
+    entrada = io.StringIO("\n{mal json\n" + json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}) + "\n")
+    salida = io.StringIO()
+    errores = io.StringIO()
+
+    rc = mcp_despacho.ejecutar_servidor(stdin=entrada, stdout_real=salida, stderr=errores)
+    assert rc == 0
+    lineas = salida.getvalue().splitlines()
+    assert len(lineas) == 2
+    assert json.loads(lineas[0])["error"]["code"] == -32700
+    assert json.loads(lineas[1]) == {"jsonrpc": "2.0", "id": 9, "result": {}}
+
+
+def test_servidor_redirige_stream_handler_preexistente(monkeypatch):
+    import logging
+
+    salida = io.StringIO()
+    errores = io.StringIO()
+    lg = logging.getLogger("TestPreexistenteMcp")
+    handler = logging.StreamHandler(salida)
+    lg.addHandler(handler)
+    lg.setLevel(logging.INFO)
+    lg.propagate = False
+
+    def _fake_estado():
+        print("print_suelto")
+        lg.info("log_preexistente")
+        return {"ok": True}
+
+    monkeypatch.setattr(bolsas_motores, "obtener_estado_sistema", _fake_estado)
+    try:
+        req = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {"name": "estado_bolsas", "arguments": {}},
+            }
+        )
+        rc = mcp_despacho.ejecutar_servidor(
+            stdin=io.StringIO(req + "\n"), stdout_real=salida, stderr=errores
+        )
+        assert rc == 0
+        lineas = salida.getvalue().splitlines()
+        assert len(lineas) == 1
+        resp = json.loads(lineas[0])
+        assert resp["id"] == 11
+        assert resp["result"]["isError"] is False
+        assert "print_suelto" in errores.getvalue()
+        assert "log_preexistente" in errores.getvalue()
+    finally:
+        lg.removeHandler(handler)
+
+
+def test_estado_bolsas_mockeado(monkeypatch):
+    estado_fake = {
+        "consultado_lima": "2026-12-20 22:00:00 (Lima)",
+        "politica_activa": "cascada",
+        "bolsas": {"agy-gemini": {"motor": "agy", "cuota_disponible": True}},
+    }
+    monkeypatch.setattr(bolsas_motores, "obtener_estado_sistema", lambda: estado_fake)
+
+    resp = _llamar_tool("estado_bolsas", {})
+    res = resp["result"]
+    assert res["isError"] is False
+    datos = json.loads(res["content"][0]["text"])
+    assert datos["politica_activa"] == "cascada"
+    assert datos["bolsas"]["agy-gemini"]["cuota_disponible"] is True
+
+    def _boom():
+        raise RuntimeError("fallo agy usage")
+
+    monkeypatch.setattr(bolsas_motores, "obtener_estado_sistema", _boom)
+    res_err = _llamar_tool("estado_bolsas", {})["result"]
+    assert res_err["isError"] is True
+    assert "fallo agy usage" in res_err["content"][0]["text"]
+
+
+def test_despachar_y_esperar_agent_explicito_y_ruido_no_sale_a_stdout(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ECOSISTEMA_LOG_DIR", str(tmp_path))
+    logger = logging_config.get_logger("TestMcpRuido")
+    capturado_kwargs: dict = {}
+
+    def _fake_lanzar(agent_id, task, **kwargs):
+        capturado_kwargs["agent_id"] = agent_id
+        capturado_kwargs["task"] = task
+        capturado_kwargs.update(kwargs)
+        print("ruido interno")
+        logger.info("log ruido ecosistema")
+        jsonl = "\n".join(
+            [
+                json.dumps({"type": "run_result", "text": "parcial"}),
+                json.dumps({"type": "run_result", "text": "respuesta final con token=secret123"}),
+            ]
+        )
+        return {
+            "agent_id": agent_id,
+            "motor": "agy",
+            "bolsa_id": "agy-gemini",
+            "model": "gemini-3-flash",
+            "costo_openrouter_usd": 0.0,
+            "completado": True,
+            "returncode": 0,
+            "clave": "abc123",
+            "stdout": jsonl,
+            "stderr": "",
+            "cierre": {"estado": "completado"},
+        }
+
+    monkeypatch.setattr(runner, "lanzar_agente_rol", _fake_lanzar)
+
+    resp = _llamar_tool(
+        "despachar_y_esperar",
+        {
+            "task": "arregla el bug",
+            "agent": "programador",
+            "timeout_s": 900,
+            "bolsa": "agy-gemini",
+            "modelo": "gemini-3-flash",
+            "politica": "cascada",
+            "force": True,
+        },
+    )
+    cap = capsys.readouterr()
+    assert cap.out == ""
+    assert "ruido interno" in cap.err
+    assert "log ruido ecosistema" in cap.err
+
+    assert capturado_kwargs["agent_id"] == "programador"
+    assert capturado_kwargs["task"] == "arregla el bug"
+    assert capturado_kwargs["detach"] is False
+    assert capturado_kwargs["forzar"] is True
+    assert capturado_kwargs["bolsa"] == "agy-gemini"
+    assert capturado_kwargs["modelo"] == "gemini-3-flash"
+    assert capturado_kwargs["politica"] == "cascada"
+    assert capturado_kwargs["timeout"] == 900
+
+    res = resp["result"]
+    assert res["isError"] is False
+    resumen = json.loads(res["content"][0]["text"])
+    assert resumen["completado"] is True
+    assert resumen["estado"] == "completado"
+    assert resumen["motor"] == "agy"
+    assert resumen["bolsa_id"] == "agy-gemini"
+    assert resumen["costo_openrouter_usd"] == 0.0
+    assert resumen["clave"] == "abc123"
+    assert resumen["returncode"] == 0
+    assert "secret123" not in resumen["respuesta"]
+    assert "token=***" in resumen["respuesta"]
+
+
+def test_despachar_y_esperar_ruteo_auto_y_fallback(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ECOSISTEMA_LOG_DIR", str(tmp_path))
+    logger = logging_config.get_logger("Delegacion")
+    for h in logger.handlers:
+        if type(h).__name__ == "StreamHandler":
+            monkeypatch.setattr(h, "stream", sys.stdout)
+
+    decision_fake = enrutador.Decision(
+        rol="arquitecto-ecosistema",
+        metodo=enrutador.METODO_FALLBACK,
+        confianza=0.05,
+        motivo="confianza baja; fail-closed a rol_fallback",
+        ranking=[("arquitecto-ecosistema", 0.05)],
+    )
+    monkeypatch.setattr(enrutador, "enrutar", lambda consulta: decision_fake)
+
+    capturado: dict = {}
+
+    def _fake_lanzar(agent_id, task, **kwargs):
+        capturado["agent_id"] = agent_id
+        capturado.update(kwargs)
+        print("ruido interno")
+        logger.info("log delegado")
+        return {
+            "agent_id": agent_id,
+            "motor": "agy",
+            "bolsa_id": "agy-claude",
+            "model": "claude-sonnet",
+            "costo_openrouter_usd": 0.0,
+            "completado": True,
+            "returncode": 0,
+            "cierre": {"estado": "completado", "response": "ok agy"},
+            "stdout": "",
+            "stderr": "",
+        }
+
+    monkeypatch.setattr(runner, "lanzar_agente_rol", _fake_lanzar)
+
+    resp = _llamar_tool("despachar_y_esperar", {"task": "consulta ambigua"})
+    cap = capsys.readouterr()
+    assert cap.out == ""
+    assert "ruido interno" in cap.err
+    assert "log delegado" in cap.err
+
+    assert capturado["agent_id"] == "arquitecto-ecosistema"
+    assert capturado["detach"] is False
+    assert capturado["timeout"] == 1500
+    assert capturado["forzar"] is False
+
+    res = resp["result"]
+    assert res["isError"] is False
+    resumen = json.loads(res["content"][0]["text"])
+    assert resumen["respuesta"] == "ok agy"
+    assert resumen["aviso_fallback"] is True
+    assert resumen["enrutamiento"]["rol"] == "arquitecto-ecosistema"
+    assert resumen["enrutamiento"]["metodo"] == "fallback"
+
+
+def test_despachar_y_esperar_fallos_excepciones_y_validacion(monkeypatch):
+    # task faltante
+    r_no_task = _llamar_tool("despachar_y_esperar", {})["result"]
+    assert r_no_task["isError"] is True
+
+    # timeout_s > 3300 y booleano
+    r_timeout = _llamar_tool("despachar_y_esperar", {"task": "hola", "timeout_s": 3301})["result"]
+    assert r_timeout["isError"] is True
+    r_bool = _llamar_tool("despachar_y_esperar", {"task": "hola", "timeout_s": True})["result"]
+    assert r_bool["isError"] is True
+
+    # despacho fallido (completado False)
+    monkeypatch.setattr(
+        runner,
+        "lanzar_agente_rol",
+        lambda *a, **kw: {
+            "agent_id": "programador",
+            "completado": False,
+            "returncode": 1,
+            "stdout": "",
+            "stderr": "error interno con key=abc999",
+            "cierre": {"estado": "fallido", "motivo_fallo": "fallo_prueba"},
+        },
+    )
+    r_fail = _llamar_tool("despachar_y_esperar", {"task": "hola", "agent": "programador"})["result"]
+    assert r_fail["isError"] is True
+    resumen_fail = json.loads(r_fail["content"][0]["text"])
+    assert resumen_fail["completado"] is False
+    assert resumen_fail["motivo_fallo"] == "fallo_prueba"
+
+    # procedencia rechazada nunca entrega respuesta
+    monkeypatch.setattr(
+        runner,
+        "lanzar_agente_rol",
+        lambda *a, **kw: {
+            "agent_id": "programador",
+            "completado": False,
+            "estado": "procedencia_rechazada",
+            "stdout": json.dumps({"type": "run_result", "text": "texto prohibido"}),
+            "stderr": "",
+            "cierre": {"estado": "procedencia_rechazada", "response": "secreto"},
+        },
+    )
+    r_proc = _llamar_tool("despachar_y_esperar", {"task": "hola", "agent": "programador"})["result"]
+    assert r_proc["isError"] is True
+    assert json.loads(r_proc["content"][0]["text"])["respuesta"] is None
+
+    # excepcion en lanzar -> isError true sin propagar
+    def _raise_blocked(*a, **kw):
+        raise DelegacionBloqueadaError("profundidad excedida")
+
+    monkeypatch.setattr(runner, "lanzar_agente_rol", _raise_blocked)
+    r_exc = _llamar_tool("despachar_y_esperar", {"task": "hola", "agent": "programador"})["result"]
+    assert r_exc["isError"] is True
+    assert "profundidad excedida" in json.loads(r_exc["content"][0]["text"])["motivo_fallo"]
+
+
+def test_instalar_cline_nuevo_merge_backup_e_invalido(tmp_path, capsys):
+    # 1) Archivo nuevo (crea carpetas)
+    destino_nuevo = tmp_path / "sub" / "cline_mcp_settings.json"
+    rc1 = mcp_despacho.instalar_en_cline(destino_nuevo)
+    assert rc1 == 0
+    assert destino_nuevo.is_file()
+    capsys.readouterr()
+    datos1 = json.loads(destino_nuevo.read_text(encoding="utf-8"))
+    assert "ecosistema-despacho" in datos1["mcpServers"]
+    assert datos1["mcpServers"]["ecosistema-despacho"]["timeout"] == 1800
+    assert datos1["mcpServers"]["ecosistema-despacho"]["autoApprove"] == ["estado_bolsas"]
+
+    # 2) Merge sobre archivo existente conservando otras claves y otros servidores + backup
+    destino_merge = tmp_path / "cline_mcp_settings.json"
+    original = {
+        "otraClave": {"x": 1},
+        "mcpServers": {
+            "otro-mcp": {"command": "node", "args": ["srv.js"]},
+            "ecosistema-despacho": {"command": "viejo"},
+        },
+    }
+    destino_merge.write_text(json.dumps(original), encoding="utf-8")
+    rc2 = mcp_despacho.instalar_en_cline(destino_merge)
+    assert rc2 == 0
+    out_merge = capsys.readouterr().out
+    assert "Backup creado" in out_merge
+    backups = list(tmp_path.glob("cline_mcp_settings.json.bak_*"))
+    assert len(backups) == 1
+    assert json.loads(backups[0].read_text(encoding="utf-8")) == original
+
+    merged = json.loads(destino_merge.read_text(encoding="utf-8"))
+    assert merged["otraClave"] == {"x": 1}
+    assert merged["mcpServers"]["otro-mcp"] == {"command": "node", "args": ["srv.js"]}
+    assert merged["mcpServers"]["ecosistema-despacho"]["args"] == ["-m", "src.core.mcp_despacho"]
+
+    # 3) JSON invalido o mcpServers no objeto -> no modifica archivo y sale != 0
+    destino_bad = tmp_path / "bad.json"
+    destino_bad.write_text("{no es json", encoding="utf-8")
+    assert mcp_despacho.instalar_en_cline(destino_bad) != 0
+    assert destino_bad.read_text(encoding="utf-8") == "{no es json"
+
+    destino_bad_servers = tmp_path / "bad_servers.json"
+    destino_bad_servers.write_text('{"mcpServers": []}', encoding="utf-8")
+    assert mcp_despacho.instalar_en_cline(destino_bad_servers) != 0
+    assert destino_bad_servers.read_text(encoding="utf-8") == '{"mcpServers": []}'
+
+
+def test_imprimir_config_cline(capsys):
+    rc = mcp_despacho._main(["--imprimir-config-cline"])
+    assert rc == 0
+    datos = json.loads(capsys.readouterr().out)
+    srv = datos["mcpServers"]["ecosistema-despacho"]
+    assert srv["args"] == ["-m", "src.core.mcp_despacho"]
+    assert Path(srv["cwd"]) == _ROOT.resolve()
+    assert srv["timeout"] == 1800
+    assert srv["disabled"] is False
+    assert srv["autoApprove"] == ["estado_bolsas"]
+
+
+def test_e2e_subprocess_stdio(tmp_path):
+    mensajes = [
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+        json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
+    ]
+    env = {**os.environ, "ECOSISTEMA_LOG_DIR": str(tmp_path)}
+    proc = subprocess.run(
+        [sys.executable, "-m", "src.core.mcp_despacho"],
+        input="\n".join(mensajes) + "\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(_ROOT),
+        env=env,
+        timeout=20,
+        check=False,
+    )
+    assert proc.returncode == 0
+    lineas = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    # Solo 3 respuestas (notifications/initialized no produce respuesta)
+    assert len(lineas) == 3
+    respuestas = [json.loads(ln) for ln in lineas]
+    for r in respuestas:
+        assert r["jsonrpc"] == "2.0"
+    assert [r["id"] for r in respuestas] == [1, 2, 3]
+    assert respuestas[0]["result"]["serverInfo"]["name"] == "ecosistema-despacho"
+    assert respuestas[1]["result"] == {}
+    assert {t["name"] for t in respuestas[2]["result"]["tools"]} == {"despachar_y_esperar", "estado_bolsas"}
