@@ -46,6 +46,7 @@ import os
 import re
 from pathlib import Path
 
+from src.core.formato_telegram import partir_markdown_para_telegram
 from src.core.logging_config import get_logger
 from src.core.qa_verificador import redactar_linea
 
@@ -440,13 +441,20 @@ def partir_texto(texto, maximo=None, partes_maximas=None) -> list:
 def enviar(texto, enviar_fn=None, maximo=None) -> bool:
     """Envia una respuesta corta por el bot. Devuelve True solo si el envio se acepto.
 
-    El texto se redacta (patrones de clave y el token literal), se trunca a `maximo` (por defecto el
-    de `config_buzon.json`) y se entrega a `enviar_fn` (por defecto el notificador del radar). Un
-    fallo del envio devuelve False y se registra por tipo: el buzon no puede morir porque Telegram
-    no conteste.
+    El texto se redacta (patrones de clave y el token literal), se formatea a HTML de Telegram sin
+    dejar etiquetas abiertas si recorta a `maximo` (por defecto el de `config_buzon.json`) y se
+    entrega a `enviar_fn` (por defecto el notificador del radar). Un fallo del envio devuelve False
+    y se registra por tipo: el buzon no puede morir porque Telegram no conteste.
     """
     enviar_fn = _enviar_real if enviar_fn is None else enviar_fn
-    limpio = _recortar(_redactar(texto), largo_parte_maximo() if maximo is None else maximo)
+    maximo_ef = _entero_positivo(maximo, largo_parte_maximo())
+    partes = partir_markdown_para_telegram(
+        _redactar(texto),
+        maximo=maximo_ef,
+        partes_maximas=1,
+        marca_truncado=MARCA_TRUNCADO,
+    )
+    limpio = partes[0] if partes else ""
     try:
         return bool(enviar_fn(limpio))
     except Exception as exc:  # noqa: BLE001  un aviso fallido no puede tumbar el buzon
@@ -455,15 +463,20 @@ def enviar(texto, enviar_fn=None, maximo=None) -> bool:
 
 
 def enviar_completo(texto, enviar_fn=None, maximo=None, partes_maximas=None) -> bool:
-    """Envia el texto COMPLETO, partido en varios mensajes si hace falta (S2.32).
+    """Envia el texto COMPLETO en HTML, partido en varios mensajes si hace falta (S2.32/NAYF-69).
 
     La redaccion (patrones de clave y token literal) se aplica sobre el texto COMPLETO antes de
-    partir, de modo que ningun secreto puede quedar a caballo entre dos mensajes. Cada parte va en
-    un mensaje distinto (numeradas `1/N` cuando hay varias) y el resultado es True solo si TODAS se
-    aceptaron: un fallo de una parte no impide intentar las demas, pero se reporta.
+    formatear y partir, de modo que ningun secreto puede quedar a caballo entre dos mensajes. Cada
+    parte va en HTML balanceado en un mensaje distinto (numeradas `1/N` cuando hay varias) y el
+    resultado es True solo si TODAS se aceptaron.
     """
     enviar_fn = _enviar_real if enviar_fn is None else enviar_fn
-    partes = partir_texto(_redactar(texto), maximo=maximo, partes_maximas=partes_maximas)
+    partes = partir_markdown_para_telegram(
+        _redactar(texto),
+        maximo=_entero_positivo(maximo, largo_parte_maximo()),
+        partes_maximas=_entero_positivo(partes_maximas, max_partes()),
+        marca_truncado=MARCA_TRUNCADO,
+    )
     if not partes:
         return False
     aceptadas = 0
