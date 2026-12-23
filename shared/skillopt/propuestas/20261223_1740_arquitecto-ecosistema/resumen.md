@@ -3,7 +3,7 @@ tipo: propuesta
 estado: vigente
 fecha: 2026-12-23
 tema: Propuesta SkillOpt arquitecto-ecosistema (20261223_1740)
-resumen: Propuesta manual dirigida (NO aplicada) para SKILL.md de arquitecto-ecosistema: criterio de proporcionalidad y anti-deriva (amenaza real, cruce con BACKLOG.md, deseado vs observado, retorno vs friccion). Pendiente de aprobacion.
+resumen: Propuesta manual dirigida (NO aplicada) para SKILL.md de arquitecto-ecosistema: proporcionalidad y anti-deriva (amenaza real, cruce con BACKLOG.md, deseado vs observado). Pendiente.
 ---
 
 # Propuesta SkillOpt — `arquitecto-ecosistema`

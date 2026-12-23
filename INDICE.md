@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 95 documentos con ficha, 31 excluidos de la ficha.
+Total: 96 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -96,6 +96,7 @@ Total: 95 documentos con ficha, 31 excluidos de la ficha.
 | [docs/propuesta_menores.md](docs/propuesta_menores.md) | Diagnostico y propuesta MENORES de auditoria y radar | Estado real comprobado de asistente-escritorio, _tiers, perfil cline-free/nemotron-3.5-super-vl y pendientes menores abiertos de la auditoria del 16-dic y del radar. Solo diagnostico y propuesta. |
 | [docs/propuestas_skills/36q_arquitecto_esperas.md](docs/propuestas_skills/36q_arquitecto_esperas.md) | Propuesta skill arquitecto-ecosistema (esperas y lectura) | Propuesta (NO aplicada) para SKILL.md de arquitecto-ecosistema: monitor desacoplado/--estado, evitar relecturas, pytest con Start-Process y anotar avance antes de esperar. |
 | [shared/skillopt/propuestas/20261216_0034_programador/resumen.md](shared/skillopt/propuestas/20261216_0034_programador/resumen.md) | Propuesta SkillOpt programador (20261216_0034) | SkillOpt programador: antes 9.0 -> despues 8.5 (US$ 0.0029). Pendiente. |
+| [shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/resumen.md](shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/resumen.md) | Propuesta SkillOpt arquitecto-ecosistema (20261223_1740) | Propuesta manual dirigida (NO aplicada) para SKILL.md de arquitecto-ecosistema: proporcionalidad y anti-deriva (amenaza real, cruce con BACKLOG.md, deseado vs observado). Pendiente. |
 
 ## Historico
 
@@ -166,6 +167,7 @@ Total: 95 documentos con ficha, 31 excluidos de la ficha.
 | `shared/RADAR_TECNOLOGICO.md` | tabla editada y leida por la etapa 4 del radar (artefacto derivado) |
 | `shared/REGISTRO_ROLES.md` | generado por src.core.gen_registro_roles (paridad exacta en test_paridad_roles_modelos) |
 | `shared/skillopt/propuestas/20261216_0034_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
+| `shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
 | `src/skills/arquitecto-ecosistema/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md` | leido como texto por test_config_ssot (candado genealogico) |
 | `src/skills/consulta-genealogia/OPERACIONES.md` | leido como texto por test_config_ssot (candado genealogico) |
