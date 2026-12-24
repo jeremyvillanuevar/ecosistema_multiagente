@@ -13,7 +13,7 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 ## Tipos de entrada
 - `[ADR]` — Decisión arquitectónica o de configuración vigente.
 - `[RECHAZADA]` — Opción evaluada y descartada; prohibido volver a sugerirla sin evidencia nueva.
-- `[CORRECCION]` — Corrección de conducta, criterio u operación (de Jeremy o lección operativa validada en entrega).
+- `[CORRECCION]` — Corrección de conducta, criterio u operación (de Jeremy o lección operativa validada en entrega); las entradas nuevas incluyen `- **Regla:** <resumen operativo conciso>` (tope máximo 600 caracteres, sin rellenar) separada del contexto histórico (`- **Corrección:**`).
 
 ---
 
@@ -116,9 +116,11 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [CORRECCION] COR-010 · Acotar encargos de `programador` bajo el tope de 120 iteraciones y auditar cierre si muere sin `done`
 - **Corrección:** aprendizaje operativo de F1/US0 (19-dic-2026, despacho `programador` `4b577a676e4a`): si un hijo agota el tope de 120 iteraciones, muere sin evento `done`, sin hacer commit y sin registrar línea automática en `docs/archivo_despachos.md`. Dividir encargos extensos (implementación, QA y cierre documental) en pasos acotados con margen bajo el tope y, ante cualquier corte sin `done`, verificar `git status`, `docs/archivo_despachos.md` y `python -m src.core.salud` antes de relanzar o cerrar la entrega.
+- **Regla:** Acotar encargos de `programador` en pasos con margen bajo el tope de 120 iteraciones (dividiendo implementación, QA y cierre documental). Si un despacho corta sin `done`, no hace commit ni registra cierre automático: auditar `git status`, `docs/archivo_despachos.md` y `python -m src.core.salud` antes de relanzar o cerrar la entrega.
 
 ### [CORRECCION] COR-011 · Commitear el delta de contabilidad post-despacho antes del push y añadir archivos siempre por nombre
 - **Corrección:** patrón medido en F2 (19-dic-2026) y reconfirmado en F3 (20-dic-2026, `F2-H5` en `BACKLOG.md`): el cierre automático de un despacho actualiza `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md` **después** del commit del hijo, provocando que `scripts/push_semana2.ps1` aborte por cambios rastreados sin commit. Mientras `F2-H5` siga abierto, revisar `git status`, commitear explícitamente esa contabilidad antes de ejecutar el push y añadir siempre archivos **por nombre** verificando `git diff --cached --name-only` (nunca `git add -A`, para no arrastrar sidecars locales sin rastrear).
+- **Regla:** Mientras `F2-H5` siga abierto, antes de ejecutar `scripts/push_semana2.ps1`, revisar `git status` y commitear explícitamente el delta de contabilidad post-despacho en `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md`. Añadir archivos siempre por nombre verificando `git diff --cached --name-only`, nunca `git add -A`.
 
 ## Criterio de promoción de correcciones a skill
 Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:

@@ -64,6 +64,9 @@ def test_construir_prompt_incluye_reglas_y_contexto():
     assert "[ADR]" in prompt
     assert "[RECHAZADA]" in prompt
     assert "[CORRECCION]" in prompt
+    assert "- **Regla:**" in prompt
+    assert "600 caracteres" in prompt
+    assert "tope, NO longitud objetivo" in prompt
     assert "preferencias_globales.md" in prompt
 
 

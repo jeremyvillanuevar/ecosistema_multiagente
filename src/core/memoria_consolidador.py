@@ -22,7 +22,11 @@ from pathlib import Path
 
 from src.core import bolsas_motores, roles_repo
 from src.core.consola import habilitar_utf8
-from src.core.memoria_check import MAX_LINEAS_INDICE, verificar_memoria
+from src.core.memoria_check import (
+    MAX_LINEAS_INDICE,
+    MAX_REGLA_CORRECCION,
+    verificar_memoria,
+)
 from src.systems.skillopt.lecciones import sincronizar_lecciones_cierre
 
 _RAIZ = Path(__file__).resolve().parents[2]
@@ -137,11 +141,15 @@ def construir_prompt_consolidacion(contexto: dict) -> str:
         "de la memoria del proyecto (`docs/memoria/decisiones.md`).\n"
         "2. Clasifica nuevas entradas en `docs/memoria/decisiones.md` usando exactamente "
         "`[ADR]`, `[RECHAZADA]` o `[CORRECCION]`.\n"
-        f"3. Manten `docs/memoria/INDICE.md` en <= {MAX_LINEAS_INDICE} lineas y `AGENTS.md` <= 120 lineas; "
+        "3. Toda entrada `[CORRECCION]` nueva en `docs/memoria/decisiones.md` debe incluir una linea "
+        f"`- **Regla:** <resumen operativo conciso>` con tope maximo de {MAX_REGLA_CORRECCION} "
+        "caracteres (tope, NO longitud objetivo: redactar lo mas concisa posible, sin rellenar), "
+        "separada del contexto historico (`- **Correccion:**`).\n"
+        f"4. Manten `docs/memoria/INDICE.md` en <= {MAX_LINEAS_INDICE} lineas y `AGENTS.md` <= 120 lineas; "
         "si crece, archiva detalle historico en `docs/memoria/archivo/`.\n"
-        "4. Todo `.md` nuevo lleva ficha YAML valida y NO se incluyen rutas prohibidas a bases "
+        "5. Todo `.md` nuevo lleva ficha YAML valida y NO se incluyen rutas prohibidas a bases "
         "locales de genealogia, archivos de secretos ni patrones de credenciales en `docs/memoria/`.\n"
-        "5. Al terminar, asegurate de que `python -m src.core.memoria_check --check` pase."
+        "6. Al terminar, asegurate de que `python -m src.core.memoria_check --check` pase."
     )
 
 
