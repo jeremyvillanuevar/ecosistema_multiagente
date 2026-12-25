@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 95 documentos con ficha, 31 excluidos de la ficha.
+Total: 96 documentos con ficha, 31 excluidos de la ficha.
 
 ## Vigente
 
@@ -21,6 +21,7 @@ Total: 95 documentos con ficha, 31 excluidos de la ficha.
 | [shared/guardrails/GENEALOGIA.md](shared/guardrails/GENEALOGIA.md) | Guardrails de genealogia | Reglas inquebrantables del proyecto genealogico: sin FamilySearch, sin gen.py, backup y privacidad. |
 | [src/skills/consulta-genealogia/GUARDRAILS.md](src/skills/consulta-genealogia/GUARDRAILS.md) | Guardrails del agente genealogista | Reglas de seguridad del rol genealogia: sin FamilySearch, sin gen.py y verificacion manual. |
 | [src/skills/despachador/PROTOCOLOS.md](src/skills/despachador/PROTOCOLOS.md) | Protocolos del rol Admin | Reglas de despacho y operativa del rol despachador (identidad, arranque y desafio). |
+| [src/systems/genealogia/roles/admin-genealogia.md](src/systems/genealogia/roles/admin-genealogia.md) | Playbook del rol admin-genealogia (escritor unico) | System prompt generico del administrador de respaldo y escritor unico de un workspace de genealogia, para Cline o agy; aun no registrado en el SSOT sellado. |
 
 ### referencia
 
