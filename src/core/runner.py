@@ -137,7 +137,7 @@ def _despachar_en_segundo_plano(
     try:
         proc = subprocess.Popen(
             cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL,
-            env=entorno_hijo(profundidad) if env is None else env, cwd=str(_ROOT),
+            env=entorno_hijo(profundidad, rol=agent_id) if env is None else env, cwd=str(_ROOT),
         )
     except OSError as exc:
         fo.close()

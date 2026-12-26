@@ -61,8 +61,13 @@ Al iniciar cualquier sesión, el agente DEBE ejecutar lo siguiente antes de cual
 Nombres definitivos (SSOT, 12-dic-2026) en `src/core/roles_operativos.json`; se usan tal cual
 con `--agent` y son las claves de `src/core/config_roles_modelos.json`:
 `despachador` · `arquitecto-ecosistema` · `programador` · `documentador` ·
-`investigador-ia` · `control-costos` · `consulta-genealogia`.
+`investigador-ia` · `control-costos` · `consulta-genealogia` · `admin-genealogia`.
+Todos los roles declaran `openrouter/@preset/ejecutor-cohere-fp8` en el SSOT (ADR-001).
 Los ids viejos de la flota anterior siguen aceptándose como alias legados.
+- **Matriz de competencias (quién escribe qué):** `shared/REGISTRO_ROLES.md` § «Fronteras de
+  escritura», generada desde el SSOT; cumplimiento duro en `src/core/fronteras_roles.py`
+  (el hook `PreToolUse` bloquea la edición fuera de frontera y nombra el rol correcto). No
+  dupliques la tabla: cada SKILL declara solo su propia frontera.
 - Usuario menciona "Admin" -> Leer `./src/skills/despachador/SKILL.md` primero.
 - Usuario menciona "Aula" -> Leer `./src/skills/programador/SKILL.md` primero.
 - Usuario menciona "Vigía" -> Leer `./src/skills/control-costos/SKILL.md` primero.

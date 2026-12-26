@@ -77,3 +77,13 @@ La raíz se lanza **siempre** con el lanzador oficial (nunca con scripts tempora
 - Topes por rol (`src/core/config_presupuesto.json` → `por_rol`): `programador` 0.12/120, `arquitecto-ecosistema` 0.08/100, `_otros` 0.05/60; tope de flujo 0.20. `--tope-usd`, `--max-iteraciones` y `--tope-flujo-usd` siguen mandando.
 - Escribe `logs/deleg_<tag>.out.json`/`.meta.json` con `"sesion": "raiz"`, lanza el mismo vigilante de costo e iteraciones y su cierre (costo, procedencia, estado, `sesion`) se anota en el ledger canónico (`logs/delegacion_idempotencia.jsonl`; alertas en `logs/alertas_despachos.jsonl`, procedencia en `logs/model_provenance.jsonl`; `logs/ledger_despachos.jsonl` no existe) y sale en `presupuesto reporte`.
 - **Monitor desacoplado (S2.35/S2.42, contra el corte de 30 s):** lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante y deja un vigilante en segundo plano que escribe `logs/deleg_<tag>.monitor.json`) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (vuelve al instante con `estado`, `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia` y, si cerró, `respuesta`). Si devuelve `en_curso`, puedes hacer trabajo propio breve y volver a consultar **variando `--intervalo`** (`2`, `3`, `2.5`...) para evitar el guard anti-bucle. **PROHIBIDO** el monitor bloqueante (`--monitor` sin `--desacoplado`/`--estado`, con o sin `--compacto`). Para `pytest`, lánzalo en segundo plano con `Start-Process` redirigiendo a `logs/`, guarda el PID y **vuelve de inmediato**; comprueba luego con `Get-Process -Id <pid>` + `Get-Content -Tail`; **nunca** uses `Wait-Process -Timeout` mayor que 25. Haz commit de lo tuyo **antes** de una espera larga y sube con el push desacoplado (`& scripts\push_semana2.ps1 -Desacoplado`, estado con `-Estado`).
+
+## Frontera de escritura (mi frontera)
+- **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
+  `src/core/config_roles_modelos.json`. No la dupliques aquí.
+- **Puedo escribir en:** `docs/archivo_despachos.md`, `shared/ESTADO_PROYECTO.md`, `BACKLOG.md`, `logs/**`.
+- **Prohibido:** `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `docs/memoria/**`,
+  `shared/db/**`. Si un cambio cae ahí, **lo propongo** y lo implementa el rol dueño.
+- **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
+  nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
+

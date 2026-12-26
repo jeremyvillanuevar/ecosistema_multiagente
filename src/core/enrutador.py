@@ -44,6 +44,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from src.core.consola import habilitar_utf8
+from src.core.fronteras_roles import (
+    cubre_mencion,
+    fronteras,
+    roles_capaces,
+    rutas_mencionadas,
+)
 
 _CONFIG_ROLES = Path(__file__).resolve().parent / "config_roles_modelos.json"
 
@@ -210,6 +216,69 @@ def _documentos_rol(meta: dict) -> list[str]:
     return docs
 
 
+# ------------------------------------------------------------------- modalidad de la orden
+
+# Raices (truncadas a 5 letras por `tokenizar`) de los verbos que piden ESCRIBIR. NO es una tabla
+# palabra->agente: describe la MODALIDAD de la orden (escritura vs lectura) y solo se usa para no
+# mandar una escritura a un rol que no escribe esa ruta. Una consulta ("quien hizo X", "que hace
+# este archivo") no cae aqui y se enruta igual que siempre.
+_RAICES_ESCRITURA = frozenset(
+    {
+        "escri", "modif", "corri", "corre", "arreg", "aplic", "inscr", "graba", "refac",
+        "imple", "crea", "crear", "agreg", "anade", "anadi", "actua", "cambi", "borra",
+        "elimi", "reemp", "migra", "renom", "recal", "regen", "parch", "anota", "marca",
+        "edita", "sella", "ajust", "depur", "soluc", "mueve", "mover", "gener", "expor",
+        "impor", "copia", "inser", "incor", "integ", "quita",
+    }
+)
+
+
+def intencion_escritura(consulta: str) -> bool:
+    """True si la orden pide MODIFICAR algo (no una consulta ni una lectura)."""
+    return any(token in _RAICES_ESCRITURA for token in tokenizar(consulta))
+
+
+def _capacidad_de_escritura(
+    consulta: str,
+    top_rol: str,
+    registro: dict,
+    ranking: list[tuple[str, float]],
+) -> tuple[str | None, str]:
+    """Regla de FRONTERA: si la orden ESCRIBE sobre rutas declaradas, el rol debe ser su escritor.
+
+    Devuelve `(rol_capaz, motivo)`; `(None, "")` si la regla no aplica. No es una tabla
+    palabra->agente: compara las rutas mencionadas con el `escribe_en` del SSOT
+    (`src/core/fronteras_roles.py`), la misma matriz que hace cumplir el hook del ejecutor.
+    """
+    if not intencion_escritura(consulta):
+        return None, ""
+    menciones = rutas_mencionadas(consulta)
+    if not menciones:
+        return None, ""
+    # La modalidad se decide sobre la ORDEN, no sobre los nombres de archivo: un archivo que se
+    # llama `aplicar_parche_ged.py` no convierte una pregunta ("quien es el dueno de ...") en una
+    # orden de escritura. Se retira la mencion antes de mirar los verbos.
+    orden_sin_rutas = consulta
+    for mencion in menciones:
+        orden_sin_rutas = orden_sin_rutas.replace(mencion, " ")
+    if not intencion_escritura(orden_sin_rutas):
+        return None, ""
+    propia = fronteras(registro).get(top_rol)
+    if (
+        propia is not None
+        and not propia.solo_lectura
+        and all(cubre_mencion(propia, mencion) for mencion in menciones)
+    ):
+        return None, ""
+    capaz = roles_capaces(menciones, registro, ranking=ranking, excluir=top_rol)
+    if capaz is None or capaz == top_rol:
+        return None, ""
+    return capaz, (
+        f"orden de ESCRITURA sobre {', '.join(menciones)}: '{top_rol}' no es el escritor de esas "
+        f"rutas en la matriz del SSOT; no se despacha sin confirmar"
+    )
+
+
 # ------------------------------------------------------------------------- indice
 
 
@@ -310,6 +379,22 @@ def enrutar(
             "tambien supera el umbral; no se despacha sin confirmar",
             requiere_validacion_usuario=True,
             propuesta=capaz,
+            ranking=ranking,
+        )
+    # Regla de FRONTERA (26-dic-2026, matriz de roles): una orden de ESCRITURA que nombra archivos
+    # solo puede ir a un rol que el SSOT declare escritor de esas rutas. Si el top-1 no lo es
+    # (p.ej. el rol de DATOS de genealogia recibiendo un cambio en `herramientas_datos/*.py`, que
+    # es codigo de `programador`), no se despacha: se pregunta y se propone el rol capaz. La misma
+    # matriz la hace cumplir el hook del ejecutor, asi que esto no es solo una sugerencia.
+    escritor, motivo_escritura = _capacidad_de_escritura(consulta, top_rol, registro, ranking)
+    if escritor is not None:
+        return Decision(
+            top_rol,
+            METODO_FALLBACK,
+            top_s,
+            motivo_escritura,
+            requiere_validacion_usuario=True,
+            propuesta=escritor,
             ranking=ranking,
         )
     if suficiente and con_margen:

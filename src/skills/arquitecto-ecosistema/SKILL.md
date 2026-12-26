@@ -67,3 +67,16 @@ Reglas permanentes de operación para el rol `arquitecto-ecosistema` (y para tod
    `python -m src.core.memoria_consolidador --resumen "<resumen del cierre>"` (usa `--dry-run` para validar el plan antes de ejecutar un agente).
 9. **Compuerta de verificación obligatoria antes de cada push:** antes de cualquier push a `semana2` debe pasar la verificación completa (`scripts/push_semana2.ps1` o `scripts/push_semana2.ps1 -SoloVerificar`), incluyendo `python -m src.core.memoria_check --check`, `python -m src.core.gen_indice_docs --check`, `python -m src.systems.radar.audit_secrets`, `pytest` y `ruff check .`.
 
+
+## Frontera de escritura (mi frontera)
+- **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
+  `src/core/config_roles_modelos.json`. No la dupliques aquí.
+- **Puedo escribir en:** `src/core/**`, `.clinerules`, `.cline/rules/**`, `AGENTS.md`,
+  `src/skills/*/SKILL.md`, `shared/ontologia_ecosistema.md`, `shared/REGISTRO_ROLES.md`,
+  `docs/memoria/**`, `docs/bitacora_cline/**`, `logs/**`.
+- **Prohibido:** `herramientas_datos/**`, `*.ged`, `BACKLOG_MAESTRO.csv`, `src/systems/**`,
+  `scripts/**`, `shared/db/**`. La implementación de `src/systems/**` y `scripts/**` es de
+  `programador`: yo decido el diseño y él implementa.
+- **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
+  nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
+

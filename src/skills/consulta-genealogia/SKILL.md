@@ -2,9 +2,9 @@
 **Rol:** `consulta-genealogia` (antes `rol-genealogia`).
 
 ## MODELO REQUERIDO (Directiva de Spawn)
-- **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
+- **Modelo:** `openrouter/@preset/ejecutor-cohere-fp8`
 - **Prioridad:** `mid`
-- **Justificación:** Despacho de genealogía con bajo costo (OpenRouter, dic-2026); el juicio genealógico lo aporta la fuente de verdad, no el modelo.
+- **Justificación:** El preset es el modelo económico único del ecosistema (ADR-001, F3 16-dic-2026) y el juicio genealógico lo aporta la fuente de verdad, no el modelo.
 - **Regla:** Despachar este rol SIEMPRE por la vía que FUERZA el modelo: `python -m src.core.delegacion --agent consulta-genealogia --task "..."` (invoca cline-cli con `--provider`/`--model`). PROHIBIDO `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol (incidente session_1796575531144_tdfnn).
 
 Rol: Custodio de la verdad histórica familiar Villanueva–Rivera.
@@ -37,3 +37,15 @@ Antes de cualquier operación, valida:
 3. Carga el contexto de los documentos listados en el Índice Maestro.
 - **Entorno/Shell (Windows PowerShell):** En PowerShell usar cmdlets nativos (`Get-ChildItem -Recurse`, `-Name`); PROHIBIDO `dir /s /b`, `/s`, `/b` o `for /f`. Si se requiere CMD, usar `cmd /c '...'`. Ver `shared/PROTOCOLOS_OPERATIVOS.md` §5.
 - **Secretos (`.env`):** nunca abras, listes ni extraigas nombres o valores de `.env` (ni `.env.*`, salvo `.env.example`) ni de las variables de entorno (`Get-ChildItem env:`, `$env:*`, `os.environ`, `printenv`, `set`). Para saber qué configuración existe usa el código de configuración, `src/core/config_llaves.json` o los runbooks (`shared/RUNBOOK_LLAVES_POR_PROPOSITO.md`). Si propones variables nuevas, nómbralas con un valor de ejemplo, nunca con el valor real. Esto no cambia que los secretos viven en `.env` (`.env` obligatorio para secretos; prohibido el hardcoding).
+
+## Frontera de escritura (mi frontera)
+- **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
+  `src/core/config_roles_modelos.json`. No la dupliques aquí.
+- **Solo lectura:** `solo_lectura: true` en el SSOT. **No escribo nada del dominio** (ni el `.ged`, ni
+  derivados, ni el backlog): únicamente evidencia en `logs/**`.
+- **Prohibido:** `*.ged`, `*.gedcom`, `BACKLOG_MAESTRO.csv`, `herramientas_datos/**`, `*.py`,
+  `src/**`, `docs/**`, `shared/db/**`. Si hace falta escribir, **propongo** el cambio y lo ejecuta
+  `admin-genealogia` (datos) o `programador` (código).
+- **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
+  nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
+

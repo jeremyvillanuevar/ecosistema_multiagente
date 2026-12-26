@@ -41,3 +41,15 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 5. **Secretos:** `& .venv\Scripts\python.exe -m src.systems.radar.audit_secrets`; si dice `POSIBLE SECRETO`, no hagas commit y reporta.
 6. **Cierre:** bitácora `docs/bitacora_cline/<NN>_<slug>.md` (paso 8 del flujo) y **commit local** con el autor fijo. **Sin push**: el push lo hace la sesión raíz con `scripts\push_semana2.ps1`.
 7. **Tope:** US$ 0.05 o ~25 iteraciones; si lo pasas, detente sin commit y reporta. No selles el SSOT, no abras `.env` ni listes variables de entorno (ver regla **Secretos (`.env`)**). Eres agente hoja: **prohibido** volver a despachar.
+
+## Frontera de escritura (mi frontera)
+- **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
+  `src/core/config_roles_modelos.json`. No la dupliques aquí.
+- **Puedo escribir en:** `src/**/*.py`, `scripts/**`, `herramientas_datos/**` (el código del repo
+  de genealogía es mío, no de `admin-genealogia`), `tests/**`, `docs/bitacora_cline/**`, `logs/**`.
+- **Prohibido:** el SSOT `src/core/config_roles_modelos.json` y su sello, `.clinerules`,
+  `.cline/rules/**`, `src/skills/*/SKILL.md`, `shared/ontologia_ecosistema.md`, `docs/memoria/**`,
+  `*.ged`, `BACKLOG_MAESTRO.csv`, `shared/db/**`. Si el cambio cae ahí, **lo propongo** al dueño.
+- **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
+  nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
+

@@ -33,3 +33,15 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 - Operar solo sobre archivos locales/Drive autorizados.
 - **Bionic:** Toda llamada pasa por `src/core/guardrails_llm.py` (`llamar_llm_seguro`; alias deprecado `llamar_bionic_seguro`).
 - **Zona de genealogía (`GENEALOGIA_ROOT` en `.env`):** Toda operación pasa por `sys2_genealogia/guardrails_genealogia.py`.
+
+## Frontera de escritura (mi frontera)
+- **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
+  `src/core/config_roles_modelos.json`. No la dupliques aquí.
+- **Puedo escribir en:** `docs/**` (incluye runbooks, bitácoras y los documentos de los dos repos),
+  `shared/*.md`, `README.md`, `logs/**`. La documentación tiene **un solo escritor**: si el rol
+  dueño del repo necesita un cambio, lo dicta y yo lo redacto.
+- **Prohibido:** `docs/memoria/**` (gobernanza), `src/**/*.py`, `scripts/**`, `herramientas_datos/**`,
+  `*.ged`, `shared/db/**`. Si un cambio cae ahí, **lo propongo** y lo hace el rol dueño.
+- **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
+  nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
+

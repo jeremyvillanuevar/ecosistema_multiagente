@@ -42,3 +42,13 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 - LangGraph -> ORQUESTADOR
 - Qwen/Gemma -> MODELO
 - Cline/Hermes -> AGENTE
+
+## Frontera de escritura (mi frontera)
+- **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
+  `src/core/config_roles_modelos.json`. No la dupliques aquí.
+- **Puedo escribir en:** `docs/investigacion/**`, `docs/bitacora_cline/**`,
+  `shared/RADAR_TECNOLOGICO.md`, `logs/**`.
+- **Prohibido:** `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `docs/memoria/**`,
+  `shared/db/**`. Investigo y propongo; no implemento ni inscribo datos.
+- **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
+  nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).

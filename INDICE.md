@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 96 documentos con ficha, 32 excluidos de la ficha.
+Total: 97 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -80,6 +80,7 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/40_f1_us0_procedencia_declarativa_vs_verificada.md](docs/bitacora_cline/40_f1_us0_procedencia_declarativa_vs_verificada.md) | F1 US0 procedencia declarativa vs verificada | Reporte de procedencia por rol que separa evidencia declarativa (origen forzado) de verificada (run_result/agent_event), campo evidencia en Procedencia y salud con la separacion. |
 | [docs/bitacora_cline/41_f2_procedencia_sesion.md](docs/bitacora_cline/41_f2_procedencia_sesion.md) | F2 procedencia de la sesion de escritorio | Compuerta del paso 0 NEGATIVA medida: el payload del hook PreToolUse de Cline no trae el modelo ni el provider, asi que no se implemento el hook ni procedencia_sesion.py y F2 salta a F3. |
 | [docs/bitacora_cline/42_f3_procedencia_openrouter.md](docs/bitacora_cline/42_f3_procedencia_openrouter.md) | F3 procedencia del modelo del lado de OpenRouter | Compuerta del paso 0 positiva medida en vivo: el alias @preset/ejecutor-cohere-fp8 resuelve a deepseek/deepseek-v4.1-flash-1017 (Cohere, fp8); cliente inyectable, fail-closed y pruebas sin red. |
+| [docs/bitacora_cline/43_matriz_roles.md](docs/bitacora_cline/43_matriz_roles.md) | Matriz de competencias entre roles y su cumplimiento duro | Decide quién escribe qué por rol en el SSOT, lo hace cumplir en el hook PreToolUse y en el enrutador, con pruebas positivas y negativas. |
 
 ### auditoria
 

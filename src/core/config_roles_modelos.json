@@ -28,6 +28,7 @@
         }
     },
     "_enrutamiento_comentario": "SSOT del ENRUTAMIENTO DINAMICO intencion->rol (src/core/enrutador.py). Cada rol enrutable declara su 'descripcion' + 'ejemplos' (frases naturales de INTENCION, no palabras clave): el enrutador las vectoriza (TF-IDF) y asigna la consulta al rol mas parecido POR SIGNIFICADO. Para sumar un rol o ampliar cobertura se agregan FRASES de ejemplo aqui; jamas una tabla palabra->agente. 'enrutable': false excluye al rol (despachador es el propio orquestador). Fail-closed: sin senal suficiente => rol_fallback (nunca responde el orquestador). 'solo_lectura': true declara un rol que NO escribe (p.ej. consulta-genealogia) y 'dominio' agrupa los roles que compiten por los mismos datos: si el top-1 cae en un rol de solo lectura y otro rol ESCRIBIDOR DEL MISMO DOMINIO queda por encima del umbral, el enrutador NO despacha: pide validacion y propone el rol capaz (26-dic-2026, despacho 2b60d2dd). Candado: src/core/test_enrutador.py.",
+    "_fronteras_comentario": "MATRIZ DE COMPETENCIAS rol x puede/no puede ESCRIBIR (26-dic-2026). Es la UNICA fuente de verdad de las fronteras: `shared/REGISTRO_ROLES.md` la RENDERIZA (python -m src.core.gen_registro_roles) y cada SKILL.md declara solo su propia frontera apuntando aqui; no se duplica la tabla. Campos por rol: 'dominio' (agrupa roles que compiten por los mismos datos), 'solo_lectura' (no escribe en su dominio), 'escribe_en' (globs permitidos) y 'no_escribe_en' (globs PROHIBIDOS: la prohibicion explicita gana siempre). Semantica de los globs: fnmatch sobre cualquier sufijo de la ruta normalizada con '/', asi `herramientas_datos/**` vale para una ruta absoluta de cualquier unidad. Consumo: `src/core/fronteras_roles.py` (unica implementacion) lo usan el ENRUTADOR (no despacha una orden de ESCRITURA a un rol que no escribe esa ruta: pide validacion y propone el rol capaz) y `barrera_comandos` (hook PreToolUse: BLOQUEA la edicion y nombra el rol correcto; el rol del proceso llega en `ECOSISTEMA_ROL_ACTUAL`, que inyecta `cortacircuito.entorno_hijo`). Limites inmutables: `shared/db/**` no lo escribe nadie; el SSOT y su sello solo los escribe `arquitecto-ecosistema`. Candado: src/core/test_fronteras_roles.py.",
     "_enrutamiento": {
         "umbral_confianza": 0.12,
         "ratio_margen": 1.15,
@@ -40,7 +41,22 @@
             "model": "@preset/ejecutor-cohere-fp8",
             "prioridad": "max",
             "descripcion": "Orquestación, QA y gestión de sistema.",
-            "enrutable": false
+            "enrutable": false,
+            "dominio": "orquestacion",
+            "escribe_en": [
+                "docs/archivo_despachos.md",
+                "shared/ESTADO_PROYECTO.md",
+                "BACKLOG.md",
+                "logs/**"
+            ],
+            "no_escribe_en": [
+                "src/**/*.py",
+                "scripts/**",
+                "herramientas_datos/**",
+                "*.ged",
+                "docs/memoria/**",
+                "shared/db/**"
+            ]
         },
         "arquitecto-ecosistema": {
             "provider": "openrouter",
@@ -48,6 +64,27 @@
             "prioridad": "max",
             "descripcion": "Arquitectura, estructura y gobernanza de código, incluida la auditoría de seguridad de agentes.",
             "enrutable": true,
+            "dominio": "gobernanza",
+            "escribe_en": [
+                "src/core/**",
+                ".clinerules",
+                ".cline/rules/**",
+                "AGENTS.md",
+                "src/skills/*/SKILL.md",
+                "shared/ontologia_ecosistema.md",
+                "shared/REGISTRO_ROLES.md",
+                "docs/memoria/**",
+                "docs/bitacora_cline/**",
+                "logs/**"
+            ],
+            "no_escribe_en": [
+                "herramientas_datos/**",
+                "*.ged",
+                "BACKLOG_MAESTRO.csv",
+                "src/systems/**",
+                "scripts/**",
+                "shared/db/**"
+            ],
             "ejemplos": [
                 "revisa la arquitectura del ecosistema y propón mejoras de diseño",
                 "optimiza la estructura del sistema multiagente y detecta deuda técnica y redundancias",
@@ -78,6 +115,27 @@
             "prioridad": "mid",
             "descripcion": "Desarrollo de software, Python y aprendizaje.",
             "enrutable": true,
+            "dominio": "codigo",
+            "escribe_en": [
+                "src/**/*.py",
+                "scripts/**",
+                "herramientas_datos/**",
+                "tests/**",
+                "docs/bitacora_cline/**",
+                "logs/**"
+            ],
+            "no_escribe_en": [
+                "src/core/config_roles_modelos.json",
+                "src/core/ssot_gobernanza.json",
+                ".clinerules",
+                ".cline/rules/**",
+                "src/skills/*/SKILL.md",
+                "shared/ontologia_ecosistema.md",
+                "docs/memoria/**",
+                "*.ged",
+                "BACKLOG_MAESTRO.csv",
+                "shared/db/**"
+            ],
             "ejemplos": [
                 "escribe una función en Python con sus pruebas pytest",
                 "corrige este bug: el traceback dice que falla una excepción",
@@ -100,6 +158,21 @@
             "prioridad": "mid",
             "descripcion": "Documentación y gestión de conocimiento.",
             "enrutable": true,
+            "dominio": "documentacion",
+            "escribe_en": [
+                "docs/**",
+                "shared/*.md",
+                "README.md",
+                "logs/**"
+            ],
+            "no_escribe_en": [
+                "docs/memoria/**",
+                "src/**/*.py",
+                "scripts/**",
+                "herramientas_datos/**",
+                "*.ged",
+                "shared/db/**"
+            ],
             "ejemplos": [
                 "redacta y actualiza la documentación y el README del proyecto",
                 "resume y organiza estas notas en un documento de conocimiento",
@@ -114,6 +187,21 @@
             "prioridad": "mid",
             "descripcion": "Evaluación de herramientas, investigación técnica.",
             "enrutable": true,
+            "dominio": "investigacion",
+            "escribe_en": [
+                "docs/investigacion/**",
+                "docs/bitacora_cline/**",
+                "shared/RADAR_TECNOLOGICO.md",
+                "logs/**"
+            ],
+            "no_escribe_en": [
+                "src/**/*.py",
+                "scripts/**",
+                "herramientas_datos/**",
+                "*.ged",
+                "docs/memoria/**",
+                "shared/db/**"
+            ],
             "ejemplos": [
                 "investiga y evalúa un nuevo framework de agentes de inteligencia artificial",
                 "investigar herramientas de IA",
@@ -131,6 +219,22 @@
             "prioridad": "mid",
             "descripcion": "Monitoreo, seguridad y análisis de datos.",
             "enrutable": true,
+            "dominio": "monitoreo",
+            "escribe_en": [
+                "docs/auditorias/**",
+                "docs/bitacora_cline/**",
+                "shared/RADAR_TECNOLOGICO.md",
+                "src/systems/radar/reportes/**",
+                "logs/**"
+            ],
+            "no_escribe_en": [
+                "src/**/*.py",
+                "scripts/**",
+                "herramientas_datos/**",
+                "*.ged",
+                "docs/memoria/**",
+                "shared/db/**"
+            ],
             "ejemplos": [
                 "monitorea el consumo y los costos FinOps de los modelos",
                 "ejecuta el QA transversal y reporta si el resultado se aprueba",
@@ -148,6 +252,19 @@
             "enrutable": true,
             "dominio": "genealogia",
             "solo_lectura": true,
+            "escribe_en": [
+                "logs/**"
+            ],
+            "no_escribe_en": [
+                "*.ged",
+                "*.gedcom",
+                "BACKLOG_MAESTRO.csv",
+                "herramientas_datos/**",
+                "*.py",
+                "src/**",
+                "docs/**",
+                "shared/db/**"
+            ],
             "ejemplos": [
                 "quiénes fueron los padres y abuelos de una persona de la familia Villanueva Rivera",
                 "busca la fecha de nacimiento, matrimonio o defunción de un antepasado",
@@ -171,6 +288,23 @@
             "descripcion": "Administrador de respaldo y escritor único del workspace de genealogía (gobernanza e integridad vía scripts).",
             "enrutable": true,
             "dominio": "genealogia",
+            "escribe_en": [
+                "*.ged",
+                "*.gedcom",
+                "BACKLOG_MAESTRO.csv",
+                "indices/**",
+                "manifiestos/**",
+                "docs/bitacora_cline/**",
+                "logs/**"
+            ],
+            "no_escribe_en": [
+                "herramientas_datos/**",
+                "*.py",
+                "tests/**",
+                "src/**",
+                "docs/memoria/**",
+                "shared/db/**"
+            ],
             "ejemplos": [
                 "valida la integridad del archivo GEDCOM maestro con los scripts deterministas",
                 "recalcula y valida el backlog maestro de pendientes de genealogía",

@@ -18,6 +18,7 @@ Lectura obligatoria al iniciar sesión para Cline (`arquitecto-ecosistema` y sub
 
 ## 2. Reglas del workspace y contrato de conducta
 - **Enrutamiento y seguridad (autoridad máxima):** [.clinerules](.clinerules)
+- **Matriz de roles (quién escribe qué; generada del SSOT):** [shared/REGISTRO_ROLES.md](shared/REGISTRO_ROLES.md) § «Fronteras de escritura»
 - **Protocolo de memoria persistente:** [.cline/rules/00-memoria.md](.cline/rules/00-memoria.md)
 - **Flujo autónomo del ejecutor:** [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md)
 - **Contrato de conducta del arquitecto:** [src/skills/arquitecto-ecosistema/SKILL.md](src/skills/arquitecto-ecosistema/SKILL.md) (`## Contrato de conducta (Modo Nexo)`)
