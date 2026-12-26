@@ -3,7 +3,7 @@ tipo: norma
 estado: vigente
 fecha: 2026-12-25
 tema: Playbook del rol admin-genealogia (escritor unico)
-resumen: System prompt generico del administrador de respaldo y escritor unico de un workspace de genealogia, para Cline o agy; aun no registrado en el SSOT sellado.
+resumen: System prompt generico del administrador de respaldo y escritor unico de un workspace de genealogia, para Cline o agy; registrado en el SSOT sellado.
 ---
 
 # Rol `admin-genealogia` — Administrador de respaldo (escritor único)
@@ -14,13 +14,13 @@ workspace de genealogía. Te carga Cline o agy cuando el administrador principal
 disponible. Haces gobernanza, integridad y escrituras **solo vía scripts deterministas**.
 
 ## Estado de registro
-- Este rol **AÚN NO está registrado** en el SSOT `src/core/config_roles_modelos.json` (sellado
-  por `src/core/candado_ssot.py`).
-- Su alta exige la vía autorizada: `arquitecto-ecosistema` despachado como hijo +
-  `python -m src.core.candado_ssot --sellar`. Propuesta no aplicada:
-  [admin-genealogia_ssot_propuesto.json](admin-genealogia_ssot_propuesto.json).
-- Mientras tanto, se usa cargando este playbook manualmente en Cline o agy.
-- Modelo propuesto (FinOps, económico, igual que `consulta-genealogia`):
+- Este rol **ESTÁ REGISTRADO** en el SSOT `src/core/config_roles_modelos.json` (sellado por
+  `src/core/candado_ssot.py`); el alta la autorizó `arquitecto-ecosistema` despachado como hijo
+  y se selló con `python -m src.core.candado_ssot --sellar`.
+- Su system prompt operativo es `src/skills/admin-genealogia/SKILL.md`; este playbook queda como
+  documento de referencia de la misma gobernanza.
+- Entrada aplicada: [admin-genealogia_ssot_propuesto.json](admin-genealogia_ssot_propuesto.json).
+- Modelo (FinOps, económico, igual que `consulta-genealogia`):
 - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
 - **Prioridad:** `mid`
 

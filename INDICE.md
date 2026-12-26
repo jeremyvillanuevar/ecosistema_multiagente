@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 96 documentos con ficha, 31 excluidos de la ficha.
+Total: 96 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -21,7 +21,7 @@ Total: 96 documentos con ficha, 31 excluidos de la ficha.
 | [shared/guardrails/GENEALOGIA.md](shared/guardrails/GENEALOGIA.md) | Guardrails de genealogia | Reglas inquebrantables del proyecto genealogico: sin FamilySearch, sin gen.py, backup y privacidad. |
 | [src/skills/consulta-genealogia/GUARDRAILS.md](src/skills/consulta-genealogia/GUARDRAILS.md) | Guardrails del agente genealogista | Reglas de seguridad del rol genealogia: sin FamilySearch, sin gen.py y verificacion manual. |
 | [src/skills/despachador/PROTOCOLOS.md](src/skills/despachador/PROTOCOLOS.md) | Protocolos del rol Admin | Reglas de despacho y operativa del rol despachador (identidad, arranque y desafio). |
-| [src/systems/genealogia/roles/admin-genealogia.md](src/systems/genealogia/roles/admin-genealogia.md) | Playbook del rol admin-genealogia (escritor unico) | System prompt generico del administrador de respaldo y escritor unico de un workspace de genealogia, para Cline o agy; aun no registrado en el SSOT sellado. |
+| [src/systems/genealogia/roles/admin-genealogia.md](src/systems/genealogia/roles/admin-genealogia.md) | Playbook del rol admin-genealogia (escritor unico) | System prompt generico del administrador de respaldo y escritor unico de un workspace de genealogia, para Cline o agy; registrado en el SSOT sellado. |
 
 ### referencia
 
@@ -167,6 +167,7 @@ Total: 96 documentos con ficha, 31 excluidos de la ficha.
 | `shared/RADAR_TECNOLOGICO.md` | tabla editada y leida por la etapa 4 del radar (artefacto derivado) |
 | `shared/REGISTRO_ROLES.md` | generado por src.core.gen_registro_roles (paridad exacta en test_paridad_roles_modelos) |
 | `shared/skillopt/propuestas/20261216_0034_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
+| `src/skills/admin-genealogia/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/arquitecto-ecosistema/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md` | leido como texto por test_config_ssot (candado genealogico) |
 | `src/skills/consulta-genealogia/OPERACIONES.md` | leido como texto por test_config_ssot (candado genealogico) |

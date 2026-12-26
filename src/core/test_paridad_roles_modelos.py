@@ -241,7 +241,7 @@ def test_modelo_del_radar_esta_en_la_allowlist_y_tiene_precio():
 
 
 def test_el_mapa_de_modelos_por_rol_no_cambio():
-    """Candado de E2: los 7 roles vigentes conservan exactamente el provider/model de hoy."""
+    """Candado de E2: los 8 roles vigentes conservan exactamente el provider/model de hoy."""
     esperado = {
         "despachador": ("openrouter", "@preset/ejecutor-cohere-fp8"),
         "arquitecto-ecosistema": ("openrouter", "@preset/ejecutor-cohere-fp8"),
@@ -250,6 +250,7 @@ def test_el_mapa_de_modelos_por_rol_no_cambio():
         "investigador-ia": ("openrouter", "@preset/ejecutor-cohere-fp8"),
         "control-costos": ("openrouter", "@preset/ejecutor-cohere-fp8"),
         "consulta-genealogia": ("openrouter", "deepseek/deepseek-v4.1-flash"),
+        "admin-genealogia": ("openrouter", "deepseek/deepseek-v4.1-flash"),
     }
     actual = {rol: (dato["provider"], dato["model"]) for rol, dato in _registro()["roles"].items()}
     assert actual == esperado, f"Cambio el modelo efectivo de algun rol: {actual}"

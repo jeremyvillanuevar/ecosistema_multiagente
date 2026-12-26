@@ -8,6 +8,7 @@ Este archivo define los roles disponibles para la delegación de tareas.
 
 | ID Rol | Descripción | Ubicación |
 | :--- | :--- | :--- |
+| `admin-genealogia` | Administrador de respaldo y escritor único del workspace de genealogía (gobernanza e integridad vía scripts). | `./src/skills/admin-genealogia/` |
 | `arquitecto-ecosistema` | Arquitectura, estructura y gobernanza de código, incluida la auditoría de seguridad de agentes. | `./src/skills/arquitecto-ecosistema/` |
 | `consulta-genealogia` | Gestión de genealogía y fuentes de verdad. | `./src/skills/consulta-genealogia/` |
 | `control-costos` | Monitoreo, seguridad y análisis de datos. | `./src/skills/control-costos/` |

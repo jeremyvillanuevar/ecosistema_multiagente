@@ -46,6 +46,7 @@ EXCLUSIONES: dict[str, str] = {
     "README.md": "punto de entrada del repositorio; la tarea 20 indica no tocarlo",
     # Skills de rol: se cargan como system prompt (delegacion).
     "src/skills/arquitecto-ecosistema/SKILL.md": "system prompt del rol (src.core.delegacion)",
+    "src/skills/admin-genealogia/SKILL.md": "system prompt del rol (src.core.delegacion)",
     "src/skills/consulta-genealogia/SKILL.md": "system prompt del rol; test_delegacion verifica su contenido embebido",
     "src/skills/control-costos/SKILL.md": "system prompt del rol (src.core.delegacion)",
     "src/skills/despachador/SKILL.md": "system prompt del rol (src.core.delegacion)",

@@ -1,5 +1,5 @@
 {
-    "_nota": "PROPUESTA NO APLICADA. Entrada que se agregaria a 'roles' de src/core/config_roles_modelos.json. El alta exige arquitecto-ecosistema despachado (profundidad >= 1) + resellado con python -m src.core.candado_ssot --sellar. Al aplicarla: crear src/skills/admin-genealogia/SKILL.md, agregar el rol a src/core/roles_operativos.json, regenerar shared/REGISTRO_ROLES.md (src.core.gen_registro_roles) y actualizar las pruebas que fijan los 7 roles.",
+    "_nota": "NO APLICADA POR EDICION DIRECTA (via prohibida): esta entrada YA SE APLICO como rol 'admin-genealogia' de src/core/config_roles_modelos.json por la via autorizada (arquitecto-ecosistema despachado en profundidad >= 1 + python -m src.core.candado_ssot --sellar), junto con src/skills/admin-genealogia/SKILL.md, su entrada en src/core/roles_operativos.json, shared/REGISTRO_ROLES.md regenerado (src.core.gen_registro_roles) y las pruebas de roles actualizadas a 8. Cualquier edicion posterior del SSOT exige re-sellar por esa misma via.",
     "admin-genealogia": {
         "provider": "openrouter",
         "model": "deepseek/deepseek-v4.1-flash",
