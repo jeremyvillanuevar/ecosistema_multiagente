@@ -135,6 +135,7 @@ __all__ = [
     "MAX_ESPERA_MONITOR",
     "RC_CONCURRENCIA",
     "RC_PROCEDENCIA_RECHAZADA",
+    "RC_REQUIERE_VALIDACION",
     "RESTRICCION_ENV_TAREA",
     "_CONFIG_ROLES",
     "_ENV_LEDGER",
@@ -217,6 +218,10 @@ logger = get_logger("Delegacion")
 _ROOT = Path(__file__).resolve().parents[2]
 # rc propio de un fallo de llave/proposito (S2.31): 5 ya es `procedencia_rechazada`.
 RC_LLAVE_PROPOSITO = 6
+# rc propio (26-dic-2026): el ruteo automatico quedo EMPATADO y hay que preguntar el rol al
+# usuario antes de gastar un despacho. 3=omitido, 4=presupuesto, 5=procedencia, 6=llave,
+# 7=concurrencia; este es el siguiente libre y NO es un fallo del hijo (no se lanzo nada).
+RC_REQUIERE_VALIDACION = 8
 
 
 def _main(argv=None):
@@ -368,6 +373,7 @@ def _main(argv=None):
     agent_id = args.agent
     decision = None
     aviso_fallback = False
+    requiere_validacion = False
     if args.auto:
         # Enrutamiento por significado (no por palabra clave). Fail-closed: el enrutador
         # solo devuelve roles registrados y enrutables (o su rol_fallback); el despacho
@@ -380,7 +386,20 @@ def _main(argv=None):
         # B3 (H-3): un fallback NO es un ruteo por intencion. Se hace VISIBLE al usuario:
         # aviso en stderr + `"aviso_fallback": true` en el JSON, sin cambiar el despacho.
         aviso_fallback = decision.metodo == METODO_FALLBACK
-        if aviso_fallback:
+        # Empate sin margen (26-dic-2026, despacho 2b60d2dd): `aviso_fallback` era un aviso
+        # POSTERIOR (el rol de respaldo ya corria en un dominio ajeno). Ahora se detiene ANTES
+        # de lanzar nada y se devuelve la pregunta; la politica vive en `validacion_ruteo`.
+        requiere_validacion = bool(decision.requiere_validacion_usuario)
+        if requiere_validacion:
+            from src.core.validacion_ruteo import anunciar
+
+            aviso_fallback = False
+            logger.warning(
+                f"Enrutamiento EMPATADO, se pide validacion: rol={decision.rol} "
+                f"conf={decision.confianza:.2f} motivo={decision.motivo}"
+            )
+            anunciar(decision)
+        elif aviso_fallback:
             logger.warning(
                 f"Enrutamiento por fallback: rol={decision.rol} "
                 f"conf={decision.confianza:.2f} motivo={decision.motivo}"
@@ -392,6 +411,12 @@ def _main(argv=None):
                 f"motivo: {decision.motivo}; top-3: {top3})",
                 file=sys.stderr,
             )
+
+    if requiere_validacion:
+        from src.core.validacion_ruteo import imprimir_pausa
+
+        imprimir_pausa(decision)
+        return RC_REQUIERE_VALIDACION
 
     try:
         resultado = lanzar_agente_rol(

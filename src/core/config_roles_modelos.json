@@ -12,9 +12,9 @@
         },
         "deepseek/deepseek-v4.1-flash": {
             "provider": "openrouter",
-            "usd_por_millon": {"input": 0.05, "cache": 0.018, "output": 0.48},
-            "fuente": "https://openrouter.ai/api/v1/models (id deepseek/deepseek-v4.1-flash)",
-            "fecha_verificacion": "2026-12-16",
+            "usd_por_millon": {"input": 0.05, "cache": 0.018, "output": 0.24},
+            "fuente": "https://openrouter.ai/api/v1/models (id deepseek/deepseek-v4.1-flash; pricing prompt 0.00000005, completion 0.00000024, cache_read 0.000000018 por token)",
+            "fecha_verificacion": "2026-12-26",
             "verificado": true
         },
         "deepseek-flash": {
@@ -27,7 +27,7 @@
             "nota": "usd_por_millon es la tarifa pico; input = cache miss."
         }
     },
-    "_enrutamiento_comentario": "SSOT del ENRUTAMIENTO DINAMICO intencion->rol (src/core/enrutador.py). Cada rol enrutable declara su 'descripcion' + 'ejemplos' (frases naturales de INTENCION, no palabras clave): el enrutador las vectoriza (TF-IDF) y asigna la consulta al rol mas parecido POR SIGNIFICADO. Para sumar un rol o ampliar cobertura se agregan FRASES de ejemplo aqui; jamas una tabla palabra->agente. 'enrutable': false excluye al rol (despachador es el propio orquestador). Fail-closed: sin senal suficiente => rol_fallback (nunca responde el orquestador). Candado: src/core/test_enrutador.py.",
+    "_enrutamiento_comentario": "SSOT del ENRUTAMIENTO DINAMICO intencion->rol (src/core/enrutador.py). Cada rol enrutable declara su 'descripcion' + 'ejemplos' (frases naturales de INTENCION, no palabras clave): el enrutador las vectoriza (TF-IDF) y asigna la consulta al rol mas parecido POR SIGNIFICADO. Para sumar un rol o ampliar cobertura se agregan FRASES de ejemplo aqui; jamas una tabla palabra->agente. 'enrutable': false excluye al rol (despachador es el propio orquestador). Fail-closed: sin senal suficiente => rol_fallback (nunca responde el orquestador). 'solo_lectura': true declara un rol que NO escribe (p.ej. consulta-genealogia) y 'dominio' agrupa los roles que compiten por los mismos datos: si el top-1 cae en un rol de solo lectura y otro rol ESCRIBIDOR DEL MISMO DOMINIO queda por encima del umbral, el enrutador NO despacha: pide validacion y propone el rol capaz (26-dic-2026, despacho 2b60d2dd). Candado: src/core/test_enrutador.py.",
     "_enrutamiento": {
         "umbral_confianza": 0.12,
         "ratio_margen": 1.15,
@@ -142,16 +142,18 @@
         },
         "consulta-genealogia": {
             "provider": "openrouter",
-            "model": "deepseek/deepseek-v4.1-flash",
+            "model": "@preset/ejecutor-cohere-fp8",
             "prioridad": "mid",
             "descripcion": "Gestión de genealogía y fuentes de verdad.",
             "enrutable": true,
+            "dominio": "genealogia",
+            "solo_lectura": true,
             "ejemplos": [
                 "quiénes fueron los padres y abuelos de una persona de la familia Villanueva Rivera",
                 "busca la fecha de nacimiento, matrimonio o defunción de un antepasado",
                 "cuál es el parentesco entre dos personas del árbol familiar",
                 "qué fuentes documentales respaldan este dato genealógico",
-                "agrega o corrige una persona en el árbol de la familia",
+                "consulta el árbol familiar y responde sin modificar ningún dato",
                 "lista los hijos, hermanos y descendientes de un ancestro",
                 "dónde nació mi bisabuelo y con quién se casó",
                 "qué pasó con mi abuelo o mi tatarabuelo y dónde murió",
@@ -164,15 +166,21 @@
         },
         "admin-genealogia": {
             "provider": "openrouter",
-            "model": "deepseek/deepseek-v4.1-flash",
+            "model": "@preset/ejecutor-cohere-fp8",
             "prioridad": "mid",
             "descripcion": "Administrador de respaldo y escritor único del workspace de genealogía (gobernanza e integridad vía scripts).",
             "enrutable": true,
+            "dominio": "genealogia",
             "ejemplos": [
                 "valida la integridad del archivo GEDCOM maestro con los scripts deterministas",
                 "recalcula y valida el backlog maestro de pendientes de genealogía",
                 "regenera los índices y manifiestos derivados del workspace de genealogía",
                 "aplica al árbol el parche genealógico que ya aprobé",
+                "inscribe en el árbol esta nueva tradición oral de la familia",
+                "anota un pendiente nuevo en el backlog maestro con su código",
+                "graba el dato aprobado y aplica el parche al GEDCOM",
+                "nueva tradición oral: anota el oficio y el lugar de compra del antepasado",
+                "marca como privadas las personas vivas con la restricción de privacidad",
                 "qué pendientes de genealogía están esperando mi aprobación",
                 "revisa que ninguna ruta del workspace de genealogía supere el límite de MAX_PATH",
                 "verifica la privacidad de las personas vivas antes de compartir el árbol",

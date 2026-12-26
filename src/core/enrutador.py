@@ -13,8 +13,15 @@ FRASE de ejemplo al SSOT; nunca una tabla palabra->agente ni codigo.
 
 Contrato fail-closed (sin degradacion silenciosa):
     - Solo se enrutan roles registrados Y `enrutable != false` (despachador = orquestador, no).
-    - Confianza insuficiente o empate sin margen => `metodo="fallback"` hacia
+    - Confianza insuficiente (nadie se parece: p.ej. un saludo) => `metodo="fallback"` hacia
       `rol_fallback` (arquitecto-ecosistema): el orquestador NUNCA responde por su cuenta.
+    - Empate sin margen (el top-1 supera el umbral pero el segundo esta dentro del
+      `ratio_margen`) => `metodo="fallback"` + `requiere_validacion_usuario=True`: NO se adivina
+      el rol, se le pregunta al usuario (decision del 26-dic-2026, despacho 2b60d2dd).
+    - Rol de solo lectura como top-1 (`solo_lectura: true` en el SSOT) con otro rol que SI
+      escribe por encima del umbral => tampoco se despacha: se pregunta y se propone el rol con
+      escritura (`Decision.propuesta`). Mandar una orden de escritura a un rol que solo lee es
+      una muerte silenciosa: el dato no se inscribe en ningun lado.
     - Etapa 2 OPCIONAL (`clasificador`): un clasificador acotado (p.ej. LLM Bionic) solo
       puede ELEGIR entre los `top_k` candidatos de la etapa 1; cualquier salida fuera del
       conjunto cerrado se descarta (se mantiene el fallback).
@@ -84,6 +91,13 @@ class Decision:
     metodo: str  # semantico | clasificador | fallback
     confianza: float
     motivo: str
+    # Empate sin margen (26-dic-2026): hay dos roles igual de plausibles y el vector no alcanza
+    # para desempatar. No es ruido: se pregunta a Jeremy en vez de adivinar (ver `enrutar`).
+    requiere_validacion_usuario: bool = False
+    # Rol que se recomienda despachar tras la confirmacion del usuario. `None` => el top-1 del
+    # ranking. Existe porque en el caso de capacidad (ver `enrutar`) el top-1 es un rol de solo
+    # lectura y la propuesta correcta es el rol con escritura.
+    propuesta: str | None = None
     ranking: list[tuple[str, float]] = field(default_factory=list)
 
     def a_dict(self) -> dict:
@@ -137,6 +151,54 @@ def roles_enrutables(registro: dict) -> dict[str, dict]:
         for rol, meta in registro.get("roles", {}).items()
         if meta.get("enrutable", True)
     }
+
+
+def roles_solo_lectura(registro: dict) -> frozenset[str]:
+    """Roles que el SSOT declara `solo_lectura` (no escriben; p.ej. `consulta-genealogia`).
+
+    Es una CAPACIDAD declarada en el SSOT, no una tabla palabra->agente: sirve para no mandar
+    una orden de escritura a un rol que no puede escribir (ver `_alternativa_con_escritura`).
+    """
+    return frozenset(
+        rol for rol, meta in roles_enrutables(registro).items() if meta.get("solo_lectura")
+    )
+
+
+def dominios(registro: dict) -> dict[str, str]:
+    """Dominio de datos de cada rol (`dominio` en el SSOT), si lo declara.
+
+    Dos roles con el mismo dominio compiten por la MISMA tarea (p.ej. `consulta-genealogia` lee y
+    `admin-genealogia` escribe el árbol). Un rol de otro dominio no puede ser "la alternativa con
+    escritura" de una consulta de este dominio.
+    """
+    return {
+        rol: meta["dominio"]
+        for rol, meta in roles_enrutables(registro).items()
+        if meta.get("dominio")
+    }
+
+
+def _alternativa_con_escritura(
+    ranking: list[tuple[str, float]],
+    solo_lectura: frozenset[str],
+    mapa_dominios: dict[str, str],
+    top_rol: str,
+    umbral: float,
+    top_k: int,
+) -> str | None:
+    """Rol ESCRIBIDOR DEL MISMO DOMINIO mejor puntuado del top-k, si supera el umbral.
+
+    Se compara contra el mejor candidato capaz del dominio, no contra el segundo del ranking: si
+    el segundo es un tercer rol con puntaje ridiculo, el margen generico diria "hay margen" y la
+    orden de escritura acabaria en silencio en un rol que solo lee.
+    """
+    dominio = mapa_dominios.get(top_rol)
+    if not dominio:
+        return None
+    for rol, puntaje in ranking[1:top_k]:
+        if puntaje >= umbral and rol not in solo_lectura and mapa_dominios.get(rol) == dominio:
+            return rol
+    return None
 
 
 def _documentos_rol(meta: dict) -> list[str]:
@@ -222,10 +284,50 @@ def enrutar(
     seg_s = ranking[1][1] if len(ranking) > 1 else 0.0
     suficiente = top_s >= p["umbral"]
     con_margen = top_s >= p["ratio"] * seg_s
+    # Regla de CAPACIDAD (26-dic-2026, despacho 2b60d2dd): el SSOT declara que `consulta-genealogia`
+    # es de solo lectura. Un despacho automatico a un rol que no escribe es una muerte silenciosa
+    # (el dictado se "inscribe" en ningun lado), asi que si el top-1 es de solo lectura y OTRO rol
+    # ESCRIBIDOR DEL MISMO DOMINIO tambien supera el umbral, no se despacha: se pregunta y se
+    # propone el capaz. No es una tabla palabra->agente: son capacidades declaradas del rol.
+    capaz = (
+        _alternativa_con_escritura(
+            ranking,
+            roles_solo_lectura(registro),
+            dominios(registro),
+            top_rol,
+            p["umbral"],
+            p["top_k"],
+        )
+        if suficiente and top_rol in roles_solo_lectura(registro)
+        else None
+    )
+    if capaz is not None:
+        return Decision(
+            top_rol,
+            METODO_FALLBACK,
+            top_s,
+            f"top-1 '{top_rol}' es de solo lectura y '{capaz}' (escritor del mismo dominio) "
+            "tambien supera el umbral; no se despacha sin confirmar",
+            requiere_validacion_usuario=True,
+            propuesta=capaz,
+            ranking=ranking,
+        )
     if suficiente and con_margen:
-        return Decision(top_rol, METODO_SEMANTICO, top_s, "similitud suficiente con margen", ranking)
+        return Decision(
+            top_rol,
+            METODO_SEMANTICO,
+            top_s,
+            "similitud suficiente con margen",
+            ranking=ranking,
+        )
 
     motivo = "confianza baja" if not suficiente else "empate sin margen"
+    # Empate sin margen (26-dic-2026, despacho 2b60d2dd): el top-1 SI supera el umbral, pero el
+    # segundo candidato esta dentro del margen. Ahi no hay ruido: hay dos roles plausibles, y
+    # elegir el top-1 seria una moneda al aire (0.2659 vs 0.2592 = 2.6% de diferencia). Ese caso
+    # se PREGUNTA al usuario, no se resuelve adivinando. Solo "confianza baja" (sin ningun
+    # candidato creible, p.ej. un saludo) sigue cayendo en silencio al rol de respaldo.
+    pide_validacion = suficiente and not con_margen
     if clasificador is not None:
         candidatos = [r for r, s in ranking[: p["top_k"]] if s > 0] or [p["fallback"]]
         descripciones = {r: habilitados[r].get("descripcion", "") for r in candidatos}
@@ -235,9 +337,22 @@ def enrutar(
             elegido = None
             motivo += f"; clasificador fallo ({type(exc).__name__})"
         if elegido in candidatos:  # conjunto CERRADO: salida libre del LLM se descarta
-            return Decision(elegido, METODO_CLASIFICADOR, top_s, f"{motivo}; desempate acotado", ranking)
+            return Decision(
+                elegido,
+                METODO_CLASIFICADOR,
+                top_s,
+                f"{motivo}; desempate acotado",
+                ranking=ranking,
+            )
         motivo += "; clasificador sin salida valida"
-    return Decision(p["fallback"], METODO_FALLBACK, top_s, f"{motivo}; fail-closed a rol_fallback", ranking)
+    return Decision(
+        p["fallback"],
+        METODO_FALLBACK,
+        top_s,
+        f"{motivo}; fail-closed a rol_fallback",
+        requiere_validacion_usuario=pide_validacion,
+        ranking=ranking,
+    )
 
 
 

@@ -1,9 +1,9 @@
 {
     "_comentario": "Sello de procedencia del SSOT (src/core/config_roles_modelos.json). ARTEFACTO DERIVADO: lo escribe solo la via de despacho autorizada (python -m src.core.delegacion --agent arquitecto-ecosistema --task ...). Candado: src/core/test_candado_ssot.py + python -m src.core.candado_ssot --check.",
-    "hash": "2e242ebf500d2507163804177a53fe9c504898d8c6e0d96408d198f0738e9d99",
+    "hash": "9bf7003a2a0f4946f2665ad0807c71d8570592ff94bcdc396d1ab6710fbc7d41",
     "procedencia": {
         "rol": "arquitecto-ecosistema",
-        "task": "Alta rol admin-genealogia",
-        "ts": "2026-12-26T04:07:48.933460+00:00"
+        "task": "Cierre revision enrutamiento (despacho 2b60d2dd): SSOT - quitar el ejemplo de ESCRITURA del rol de solo lectura consulta-genealogia, agregar 5 ejemplos de dictado/escritura a admin-genealogia y declarar dominio=genealogia + solo_lectura para la regla de capacidad del enrutador",
+        "ts": "2026-12-26T17:22:43.140187+00:00"
     }
 }

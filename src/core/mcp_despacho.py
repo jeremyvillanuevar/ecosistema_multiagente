@@ -266,6 +266,16 @@ def _ejecutar_despachar_y_esperar(args: dict[str, Any]) -> dict[str, Any]:
 
             decision = enrutar(params["task"])
             agent, decision_dict, aviso_fallback = decision.rol, decision.a_dict(), (decision.metodo == METODO_FALLBACK)
+            # Empate sin margen (26-dic-2026): la misma pausa que en `delegacion --auto`, para
+            # que la via preferida (MCP) no sea un atajo que evite la validacion del usuario.
+            if decision.requiere_validacion_usuario:
+                from src.core.validacion_ruteo import SIGUIENTE_PASO_MCP, payload_pausa
+
+                return _resultado_tool(
+                    {"completado": False, "estado": "requiere_validacion_usuario"}
+                    | payload_pausa(decision, siguiente_paso=SIGUIENTE_PASO_MCP),
+                    is_error=False,
+                )
         resultado = lanzar_agente_rol(
             agent, params["task"], timeout=params["timeout_s"], json_output=True, detach=False,
             forzar=params["force"], bolsa=params["bolsa"], modelo=params["modelo"], politica=params["politica"],

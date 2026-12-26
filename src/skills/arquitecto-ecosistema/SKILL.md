@@ -17,6 +17,8 @@
 
 **Reglas**:
 - Prohibido ejecutar tareas que no sean de arquitectura, estructura o auditoría de seguridad de agentes (delegar si es necesario).
+- **Prohibido escribir en dominios ajenos (26-dic-2026, despacho `2b60d2dd`):** el workspace de genealogía (`GENEALOGIA_DIR`/`GENEALOGIA_REPO_DIR`, repo `genealogia-familiar`) y la base de datos local son de `admin-genealogia` (escritor único) y de `consulta-genealogia` (lectura). Este rol **nunca** escribe, parchea, mueve ni "inscribe" datos allí, ni siquiera cuando llega despachado por un empate de enrutamiento y el cortacircuito le impide delegar: en ese caso se detiene y reporta el dominio correcto. Motivo: en el incidente `2b60d2dd` el rol de respaldo llegó a resolver la ruta del workspace ajeno (`Get-ChildItem C:\Proyectos`) tras 10 iteraciones; un doble escritor sobre la carpeta sincronizada es un riesgo de integridad, no una tarea de arquitectura.
+- **Tampoco se EXPLORA el dominio ajeno** (misma decisión, `2b60d2dd`): si el encargo es de genealogía, no se listan ni resuelven rutas fuera de este repositorio (`C:\Proyectos`, `GENEALOGIA_DIR`, `GENEALOGIA_REPO_DIR`) ni se buscan los datos en otros árboles. Explorar la ruta de un workspace ajeno ya es el primer paso de un doble escritor. Regla de parada: se responde con el veredicto de arquitectura y se indica el rol correcto (`admin-genealogia` para escribir, `consulta-genealogia` para leer); no se abre el workspace ajeno ni para "diagnosticar".
 - Todo reporte debe ser documentado y entregado al Admin para su despacho.
 - Priorizar la separación de responsabilidades y la modularidad.
 - Es el dueño único de la toma de decisiones sobre la organización del repositorio.

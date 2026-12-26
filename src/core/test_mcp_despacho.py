@@ -270,6 +270,36 @@ def test_despachar_y_esperar_ruteo_auto_y_fallback(tmp_path, monkeypatch, capsys
     assert resumen["enrutamiento"]["metodo"] == "fallback"
 
 
+def test_despachar_y_esperar_empate_pide_validacion_sin_lanzar(monkeypatch):
+    """26-dic-2026: la via MCP no puede ser un atajo que evite la validacion del usuario."""
+    decision_empate = enrutador.Decision(
+        rol="arquitecto-ecosistema",
+        metodo=enrutador.METODO_FALLBACK,
+        confianza=0.2659,
+        motivo="empate sin margen; fail-closed a rol_fallback",
+        requiere_validacion_usuario=True,
+        ranking=[("admin-genealogia", 0.2659), ("consulta-genealogia", 0.2592)],
+    )
+    monkeypatch.setattr(enrutador, "enrutar", lambda consulta: decision_empate)
+    llamado = {"n": 0}
+
+    def _fake_lanzar(*args, **kwargs):
+        llamado["n"] += 1
+        return {"completado": True, "returncode": 0}
+
+    monkeypatch.setattr(runner, "lanzar_agente_rol", _fake_lanzar)
+
+    res = _llamar_tool("despachar_y_esperar", {"task": "consulta genealogica ambigua"})["result"]
+    assert llamado["n"] == 0, "un empate no debe lanzar ningun despacho"
+    assert res["isError"] is False
+    cuerpo = json.loads(res["content"][0]["text"])
+    assert cuerpo["estado"] == "requiere_validacion_usuario"
+    assert cuerpo["requiere_validacion_usuario"] is True
+    assert cuerpo["despacho"] == "omitido_por_validacion"
+    assert cuerpo["propuesta"] == "admin-genealogia"
+    assert "consulta-genealogia" in cuerpo["pregunta"]
+
+
 def test_despachar_y_esperar_fallos_excepciones_y_validacion(monkeypatch):
     # task faltante
     r_no_task = _llamar_tool("despachar_y_esperar", {})["result"]
