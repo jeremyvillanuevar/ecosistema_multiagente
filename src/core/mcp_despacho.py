@@ -27,6 +27,9 @@ _VERSIONES_PROTOCOLO = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 _VERSION_DEFECTO = "2025-06-18"
 _TIMEOUT_MIN, _TIMEOUT_MAX, _TIMEOUT_DEFAULT = 1, 3300, 1500
 _POLITICAS_VALIDAS = ("cascada", "solo-bolsa", "openrouter")
+# Herramientas autoaprobadas en Cline: el despacho por MCP no debe pedir clic (aprobado por
+# Jeremy el 27-dic-2026, hora Lima). Fuente unica: `despliegue_ambiente --check` la verifica.
+AUTO_APPROVE: tuple[str, ...] = ("estado_bolsas", "despachar_y_esperar")
 _MAX_RESPUESTA_CHARS, _MAX_MOTIVO_CHARS = 6000, 500
 _MARCA_TRUNCADO = "…[truncado]"
 
@@ -385,7 +388,7 @@ def construir_entrada_cline() -> dict[str, Any]:
         "mcpServers": {
             _NOMBRE_SERVIDOR: {
                 "command": comando, "args": ["-m", "src.core.mcp_despacho"], "cwd": str(_ROOT.resolve()),
-                "timeout": 1800, "disabled": False, "autoApprove": ["estado_bolsas"],
+                "timeout": 1800, "disabled": False, "autoApprove": list(AUTO_APPROVE),
             }
         }
     }

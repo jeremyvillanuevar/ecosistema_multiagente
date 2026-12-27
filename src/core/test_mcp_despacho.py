@@ -367,7 +367,7 @@ def test_instalar_cline_nuevo_merge_backup_e_invalido(tmp_path, capsys):
     datos1 = json.loads(destino_nuevo.read_text(encoding="utf-8"))
     assert "ecosistema-despacho" in datos1["mcpServers"]
     assert datos1["mcpServers"]["ecosistema-despacho"]["timeout"] == 1800
-    assert datos1["mcpServers"]["ecosistema-despacho"]["autoApprove"] == ["estado_bolsas"]
+    assert datos1["mcpServers"]["ecosistema-despacho"]["autoApprove"] == ["estado_bolsas", "despachar_y_esperar"]
 
     # 2) Merge sobre archivo existente conservando otras claves y otros servidores + backup
     destino_merge = tmp_path / "cline_mcp_settings.json"
@@ -413,7 +413,7 @@ def test_imprimir_config_cline(capsys):
     assert Path(srv["cwd"]) == _ROOT.resolve()
     assert srv["timeout"] == 1800
     assert srv["disabled"] is False
-    assert srv["autoApprove"] == ["estado_bolsas"]
+    assert srv["autoApprove"] == ["estado_bolsas", "despachar_y_esperar"]
 
 
 def test_e2e_subprocess_stdio(tmp_path):
