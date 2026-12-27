@@ -91,7 +91,7 @@ def timestamp_lima(ahora=None) -> str:
     return momento.isoformat(timespec="seconds")
 
 
-def registrar_costo_despacho(
+def espejar_costo_despacho(
     clave,
     agente,
     modelo,
@@ -100,21 +100,22 @@ def registrar_costo_despacho(
     costo_usd=None,
     ahora=None,
 ):
-    """Inserta la fila `sistema='agentes'` del despacho `clave` en `finops_log`.
+    """Espeja la fila `sistema='agentes'` y devuelve `(fila, motivo)`.
 
-    Devuelve el dict de lo escrito (`clave`, `agente`, `modelo`, `tokens_in`, `tokens_out`,
-    `costo_usd`, `timestamp_lima`) o `None` si no se escribio nada: sin costo, base inexistente,
-    `clave` ya registrada o error de SQLite/OS (fail-soft). Nunca lanza por esas causas.
+    `fila` es el dict escrito (o `None` si no se escribio nada) y `motivo` explica **por que**
+    no se escribio (`None` cuando si se escribio). P3: el motivo viaja al `.cierre.json`
+    (`finops_espejado` / `finops_motivo`), asi la degradacion deja de ser invisible. Los
+    motivos no llevan valores de secretos: solo la ruta de la base y el error de SQLite.
     """
     costo = _a_float(costo_usd)
     if costo is None or costo <= 0:
-        return None  # sin costo real no hay fila: nunca se inventan costos
+        return None, "sin_costo_real"  # sin costo real no hay fila: nunca se inventan costos
     ruta = ruta_db_finops()
     if not ruta.exists():
         logger.warning(
             f"No se espeja el costo del despacho '{clave}' en finops_log: la base {ruta} no existe"
         )
-        return None
+        return None, f"base_inexistente: {ruta}"
 
     sello = timestamp_lima(ahora)
     fila = {
@@ -130,7 +131,7 @@ def registrar_costo_despacho(
         conexion = sqlite3.connect(ruta)
     except (sqlite3.Error, OSError) as exc:
         logger.warning(f"No se pudo abrir finops_log ({ruta}): {exc}")
-        return None
+        return None, f"error_abriendo_base: {exc}"
     try:
         _asegurar_esquema(conexion)
         with conexion:  # una sola transaccion: commit si todo va bien, rollback si algo falla
@@ -142,7 +143,7 @@ def registrar_costo_despacho(
             if cursor.rowcount == 0:
                 # Idempotencia: esa clave ya tenia su fila (o la esta escribiendo otro cierre).
                 logger.info(f"El despacho '{fila['clave']}' ya estaba en finops_log: no se duplica")
-                return None
+                return None, "clave_ya_registrada"
             conexion.execute(
                 "INSERT INTO finops_log "
                 "(timestamp_lima, sistema, agente, modelo, tokens_in, tokens_out, costo_usd) "
@@ -159,7 +160,36 @@ def registrar_costo_despacho(
             )
     except (sqlite3.Error, OSError) as exc:
         logger.warning(f"No se pudo espejar el costo del despacho '{clave}' en finops_log: {exc}")
-        return None
+        return None, f"error_escribiendo: {exc}"
     finally:
         conexion.close()
+    return fila, None
+
+
+def registrar_costo_despacho(
+    clave,
+    agente,
+    modelo,
+    tokens_in=None,
+    tokens_out=None,
+    costo_usd=None,
+    ahora=None,
+):
+    """Inserta la fila `sistema='agentes'` del despacho `clave` en `finops_log`.
+
+    Devuelve el dict de lo escrito (`clave`, `agente`, `modelo`, `tokens_in`, `tokens_out`,
+    `costo_usd`, `timestamp_lima`) o `None` si no se escribio nada: sin costo, base inexistente,
+    `clave` ya registrada o error de SQLite/OS (fail-soft). Nunca lanza por esas causas.
+
+    Envoltorio compatible de `espejar_costo_despacho` (que ademas dice el motivo).
+    """
+    fila, _motivo = espejar_costo_despacho(
+        clave,
+        agente,
+        modelo,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        costo_usd=costo_usd,
+        ahora=ahora,
+    )
     return fila

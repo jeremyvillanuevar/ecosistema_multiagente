@@ -26,7 +26,7 @@ _CONFIG_ROLES = _RAIZ_REPO / "src" / "core" / "config_roles_modelos.json"
 _CONFIG_GUARDRAILS = _RAIZ_REPO / "src" / "core" / "config_guardrails_llm.json"
 _REGISTRO_ROLES_MD = _RAIZ_REPO / "shared" / "REGISTRO_ROLES.md"
 
-# Formato esperado en cada SKILL.md:  - **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
+# Formato esperado en cada SKILL.md:  - **Modelo:** `openrouter/@preset/ejecutor-cohere-fp8`
 _PATRON_MODELO = re.compile(r"-\s*\*\*Modelo:\*\*\s*`(?P<ref>[^`]+)`")
 _PATRON_PRIORIDAD = re.compile(r"-\s*\*\*Prioridad:\*\*\s*`(?P<prio>[^`]+)`")
 # ID de rol en la 1.ª columna de la tabla de REGISTRO_ROLES.md: | `consulta-genealogia` | ... |
@@ -249,8 +249,8 @@ def test_el_mapa_de_modelos_por_rol_no_cambio():
         "documentador": ("openrouter", "@preset/ejecutor-cohere-fp8"),
         "investigador-ia": ("openrouter", "@preset/ejecutor-cohere-fp8"),
         "control-costos": ("openrouter", "@preset/ejecutor-cohere-fp8"),
-        "consulta-genealogia": ("openrouter", "deepseek/deepseek-v4.1-flash"),
-        "admin-genealogia": ("openrouter", "deepseek/deepseek-v4.1-flash"),
+        "consulta-genealogia": ("openrouter", "@preset/ejecutor-cohere-fp8"),
+        "admin-genealogia": ("openrouter", "@preset/ejecutor-cohere-fp8"),
     }
     actual = {rol: (dato["provider"], dato["model"]) for rol, dato in _registro()["roles"].items()}
     assert actual == esperado, f"Cambio el modelo efectivo de algun rol: {actual}"

@@ -24,10 +24,52 @@ from pathlib import Path
 
 from src.core import presupuesto
 from src.core.eventos import _ruta_hermana, buscar_evento_done
+from src.core.lock_workspace import (
+    _ENV_LOGS_DIR,
+    RC_CONCURRENCIA,
+    WorkspaceOcupadoError,
+    adquirir_lock_workspace,
+    leer_lock_workspace,
+    liberar_lock_identico,
+    liberar_lock_workspace,
+    motivo_bloqueo_workspace,
+    ruta_lock_workspace,
+    ruta_logs_delegacion,
+    verificar_lock_workspace,
+)
 from src.core.logging_config import get_logger
 
 # Raiz del proyecto (ledger.py esta en src/core/)
 _ROOT = Path(__file__).resolve().parents[2]
+
+# El lock del workspace (exclusion mutua) vive en `lock_workspace`; se reexporta aqui para que
+# `delegacion`, `runner` y `cierre` sigan importando desde el mismo sitio que antes.
+__all__ = [
+    "ESTADOS_COMPLETADOS",
+    "ESTADOS_NO_BLOQUEANTES",
+    "IDEMPOTENCIA_EN_VUELO_SEGUNDOS",
+    "IDEMPOTENCIA_TTL_SEGUNDOS",
+    "RC_CONCURRENCIA",
+    "RC_PROCEDENCIA_RECHAZADA",
+    "_ENV_LOGS_DIR",
+    "WorkspaceOcupadoError",
+    "adquirir_lock_workspace",
+    "anotar_despacho",
+    "clave_idempotencia",
+    "despacho_reciente",
+    "leer_ledger",
+    "leer_lock_workspace",
+    "liberar_lock_identico",
+    "liberar_lock_workspace",
+    "motivo_bloqueo_workspace",
+    "recuperar_despacho_muerto",
+    "registrar_alerta_procedencia",
+    "ruta_alertas",
+    "ruta_ledger",
+    "ruta_lock_workspace",
+    "ruta_logs_delegacion",
+    "verificar_lock_workspace",
+]
 
 logger = get_logger("Delegacion")
 
@@ -57,15 +99,8 @@ ESTADOS_NO_BLOQUEANTES = ("procedencia_rechazada", "detenido_por_barrera", "fall
 # 3 = omitido por idempotencia, 4 = presupuesto, 5 = procedencia rechazada,
 # 6 = llave/proposito, 7 = concurrencia de workspace.
 RC_PROCEDENCIA_RECHAZADA = 5
-RC_CONCURRENCIA = 7
-
-# Directorio de salida de despachos en segundo plano (override por env para tests).
-_ENV_LOGS_DIR = "ECOSISTEMA_DELEGATION_LOGS_DIR"
-
-
-def ruta_logs_delegacion() -> Path:
-    """Directorio donde el modo detach deja la salida del hijo (override por env)."""
-    return Path(os.environ.get(_ENV_LOGS_DIR, str(_ROOT / "logs")))
+# `RC_CONCURRENCIA` (7) y las rutas de `logs/` viven en `lock_workspace` (el lock del
+# workspace es exclusion mutua, no memoria) y se reexportan arriba para no romper imports.
 
 
 def ruta_alertas() -> Path:
@@ -80,11 +115,6 @@ def ruta_alertas() -> Path:
 def ruta_ledger() -> Path:
     """Ruta del ledger de idempotencia (override por env para tests/entornos)."""
     return Path(os.environ.get(_ENV_LEDGER, str(_LEDGER_DEFAULT)))
-
-
-def ruta_lock_workspace() -> Path:
-    """Ruta del lock de concurrencia de cline-cli en el workspace (aislado por env)."""
-    return ruta_logs_delegacion() / "delegacion_workspace.lock.json"
 
 
 def leer_ledger(panel: Path | None = None) -> list[dict]:
@@ -108,57 +138,6 @@ def leer_ledger(panel: Path | None = None) -> list[dict]:
     except OSError:
         return []
     return registros
-
-
-def leer_lock_workspace() -> dict | None:
-    """Lee el lock de workspace si existe y es un JSON valido; None en caso contrario."""
-    ruta = ruta_lock_workspace()
-    if not ruta.exists():
-        return None
-    try:
-        datos = json.loads(ruta.read_text(encoding="utf-8"))
-        return datos if isinstance(datos, dict) else None
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
-def adquirir_lock_workspace(
-    *, pid: int, agent_id: str, clave: str | None, salida: str | Path, ts: float | None = None
-) -> Path:
-    """Escribe el lock de concurrencia del workspace con el PID del hijo lanzado."""
-    ruta = ruta_lock_workspace()
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    datos = {
-        "pid": int(pid),
-        "agent_id": agent_id,
-        "clave": clave,
-        "salida": str(salida),
-        "ts": time.time() if ts is None else ts,
-    }
-    ruta.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
-    return ruta
-
-
-def liberar_lock_workspace(
-    *, clave: str | None = None, pid: int | None = None, forzar: bool = False
-) -> bool:
-    """Libera el lock si `forzar=True` o si pertenece a `clave` / `pid`."""
-    ruta = ruta_lock_workspace()
-    if not ruta.exists():
-        return False
-    if forzar:
-        ruta.unlink(missing_ok=True)
-        return True
-    lock = leer_lock_workspace()
-    if lock is None:
-        ruta.unlink(missing_ok=True)
-        return True
-    coincide_clave = clave is not None and lock.get("clave") == clave
-    coincide_pid = pid is not None and lock.get("pid") == pid
-    if coincide_clave or coincide_pid:
-        ruta.unlink(missing_ok=True)
-        return True
-    return False
 
 
 def _cerrar_muerte_silenciosa(
@@ -257,45 +236,6 @@ def recuperar_despacho_muerto(clave: str, panel: Path, ahora: float | None = Non
         pid=pid,
     )
     return True
-
-
-def verificar_lock_workspace() -> dict | None:
-    """Devuelve dict de bloqueo si hay PID vivo; si el PID murio, limpia lock y cierra huerfano."""
-    lock = leer_lock_workspace()
-    if lock is None:
-        return None
-    pid_activo = lock.get("pid")
-    if pid_activo is not None and presupuesto.pid_vivo(pid_activo):
-        return {
-            "completado": False,
-            "bloqueado_por_concurrencia": True,
-            "pid_activo": pid_activo,
-            "agent_id_activo": lock.get("agent_id"),
-            "salida_activa": lock.get("salida"),
-            "motivo": (
-                "Workspace bloqueado por concurrencia: hay otro cline-cli activo "
-                f"(pid_activo={pid_activo}, agent_id_activo={lock.get('agent_id')}, "
-                f"salida_activa={lock.get('salida')})"
-            ),
-        }
-    salida_str = lock.get("salida")
-    if salida_str:
-        out_path = Path(salida_str)
-        ruta_meta = _ruta_hermana(out_path, "meta")
-        ruta_cierre = _ruta_hermana(out_path, "cierre")
-        if (
-            ruta_meta is not None
-            and ruta_meta.exists()
-            and (ruta_cierre is None or not ruta_cierre.exists())
-        ):
-            _cerrar_muerte_silenciosa(
-                out_path,
-                clave=lock.get("clave"),
-                agent_id=lock.get("agent_id"),
-                pid=pid_activo,
-            )
-    liberar_lock_workspace(forzar=True)
-    return None
 
 
 def clave_idempotencia(agent_id: str, task: str) -> str:

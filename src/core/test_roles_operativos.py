@@ -30,7 +30,8 @@ NOMBRES = [
 ]
 
 PRESET = "@preset/ejecutor-cohere-fp8"
-# Los seis roles del mapa que pasan al preset (consulta-genealogia no cambia).
+# Los ocho roles del mapa declaran el preset (ADR-001: el preset es el modelo de ejecucion
+# unico del ecosistema; la excepcion de genealogia se cerro el 26-dic-2026).
 ROLES_PRESET = [
     "despachador",
     "arquitecto-ecosistema",
@@ -38,6 +39,8 @@ ROLES_PRESET = [
     "documentador",
     "investigador-ia",
     "control-costos",
+    "consulta-genealogia",
+    "admin-genealogia",
 ]
 
 
@@ -93,7 +96,7 @@ def test_cada_alias_legado_apunta_a_una_clave_del_ssot():
     assert _alias()["rol-auditor-max"] == "arquitecto-ecosistema"
 
 
-def test_consulta_genealogia_conserva_su_modelo():
+def test_consulta_genealogia_usa_el_preset():
     rol_ssot = _roles_ssot()["consulta-genealogia"]
     assert resolver_modelo_rol("consulta-genealogia") == (
         rol_ssot["provider"],
@@ -101,10 +104,10 @@ def test_consulta_genealogia_conserva_su_modelo():
         rol_ssot.get("prioridad", "mid"),
     )
     assert rol_ssot["provider"] == "openrouter"
-    assert rol_ssot["model"] == "deepseek/deepseek-v4.1-flash"
+    assert rol_ssot["model"] == PRESET
 
 
-def test_los_seis_roles_del_mapa_usan_el_preset():
+def test_los_ocho_roles_del_mapa_usan_el_preset():
     for nombre in ROLES_PRESET:
         provider, model, _prioridad = resolver_modelo_rol(nombre)
         assert (provider, model) == ("openrouter", PRESET), f"{nombre} -> {provider}/{model}"

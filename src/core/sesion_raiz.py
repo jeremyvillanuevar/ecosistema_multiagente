@@ -149,6 +149,7 @@ def lanzar_sesion_raiz(
     *,
     tope_usd=None,
     max_iteraciones=None,
+    max_minutos=None,
     flujo=None,
     tope_flujo_usd=None,
     timeout=TIMEOUT_DEFAULT,
@@ -159,7 +160,8 @@ def lanzar_sesion_raiz(
     """Lanza la sesion raiz en segundo plano por el MISMO camino que `delegacion --detach`.
 
     Devuelve el JSON del despacho (`pid`, `salida`, `clave`, `tope_usd`, `max_iteraciones`,
-    `flujo`, `sesion`, `proposito`) o, con `dry_run=True`, el comando construido sin lanzar nada.
+    `max_minutos`, `flujo`, `sesion`, `proposito`) o, con `dry_run=True`, el comando construido sin
+    lanzar nada.
 
     Fail-closed: `profundidad_actual() != 0` => `SesionRaizBloqueadaError` (ni siquiera en
     dry-run: un hijo no puede abrir una raiz). Con `flujo`, el tope del flujo se verifica ANTES
@@ -187,6 +189,10 @@ def lanzar_sesion_raiz(
     limite_iter = presupuesto.max_iteraciones(rol) if max_iteraciones is None else int(max_iteraciones)
     if limite_iter <= 0:
         limite_iter = None
+    # Freno primario por TIEMPO (26-dic-2026): el de la raiz (por_rol.arquitecto-ecosistema).
+    limite_min = presupuesto.max_minutos(rol) if max_minutos is None else float(max_minutos)
+    if limite_min <= 0:
+        limite_min = None
     task_efectiva = _tarea_raiz_con_instrucciones(rol, task, limite_iter)
 
     cmd, provider, model, prioridad = construir_comando_raiz(rol, task_efectiva, timeout)
@@ -202,12 +208,14 @@ def lanzar_sesion_raiz(
         "tope_usd": tope_efectivo,
         "flujo": flujo,
         "max_iteraciones": limite_iter,
+        "max_minutos": limite_min,
         "tope_flujo_usd": tope_flujo,
         "proposito": proposito,
     }
     logger.info(
         f"Sesion raiz '{rol}' | {provider}/{model} | tope={tope_efectivo} "
-        f"| max_iteraciones={limite_iter} | proposito={proposito} | dry_run={dry_run}"
+        f"| max_iteraciones={limite_iter} | max_minutos={limite_min} | proposito={proposito} "
+        f"| dry_run={dry_run}"
     )
     # Gobernanza de modelos: el modelo es forzado por el lanzador, por lo que debe dar MATCH.
     delegacion.registrar_procedencia(delegacion.verificar_procedencia(rol, model, provider))
@@ -238,9 +246,11 @@ def lanzar_sesion_raiz(
         rol, provider, model, prioridad, cmd, clave, delegacion.ruta_ledger(), 0, espera,
         tope_usd=tope_efectivo, flujo=flujo, max_iteraciones=limite_iter,
         env=env_raiz, sesion=SESION_RAIZ, env_vigilante=env_vigilante,
+        max_minutos=limite_min,
     )
     resultado["tope_usd"] = tope_efectivo
     resultado["max_iteraciones"] = limite_iter
+    resultado["max_minutos"] = limite_min
     resultado["tope_flujo_usd"] = tope_flujo
     return resultado
 
@@ -272,6 +282,13 @@ def _main(argv=None):
     parser.add_argument(
         "--max-iteraciones", type=int, default=None, metavar="N",
         help="Iteraciones maximas del arbol (default: por_rol.<rol>; <= 0 desactiva el freno)",
+    )
+    parser.add_argument(
+        "--max-minutos", type=float, default=None, metavar="MIN",
+        help=(
+            "Minutos maximos de la raiz (freno primario; default: por_rol.<rol>.max_minutos; "
+            "<= 0 desactiva el freno)"
+        ),
     )
     parser.add_argument(
         "--flujo", default=None, metavar="ID",
@@ -322,6 +339,7 @@ def _main(argv=None):
             task,
             tope_usd=args.tope_usd,
             max_iteraciones=args.max_iteraciones,
+            max_minutos=args.max_minutos,
             flujo=args.flujo,
             tope_flujo_usd=args.tope_flujo_usd,
             timeout=args.timeout,

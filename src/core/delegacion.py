@@ -18,7 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-from src.core import llaves_proposito
+from src.core import cli_opciones, frenos_cli, llaves_proposito
 from src.core.cierre import (
     _cerrar_por_iteraciones,
     _cerrar_por_tope,
@@ -312,27 +312,9 @@ def _main(argv=None):
     parser.add_argument("--monitor-trabajador", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--tope-usd", type=float, default=None, metavar="USD", help="Tope de costo de ESTE despacho")
     parser.add_argument("--flujo", default=None, metavar="ID", help="Flujo al que pertenece el despacho")
-    parser.add_argument(
-        "--max-iteraciones", type=int, default=None, metavar="N",
-        help="Iteraciones maximas del arbol (<= 0 desactiva el freno)",
-    )
-    parser.add_argument("--tope-flujo-usd", type=float, default=None, metavar="USD", help="Tope acumulado del flujo")
-    parser.add_argument(
-        "--proposito",
-        default=None,
-        metavar="NOMBRE",
-        help=(
-            "Proposito de llave de OpenRouter (config_llaves.json): 'diario' (perfil por defecto, "
-            f"sin cambios) o 'pruebas-juez' (llave de evals/juez). Default: ${llaves_proposito.ENV_PROPOSITO} "
-            "heredada o 'diario'"
-        ),
-    )
-    parser.add_argument("--bolsa", default=None, metavar="ID", help="Bolsa de motor/cuota a usar (override).")
-    parser.add_argument("--modelo", default=None, metavar="SLUG", help="Slug de modelo dentro de la bolsa.")
-    parser.add_argument(
-        "--politica", default=None, choices=("cascada", "solo-bolsa", "openrouter"),
-        help="Politica de seleccion de bolsa/motor.",
-    )
+    frenos_cli.agregar_args_frenos(parser)
+    cli_opciones.agregar_args_flujo_costo(parser)
+    cli_opciones.agregar_args_motor(parser)
     args = parser.parse_args(argv)
 
     if (args.desacoplado or args.estado or args.monitor_trabajador) and not args.monitor:
@@ -418,6 +400,10 @@ def _main(argv=None):
         imprimir_pausa(decision)
         return RC_REQUIERE_VALIDACION
 
+    # Un override que se aparta del valor del rol NO puede volver a pasar en silencio (incidente
+    # de `--max-iteraciones 90/110/45`): el aviso vive en `frenos_cli`, la fachada solo lo invoca.
+    frenos_cli.avisar_override_minutos(agent_id, args.max_minutos, normalizar_rol)
+
     try:
         resultado = lanzar_agente_rol(
             agent_id,
@@ -432,6 +418,7 @@ def _main(argv=None):
             tope_usd=args.tope_usd,
             flujo=args.flujo,
             max_iteraciones=args.max_iteraciones,
+            max_minutos=args.max_minutos,
             tope_flujo_usd=args.tope_flujo_usd,
             proposito=args.proposito,
             bolsa=args.bolsa,

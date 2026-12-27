@@ -19,9 +19,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+from src.core import git_bin
+
 _RAIZ = Path(__file__).resolve().parents[2]
 _NOMBRE_DESTINO = "INDICE.md"
 _DESTINO = _RAIZ / _NOMBRE_DESTINO
+
+
+class GitNoDisponibleError(RuntimeError):
+    """No se pudo resolver `git`: sin el no se sabe que `.md` estan rastreados (fail-closed)."""
 
 TIPOS = ("norma", "referencia", "bitacora", "auditoria", "encargo", "propuesta")
 ESTADOS = ("vigente", "historico", "reemplazado")
@@ -242,10 +248,18 @@ def render(fichas: dict[str, dict[str, str]], excluidos: list[tuple[str, str]]) 
 
 
 def listar_md(raiz: Path | None = None) -> list[str]:
-    """Rutas relativas (con /) de los `.md` rastreados por git. Incluye el destino generado."""
+    """Rutas relativas (con /) de los `.md` rastreados por git. Incluye el destino generado.
+
+    `git` se resuelve por RUTA (`src.core.git_bin`), no por PATH: en la sesion del 26-dic
+    `Get-Command git` fallaba y `--check` salia con rc 1 aunque el binario existia.
+    """
     raiz = raiz or _RAIZ
+    try:
+        comando = git_bin.comando_git("ls-files", "*.md")
+    except FileNotFoundError as exc:
+        raise GitNoDisponibleError(str(exc)) from exc
     proc = subprocess.run(
-        ["git", "ls-files", "*.md"],
+        comando,
         cwd=raiz,
         capture_output=True,
         text=True,
@@ -298,7 +312,11 @@ def main(argv=None) -> int:
         help="No escribe; verifica fichas e INDICE.md (exit 1 si algo falla).",
     )
     args = parser.parse_args(argv)
-    archivos = listar_md(_RAIZ)
+    try:
+        archivos = listar_md(_RAIZ)
+    except GitNoDisponibleError as exc:
+        print(f"No se puede verificar {_NOMBRE_DESTINO}: {exc}")
+        return 1
     if args.check:
         return verificar(_RAIZ, archivos)
     return generar(_RAIZ, archivos)

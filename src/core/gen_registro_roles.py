@@ -38,13 +38,15 @@ _ENCABEZADO_FRONTERAS = (
     "## Fronteras de escritura (matriz rol × puede / no puede)\n"
     "\n"
     "> **Una sola fuente de verdad:** el SSOT declara por rol `dominio`, `solo_lectura`,\n"
-    "> `escribe_en` y `no_escribe_en`; esta tabla es su RENDER. Cada `SKILL.md` declara solo su\n"
+    "> `escribe_en`, `no_escribe_en` y `nivel_2_en`; esta tabla es su RENDER. Cada `SKILL.md` declara solo su\n"
     "> propia frontera y apunta aquí: no se duplica la matriz.\n"
+    "> `Nivel 2` = globs cuya escritura exige aprobación explícita de Jeremy en el encargo (ADR-011);\n"
+    "> `—` significa que todo lo que ese rol escribe es Nivel 1.\n"
     "> Cumplimiento duro: `src/core/fronteras_roles.py` (guard del hook `PreToolUse` y regla del\n"
     "> enrutador). Candado: `src/core/test_fronteras_roles.py`.\n"
     "\n"
-    "| Rol | Dominio | Solo lectura | Escribe en | Prohibido escribir en |\n"
-    "| :--- | :--- | :--- | :--- | :--- |\n"
+    "| Rol | Dominio | Solo lectura | Escribe en | Prohibido escribir en | Nivel 2 (requiere aprobación) |\n"
+    "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
 )
 
 
@@ -66,7 +68,8 @@ def render() -> str:
         partes.append(
             f"| `{frontera.rol}` | `{frontera.dominio or '—'}` | "
             f"{'sí' if frontera.solo_lectura else 'no'} | "
-            f"{_celdas(frontera.escribe_en)} | {_celdas(frontera.no_escribe_en)} |\n"
+            f"{_celdas(frontera.escribe_en)} | {_celdas(frontera.no_escribe_en)} | "
+            f"{_celdas(frontera.nivel_2_en)} |\n"
         )
     return "".join(partes)
 

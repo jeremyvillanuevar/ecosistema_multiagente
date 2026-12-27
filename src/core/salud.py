@@ -22,9 +22,13 @@ Que agrega:
        los grupos `deleg_*` sin `.cierre.json` cuyo `pid` del `.meta.json` ya esta muerto (muerte
        silenciosa), mas la retencion vencida de esos grupos (`retencion_logs.planificar`, que es
        puro y no borra nada).
+    4. La base FinOps (`shared/db/ecosistema.db`, P3 del encargo 26-dic-2026): si NO existe, el
+       veredicto queda `degradado` con el hallazgo `FINOPS-DB-AUSENTE`. Es un chequeo de solo
+       lectura: NO crea ni migra la base (decision aprobada: degradado visible, no fail-closed).
 
 Solo lectura (regla dura): este modulo NO escribe, NO repara, NO purga, NO sella, NO usa red,
-NO abre `.env` ni toca la base de datos. No es un daemon: corre bajo demanda y termina.
+NO abre `.env` ni abre la base de datos (de la base solo comprueba si el archivo existe, P3).
+No es un daemon: corre bajo demanda y termina.
 
 Severidades: un chequeo de gobernanza roto (`candado_ssot`, `paridad_modelos`, `audit_secrets`)
 es `critico`; el resto de chequeos y toda la evidencia historica de `logs/` es `degradado`.
@@ -41,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -249,6 +254,42 @@ def _pid_vivo_por_defecto(pid: Any) -> bool:
     from src.core.presupuesto import pid_vivo
 
     return pid_vivo(pid)
+
+
+# --- Base FinOps (P3: degradado VISIBLE, nunca fail-closed) ---------------------------------
+
+FINOPS_DB_RELATIVA = ("shared", "db", "ecosistema.db")
+_ENV_DB_FINOPS = "ECOSISTEMA_DB_FINOPS"
+
+
+def ruta_db_finops(raiz: Path | str | None = None) -> Path:
+    """Ruta de la base FinOps: `ECOSISTEMA_DB_FINOPS` si esta definida; si no, `shared/db/`.
+
+    Se deriva de `raiz` (y no de `init_db.DB_PATH`) para que el diagnostico de un arbol
+    alternativo —las pruebas— mire SU base y no la del repositorio real.
+    """
+    override = os.environ.get(_ENV_DB_FINOPS)
+    if override:
+        return Path(override)
+    base = Path(raiz) if raiz is not None else _RAIZ
+    return base.joinpath(*FINOPS_DB_RELATIVA)
+
+
+def leer_finops_db(ruta: Path | str) -> dict[str, Any]:
+    """Estado de la base FinOps en SOLO LECTURA: existe o no, y por que (nunca la crea).
+
+    No abre SQLite, no usa red y no escribe: solo comprueba la existencia del archivo. La
+    decision aprobada (26-dic-2026) es **degradado con aviso visible**, no fail-closed: sin la
+    base se pierden el espejo `finops_log sistema='agentes'`, las filas de otros sistemas y
+    `radar_vistos`, pero los totales y topes por flujo NO se degradan (invariante C3).
+    """
+    destino = Path(ruta)
+    existe = destino.is_file()
+    return {
+        "ruta": str(destino),
+        "existe": existe,
+        "motivo": None if existe else "la base no existe (sin espejo finops_log; totales intactos)",
+    }
 
 
 # --- Paridad del SSOT de modelos (nativa, solo lectura) ------------------------------------
@@ -585,6 +626,20 @@ def _hallazgos_de_evidencia(
     return hallazgos
 
 
+def _hallazgos_de_finops(finops: dict[str, Any]) -> list[Hallazgo]:
+    """Hallazgo `degradado` (nunca `critico`) si la base FinOps no existe (P3)."""
+    if finops.get("existe"):
+        return []
+    return [
+        Hallazgo(
+            "FINOPS-DB-AUSENTE",
+            ESTADO_DEGRADADO,
+            f"{finops.get('ruta')}: {finops.get('motivo') or 'la base no existe'} "
+            "(python -m src.core.init_db la crea; no se crea sola en el despacho)",
+        )
+    ]
+
+
 def _estado_global(hallazgos: list[Hallazgo]) -> str:
     """`critico` si hay algun hallazgo critico; `degradado` si hay alguno; `ok` si ninguno."""
     if any(hallazgo.severidad == ESTADO_CRITICO for hallazgo in hallazgos):
@@ -598,11 +653,14 @@ def evaluar(
     ejecutar: Callable[[DefinicionChequeo, Path], Chequeo] | None = None,
     pid_vivo: Callable[[Any], bool] | None = None,
     ahora: float | None = None,
+    ruta_db: Path | str | None = None,
 ) -> Veredicto:
     """Agrega los chequeos y la evidencia de `logs/` en UN veredicto (nunca escribe nada).
 
-    `ejecutar`, `pid_vivo` y `ahora` son inyectables: las pruebas son hermeticas (`tmp_path`,
-    sin red, sin subprocesos reales y sin depender de procesos del sistema).
+    `ejecutar`, `pid_vivo`, `ahora` y `ruta_db` son inyectables: las pruebas son hermeticas
+    (`tmp_path`, sin red, sin subprocesos reales y sin depender de procesos del sistema).
+    `ruta_db` es la base FinOps: si no existe, el veredicto queda `degradado` (P3), nunca
+    `critico` y nunca se crea.
     """
     base = Path(raiz) if raiz is not None else _RAIZ
     logs = Path(directorio_logs) if directorio_logs is not None else base / _DIR_LOGS
@@ -615,9 +673,12 @@ def evaluar(
     idempotencia = leer_idempotencia(logs)
     grupos = leer_grupos_deleg(logs, vivo)
     retencion = leer_retencion(logs, vivo, ahora)
+    finops = leer_finops_db(ruta_db if ruta_db is not None else ruta_db_finops(base))
 
-    hallazgos = _hallazgos_de_chequeos(chequeos) + _hallazgos_de_evidencia(
-        procedencia, alertas, idempotencia, grupos, retencion
+    hallazgos = (
+        _hallazgos_de_chequeos(chequeos)
+        + _hallazgos_de_evidencia(procedencia, alertas, idempotencia, grupos, retencion)
+        + _hallazgos_de_finops(finops)
     )
     hallazgos.sort(key=lambda hallazgo: (_RANGO_SEVERIDAD.get(hallazgo.severidad, 9), hallazgo.id))
     metricas: dict[str, Any] = {
@@ -626,6 +687,7 @@ def evaluar(
         "idempotencia": idempotencia,
         "grupos_deleg": grupos,
         "retencion": retencion,
+        "finops_db": finops,
     }
     return Veredicto(_estado_global(hallazgos), chequeos, tuple(hallazgos), metricas)
 
@@ -686,9 +748,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--raiz", default=None, help="Raiz alternativa del repositorio (pruebas).")
     parser.add_argument("--logs", default=None, help="Directorio de logs alternativo (pruebas).")
+    parser.add_argument(
+        "--db",
+        default=None,
+        help="Ruta alternativa de la base FinOps (por defecto <raiz>/shared/db/ecosistema.db).",
+    )
     args = parser.parse_args(argv)
 
-    veredicto = evaluar(raiz=args.raiz, directorio_logs=args.logs)
+    veredicto = evaluar(raiz=args.raiz, directorio_logs=args.logs, ruta_db=args.db)
     print(veredicto_json(veredicto) if args.json else formatear(veredicto))
     if args.check:
         return 0 if veredicto.estado == ESTADO_OK else 1

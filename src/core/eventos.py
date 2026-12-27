@@ -402,7 +402,12 @@ def formatear_parcial(
     estado: str, parcial: dict | None, *, incluir_texto: bool = True, max_largo: int = 1200
 ) -> str:
     """Resumen legible de un despacho cortado, encabezado por `INCOMPLETO: cortado por ...`."""
-    motivo = "iteraciones" if estado == "detenido_por_iteraciones" else "tope"
+    if estado == "detenido_por_tiempo":
+        motivo = "tiempo"
+    elif estado == "detenido_por_iteraciones":
+        motivo = "iteraciones"
+    else:
+        motivo = "tope"
     datos = parcial if isinstance(parcial, dict) else {}
     iters = datos.get("iteraciones")
     cabecera = f"INCOMPLETO: cortado por {motivo}" + (

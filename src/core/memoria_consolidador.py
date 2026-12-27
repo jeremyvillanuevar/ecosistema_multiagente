@@ -20,13 +20,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from src.core import bolsas_motores, roles_repo
+from src.core import bolsas_motores, git_bin, roles_repo
 from src.core.consola import habilitar_utf8
 from src.core.memoria_check import MAX_LINEAS_INDICE, verificar_memoria
 from src.systems.skillopt.lecciones import sincronizar_lecciones_cierre
 
 _RAIZ = Path(__file__).resolve().parents[2]
 EJECUTORES_VALIDOS = ("agy", "cline")
+# El aviso de "no hay git" se imprime UNA sola vez por corrida (no una por comando).
+_git_avisado = False
 
 
 def encontrar_agy() -> str | None:
@@ -35,8 +37,21 @@ def encontrar_agy() -> str | None:
 
 
 def _correr_git(args: list[str], raiz: Path, ejecutar, *, strip: bool = True) -> tuple[int, str]:
+    """Ejecuta `git <args>` con el binario resuelto por RUTA (nunca por PATH).
+
+    Si `git` no se resuelve, avisa UNA vez por `stderr` y devuelve rc 127: la consolidacion
+    sigue sin commits (degrada visible, no en silencio).
+    """
+    try:
+        comando = git_bin.comando_git(*args)
+    except FileNotFoundError:
+        global _git_avisado
+        if not _git_avisado:
+            print(f"AVISO: {git_bin.MENSAJE_SIN_GIT}", file=sys.stderr)
+            _git_avisado = True
+        return 127, ""
     proc = ejecutar(
-        ["git", *args],
+        comando,
         cwd=str(raiz),
         capture_output=True,
         text=True,

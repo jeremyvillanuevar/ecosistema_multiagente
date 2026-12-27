@@ -70,6 +70,9 @@ class Frontera:
     solo_lectura: bool
     escribe_en: tuple[str, ...]
     no_escribe_en: tuple[str, ...]
+    # ADR-011 (26-dic-2026): subconjunto de `escribe_en` cuya escritura exige aprobacion
+    # explicita de Jeremy en el encargo. Vacio = todo lo suyo es Nivel 1.
+    nivel_2_en: tuple[str, ...] = ()
 
     def a_dict(self) -> dict:
         return {
@@ -78,6 +81,7 @@ class Frontera:
             "solo_lectura": self.solo_lectura,
             "escribe_en": list(self.escribe_en),
             "no_escribe_en": list(self.no_escribe_en),
+            "nivel_2_en": list(self.nivel_2_en),
         }
 
 
@@ -101,6 +105,7 @@ def fronteras(registro: dict | None = None) -> dict[str, Frontera]:
             solo_lectura=bool(meta.get("solo_lectura", False)),
             escribe_en=tuple(meta.get("escribe_en", []) or ()),
             no_escribe_en=tuple(meta.get("no_escribe_en", []) or ()),
+            nivel_2_en=tuple(meta.get("nivel_2_en", []) or ()),
         )
     return salida
 

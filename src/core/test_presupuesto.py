@@ -5,7 +5,9 @@ los archivos viven en `tmp_path`. La base `finops_log` de prueba es un SQLite te
 """
 
 import json
+import logging
 import sqlite3
+import time
 
 import pytest
 
@@ -133,8 +135,8 @@ def test_verificar_presupuesto_devuelve_saldo_y_falla_al_alcanzar_el_tope(tmp_pa
 
 
 def test_config_del_tope_es_la_acordada():
-    assert presupuesto.tope_por_despacho() == pytest.approx(0.05)
-    assert presupuesto.tope_por_flujo() == pytest.approx(0.20)
+    assert presupuesto.tope_por_despacho() == pytest.approx(0.08)
+    assert presupuesto.tope_por_flujo() == pytest.approx(0.35)
     assert presupuesto.intervalo_vigilancia() == pytest.approx(2.0)
 
 
@@ -142,12 +144,12 @@ def test_config_del_tope_es_la_acordada():
 
 
 def test_tope_por_despacho_resuelve_el_rol_y_cae_a_otros():
-    # Calibracion de la tarea 27 (corridas observadas del 14-dic).
-    assert presupuesto.tope_por_despacho("programador") == pytest.approx(0.12)
-    assert presupuesto.tope_por_despacho("arquitecto-ecosistema") == pytest.approx(0.08)
+    # Calibracion 26-dic-2026 (freno primario = tiempo; el costo es la guardia de dinero).
+    assert presupuesto.tope_por_despacho("programador") == pytest.approx(0.20)
+    assert presupuesto.tope_por_despacho("arquitecto-ecosistema") == pytest.approx(0.12)
     # Un rol sin entrada propia cae a `_otros`; `rol=None` tambien (no hay rol que resolver).
-    assert presupuesto.tope_por_despacho("consulta-genealogia") == pytest.approx(0.05)
-    assert presupuesto.tope_por_despacho() == pytest.approx(0.05)
+    assert presupuesto.tope_por_despacho("consulta-genealogia") == pytest.approx(0.08)
+    assert presupuesto.tope_por_despacho() == pytest.approx(0.08)
 
 
 def test_tope_por_despacho_sin_bloque_por_rol_usa_el_global():
@@ -159,10 +161,10 @@ def test_tope_por_despacho_sin_bloque_por_rol_usa_el_global():
 
 
 def test_max_iteraciones_resuelve_el_rol_y_cae_a_otros():
-    assert presupuesto.max_iteraciones("programador") == 120
-    assert presupuesto.max_iteraciones("arquitecto-ecosistema") == 100
-    assert presupuesto.max_iteraciones("consulta-genealogia") == 60
-    assert presupuesto.max_iteraciones() == 60  # sin rol: `_otros`
+    assert presupuesto.max_iteraciones("programador") == 360
+    assert presupuesto.max_iteraciones("arquitecto-ecosistema") == 220
+    assert presupuesto.max_iteraciones("consulta-genealogia") == 150
+    assert presupuesto.max_iteraciones() == 150  # sin rol: `_otros`
 
 
 def test_los_topes_por_rol_quedan_por_encima_de_las_corridas_observadas():
@@ -204,6 +206,7 @@ def test_por_rol_tiene_paridad_exacta_con_los_roles_del_ssot():
         assert isinstance(entrada, dict), f"{rol} debe ser objeto"
         assert entrada["tope_usd"] > 0
         assert entrada["max_iteraciones"] > 0
+        assert entrada["max_minutos"] > 0
 
 
 def test_rol_nuevo_en_ssot_sin_entrada_en_por_rol_falla_paridad():
@@ -581,8 +584,8 @@ def _iteracion(numero):
 
 def test_max_iteraciones_lee_la_config_real_y_respeta_el_override():
     # Sin rol se resuelve por `_otros` (encargo 27); un rol con entrada propia usa la suya.
-    assert presupuesto.max_iteraciones() == 60
-    assert presupuesto.max_iteraciones("programador") == 120
+    assert presupuesto.max_iteraciones() == 150
+    assert presupuesto.max_iteraciones("programador") == 360
     assert presupuesto.max_iteraciones("programador", {"max_iteraciones_por_despacho": 7}) == 7
     # Sin la clave o con un valor no numerico se usa el defecto (no se inventa un limite).
     assert presupuesto.max_iteraciones(None, {}) == 40
@@ -841,3 +844,203 @@ def test_formatear_reporte_menciona_las_alertas_locales(tmp_path):
     tabla = presupuesto.formatear_reporte(datos)
     assert "Alertas locales (procedencia rechazada): 2" in tabla
     assert str(alertas) in tabla
+
+
+# --- Freno por TIEMPO (26-dic-2026): el PRIMARIO, con el costo y las iteraciones como red -------
+
+
+def _meta_de(salida, ts, max_minutos=None, pid=4242):
+    """Escribe el `deleg_<tag>.meta.json` hermano: fuente UNICA del inicio del despacho."""
+    meta = {"agent_id": "programador", "clave": "clave_demo", "panel": "panel.jsonl", "pid": pid, "ts": ts}
+    if max_minutos is not None:
+        meta["max_minutos"] = max_minutos
+    destino = presupuesto.ruta_meta(salida)
+    destino.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return destino
+
+
+def _dormir_avanzando(estado):
+    """`dormir` inyectable que mueve el reloj manual (pruebas hermeticas y deterministas)."""
+
+    def dormir(segundos):
+        estado["t"] += segundos
+
+    return dormir
+
+
+def test_max_minutos_resuelve_el_rol_y_cae_a_otros():
+    # Tabla del diseno: programador 25 min, arquitecto 15, resto (y `_otros`) 10.
+    assert presupuesto.max_minutos("programador") == pytest.approx(25.0)
+    assert presupuesto.max_minutos("arquitecto-ecosistema") == pytest.approx(15.0)
+    assert presupuesto.max_minutos("consulta-genealogia") == pytest.approx(10.0)
+    assert presupuesto.max_minutos() == pytest.approx(10.0)  # sin rol: `_otros`
+    # MISMA cadena de resolucion que `max_iteraciones`: rol -> _otros -> global -> defecto.
+    assert presupuesto.max_minutos("programador", {"max_minutos_por_despacho": 3}) == pytest.approx(3.0)
+    assert presupuesto.max_minutos(None, {}) == pytest.approx(presupuesto._MAX_MINUTOS_DEFAULT)
+    assert presupuesto.max_minutos(None, {"max_minutos_por_despacho": "muchos"}) == pytest.approx(
+        presupuesto._MAX_MINUTOS_DEFAULT
+    )
+    assert presupuesto.max_minutos(
+        "programador", {"por_rol": {"programador": {"max_minutos": "muchos"}}}
+    ) == pytest.approx(presupuesto._MAX_MINUTOS_DEFAULT)
+    # `<= 0` es un valor legitimo de la config: desactiva el freno (lo decide quien llama).
+    assert presupuesto.max_minutos("programador", {"por_rol": {"programador": {"max_minutos": 0}}}) == 0
+
+
+def test_config_del_freno_es_coherente():
+    cfg = presupuesto.cargar_config()
+    # Globales: tiempo (freno primario), costo (guardia de dinero) e iteraciones (red alta).
+    assert cfg["max_minutos_por_despacho"] == 10
+    assert cfg["tope_usd_por_despacho"] == pytest.approx(0.08)
+    assert cfg["max_iteraciones_por_despacho"] == 150
+    assert cfg["tope_usd_por_flujo"] == pytest.approx(0.35)
+    por_rol = cfg["por_rol"]
+    claves = ("max_minutos", "tope_usd", "max_iteraciones")
+    # La tabla acordada, rol por rol; el resto comparte los valores globales.
+    assert {k: por_rol["programador"][k] for k in claves} == {
+        "max_minutos": 25, "tope_usd": 0.20, "max_iteraciones": 360,
+    }
+    assert {k: por_rol["arquitecto-ecosistema"][k] for k in claves} == {
+        "max_minutos": 15, "tope_usd": 0.12, "max_iteraciones": 220,
+    }
+    for rol in set(por_rol) - {"programador", "arquitecto-ecosistema"}:
+        assert {k: por_rol[rol][k] for k in claves} == {
+            "max_minutos": 10, "tope_usd": 0.08, "max_iteraciones": 150,
+        }, rol
+    # Las tres llaves del freno existen y son positivas en TODOS los roles.
+    for rol, entrada in por_rol.items():
+        for clave in claves:
+            assert entrada[clave] > 0, f"{rol}.{clave} debe ser positivo"
+    # El tope del flujo alcanza para la sesion raiz + el salto al programador.
+    assert presupuesto.tope_por_flujo() >= (
+        presupuesto.tope_por_despacho("arquitecto-ecosistema")
+        + presupuesto.tope_por_despacho("programador")
+    )
+
+
+def test_minutos_desde_meta_lee_el_ts_y_no_inventa(tmp_path, caplog):
+    salida = tmp_path / "deleg_tiempo01.out.json"
+    salida.write_text(_usage("agent_a", 0.01) + "\n", encoding="utf-8")
+    _meta_de(salida, ts=1000.0)
+
+    # Los minutos salen del `ts` del meta (90 s => 1,5 min), con `ahora` inyectable.
+    assert presupuesto.minutos_desde_meta(salida, ahora=1090.0) == pytest.approx(1.5)
+
+    # Sin `.meta.json` NO se inventa un inicio: None y aviso.
+    sin_meta = tmp_path / "deleg_sinmeta1.out.json"
+    sin_meta.write_text(_usage("agent_a", 0.01) + "\n", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        assert presupuesto.minutos_desde_meta(sin_meta, ahora=10_000.0) is None
+    assert "NO actua" in caplog.text
+
+    # Con meta pero SIN `ts` tampoco: None y aviso (no se frena por un inicio inventado).
+    caplog.clear()
+    _meta_de(salida, ts=None)
+    with caplog.at_level(logging.WARNING):
+        assert presupuesto.minutos_desde_meta(salida, ahora=10_000.0) is None
+    assert "no trae" in caplog.text
+
+
+def test_vigilar_detiene_por_tiempo_y_deja_el_marcador(tmp_path):
+    salida = tmp_path / "deleg_aa11bb22cc33.out.json"
+    salida.write_text(_usage("agent_a", 0.01) + "\n", encoding="utf-8")
+    _meta_de(salida, ts=time.time() - 3600)  # el despacho empezo hace una hora
+    estado, reloj = _reloj_manual()
+    detenidos = []
+
+    resultado = vigilar(
+        salida,
+        4242,
+        1.0,
+        intervalo=1,
+        max_minutos=5,
+        dormir=_dormir_avanzando(estado),
+        reloj=reloj,
+        pid_vivo=lambda _pid: True,
+        detener=lambda pid: detenidos.append(pid) or True,
+    )
+
+    assert resultado["estado"] == "detenido_por_tiempo"
+    assert resultado["detenido_por_tiempo"] is True
+    assert resultado["detenido_por_tope"] is False
+    assert resultado["detenido_por_iteraciones"] is False
+    assert resultado["max_minutos"] == pytest.approx(5.0)
+    assert detenidos == [4242]  # UNA sola vez
+
+    marcador = json.loads(
+        (tmp_path / "deleg_aa11bb22cc33.tiempo.json").read_text(encoding="utf-8")
+    )
+    assert marcador["estado"] == "detenido_por_tiempo"
+    assert marcador["max_minutos"] == pytest.approx(5.0)
+    assert marcador["minutos"] > 5
+    assert marcador["pid"] == 4242
+
+
+def test_detener_por_tiempo_es_idempotente(tmp_path):
+    salida = tmp_path / "deleg_dd44ee55ff66.out.json"
+    salida.write_text(_usage("agent_a", 0.01) + "\n", encoding="utf-8")
+    detenidos = []
+
+    def detener(pid):
+        detenidos.append(pid)
+        return True
+
+    primero = presupuesto.detener_por_tiempo(salida, 4242, 31.5, 25, detener=detener)
+    segundo = presupuesto.detener_por_tiempo(salida, 4242, 99.0, 25, detener=detener)
+
+    assert detenidos == [4242]  # solo el primero mata el arbol
+    assert segundo == primero  # el marcador se devuelve TAL CUAL
+    assert primero["minutos"] == pytest.approx(31.5)
+    marcador = json.loads(presupuesto.ruta_marcador_tiempo(salida).read_text(encoding="utf-8"))
+    assert marcador["estado"] == "detenido_por_tiempo"
+
+
+def test_vigilar_con_max_minutos_cero_no_detiene(tmp_path):
+    salida = tmp_path / "deleg_cero00min1.out.json"
+    salida.write_text(_usage("agent_a", 0.01) + "\n", encoding="utf-8")
+    _meta_de(salida, ts=time.time() - 7200)  # dos horas de antiguedad
+    estado, reloj = _reloj_manual()
+
+    resultado = vigilar(
+        salida,
+        4242,
+        1.0,
+        intervalo=1,
+        max_segundos=2,
+        max_minutos=0,  # `<= 0` DESACTIVA el freno
+        dormir=_dormir_avanzando(estado),
+        reloj=reloj,
+        pid_vivo=lambda _pid: True,
+        detener=lambda _pid: pytest.fail("max_minutos=0 no debe detener nada"),
+    )
+
+    assert resultado["estado"] == "en_curso"
+    assert resultado["detenido_por_tiempo"] is False
+    assert not presupuesto.ruta_marcador_tiempo(salida).exists()
+
+
+def test_vigilar_sigue_devolviendo_en_curso_al_vencer_max_segundos(tmp_path):
+    # Blinda que `max_segundos` es la VENTANA DE OBSERVACION del vigilante y NO un freno: al
+    # vencer devuelve `en_curso`, no mata el arbol y no deja marcador de tiempo.
+    salida = tmp_path / "deleg_ventana1.out.json"
+    salida.write_text(_usage("agent_a", 0.01) + "\n", encoding="utf-8")
+    _meta_de(salida, ts=time.time() - 7200)
+    estado, reloj = _reloj_manual()
+
+    resultado = vigilar(
+        salida,
+        4242,
+        1.0,
+        intervalo=1,
+        max_segundos=2,
+        max_minutos=600,  # 120 min transcurridos < 600: el freno NO vence
+        dormir=_dormir_avanzando(estado),
+        reloj=reloj,
+        pid_vivo=lambda _pid: True,
+        detener=lambda _pid: pytest.fail("la ventana de observacion NO es un freno"),
+    )
+
+    assert resultado["estado"] == "en_curso"
+    assert resultado["detenido_por_tiempo"] is False
+    assert resultado["segundos_esperados"] == pytest.approx(2.0)
+    assert not presupuesto.ruta_marcador_tiempo(salida).exists()

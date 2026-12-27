@@ -78,6 +78,9 @@ def test_la_base_de_datos_no_la_escribe_ningun_rol():
         ("arquitecto-ecosistema", "src/core/config_roles_modelos.json"),
         ("arquitecto-ecosistema", ".clinerules"),
         ("arquitecto-ecosistema", "src/skills/programador/SKILL.md"),
+        # Las NORMAS de un skill tambien son gobernanza: sin este caso, GUARDRAILS.md no tenia
+        # dueno (`propietarios() == []`) y cualquier rol podia editarlo (26-dic-2026).
+        ("arquitecto-ecosistema", "src/skills/consulta-genealogia/GUARDRAILS.md"),
         ("arquitecto-ecosistema", "docs/memoria/decisiones.md"),
         ("documentador", "docs/runbooks/02_aplicar_parche_ged.md"),
         ("documentador", "shared/GLOSARIO_MULTIAGENTE.md"),
@@ -116,6 +119,8 @@ def test_rutas_legitimas_de_cada_rol_no_se_bloquean(rol, ruta):
         ("programador", "src/core/config_roles_modelos.json", "arquitecto-ecosistema"),
         ("programador", ".clinerules", "arquitecto-ecosistema"),
         ("programador", "docs/memoria/decisiones.md", "arquitecto-ecosistema"),
+        # Una NORMA de skill (G1: sin FamilySearch) no la edita quien implementa codigo.
+        ("programador", "src/skills/consulta-genealogia/GUARDRAILS.md", "arquitecto-ecosistema"),
         # Un rol de solo lectura no escribe NADA de su dominio.
         ("consulta-genealogia", _DATOS_GENEALOGIA, "admin-genealogia"),
         ("consulta-genealogia", "src/core/enrutador.py", "arquitecto-ecosistema"),
