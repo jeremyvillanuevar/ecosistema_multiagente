@@ -1,60 +1,75 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-14
+fecha: 2026-12-27
 tema: Indice de bitacoras de Cline
-resumen: Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano).
+resumen: Indice GENERADO de las bitacoras de encargos en docs/bitacora_cline; se regenera con `python -m src.core.gen_indice_bitacora`.
 ---
 
 # Índice de bitácoras de Cline
 
-- `09_revisor_agy_y_reglas.md` — Bitácora — Encargo 09 (S2.5): revisor con agy (script + auditoría de diff) y reglas del flujo autónomo (Etapa 1)
-- `10_piloto_robustez_etapa4.md` — Bitácora — Encargo 10 (S2.6): piloto del flujo autónomo — robustez de la etapa 4 del radar
-- `11_skills_especialista.md` — Bitácora — Encargo 11 (S2.7): skills cortos de especialista (uno por tecnología)
-- `12_roles_skills_delegacion.md` — Bitácora — Encargo 12 (S2.8): nombres de rol aprobados, varias skills por rol, delegación como camino normal y guarda de push
-- `13_humo_delegacion.md` — Bitácora — Encargo 13 (S2.9): índice de bitácoras y prueba de humo del camino de delegación
-- `14_renombre_ssot_preset.md` — Bitácora — Encargo 14 (S2.10): renombre de roles en el SSOT, fusión del auditor y paso al preset
-- `15_aislamiento_hijo_gitignore_textos.md` — Bitácora — Encargo 15 (S2.11): aislamiento del hijo (directorio de trabajo explícito), .gitignore de radar_* y textos del sello
-- `16_radar_etapa1_deepseek.md` — Bitácora — Encargo 16 (S2.12): etapa 1 del radar sale de Bionic y pasa a DeepSeek V4.1 Flash (OpenRouter), tope compartido y salida con error
-- `17_radar_json_y_notificador.md` — Bitácora — Encargo 17 (S2.13): curador que sí devuelve JSON (razonamiento apagado), notificador solo con relevantes y renombre neutro de la etapa 1
-- `18_notificador_sin_duplicados.md` — Bitácora — Encargo 18 (S2.14): notificador sin duplicados (columna `notificado`) y analista sin razonamiento
-- `19_gates_seguridad.md` — Bitácora — Encargo 19 (S2.15): compuertas de seguridad (audit_secrets con exit 1, CI en semana2, allowlist en clientes, `--force`)
-- `20_indice_documentos.md` — Bitácora — Encargo 20 (S2.16): índice de documentos (fichas, `gen_indice_docs --check` en CI y push, auditoría movida a docs/auditorias)
-- `21_documentacion_vigente.md` — Bitácora — Encargo 21 (S2.17): documentación vigente (protocolos operativos reales, estado S2.11-S2.17, documentos superados y sin `H:\` ni herramientas inexistentes)
-- `22_banco_evaluacion_juez.md` — Bitácora — Encargo 22 (S2.18): banco de evaluación con juez (ruteo determinista 17/20, juez Haiku sobre clon desechable y tope de costo)
-- `22b_banco_evaluacion_captura.md` — Bitácora — Encargo 22b (S2.18b): captura de la salida del despacho (`--detach`/`--monitor`), estados `sin_respuesta` y `timeout` sin juez ni puntaje falso
-- `22c_banco_evaluacion_falso_timeout.md` — Bitácora — Encargo 22c (S2.18c): la vigilancia se ancla en el `done` del archivo, no en `completado`; `procedencia_rechazada` ya no produce un falso timeout
-- `23_bloque_b_ruteo.md` — Bitácora — Encargo 23 (S2.19): Bloque B del ruteo (H-3): ejemplos de intención en el SSOT, prueba blindada de las 20 consultas reales y fallback visible en `--auto` (20/20, 1 acierto por fallback)
-- `24_procedencia_run_result.md` — Bitácora — Encargo 24 (S2.20): procedencia real del modelo desde `run_result.model` (fin del `UNKNOWN`), estado `completado_no_verificado` y corrección de la bitácora 23
-- `24b_tope_costo_finops.md` — Bitácora — Encargo 24b (S2.21): tope de costo ejecutable por despacho y por flujo (vigilante, `detenido_por_tope`) y reporte FinOps unificado de agentes + `finops_log`
-- `25_retencion_logs.md` — Bitácora — Encargo 25 (E3): retención de logs (H-12) — rotación segura del log de la aplicación, retención opt-in de `deleg_*` y backups `.log.N` en seco por defecto, sin tocar ledgers `.jsonl`, `logs/evals/` ni despachos en curso
-- `26_costos_falsos_iteraciones.md` — Bitácora — Encargo 26 (E4): costos falsos fuera de la base real (guardia de pytest), límite de iteraciones ejecutable y tope de flujo por CLI
-- `27_sesion_raiz_y_topes_por_rol.md` — Bitácora — Encargo 27 (S2.22): lanzador de sesión raíz (topología A) por el camino del `--detach`, monitor de espera larga, topes por rol y procedencia `no_verificado_por_corte`
-- `28_bloque_d_gobernanza.md` — Bitácora — Encargo 28b (S2.23): Bloque D (H-7/H-9/H-10): estado y backlog vivos, `procedencia_rechazada` como fallo duro con alerta local y rc 5, `log_execution` sin valores crudos y puntero cruzado de reglas
-- `29_esperas_baratas_y_push_desacoplado.md` — Bitácora — Encargo 29 (S2.24): esperas baratas (`--monitor --compacto`, una línea JSON), push desacoplado con archivo de estado (`-Desacoplado`/`-Estado`), FinOps por sesión, rotación de log sin ruido y casos R21-R23/T06-T08 del banco (23/23 de ruteo)
-- `30_bloque_e1_delegacion.md` — Bitácora — Encargo 30b (S2.25): Bloque E1a: `delegacion.py` (1747 lineas) se parte en `roles_repo` (catalogo de roles y comando del hijo), `ledger` (idempotencia y alertas) y `eventos` (salida JSONL y rutas hermanas), como refactor puro con pytest 604 passed, 1 skipped antes y despues
-- `31_bloque_e2_registro_modelos.md` — Bitácora — Encargo 31c (S2.26): Bloque E2 (H-13): el SSOT es el único registro canónico de modelos — `catalogo_tiers()` deriva los tiers del bloque `_tiers`, `config_modelos.json` se borra y 5 pruebas de paridad (allowlist, precios del radar y valores efectivos fijados) cierran el bloque
-- `32_compacto_respuesta_y_banco.md` — Bitácora — Encargo 32 (S2.27): el monitor compacto devuelve `respuesta` (texto final del hijo, último `run_result.text`, truncado a 1200 caracteres y redactado) cuando el hijo ya cerró, y el banco suma R24-R28 + T09-T10 con los candados en 28/28
-- `33_higiene_estructural.md` — Bitácora — Encargo 33 (S2.28): higiene estructural — convención única de pruebas en `src/**/test_*.py` con `qa_verificador` sin rutas fijas (E4/H-16), nombres que no mienten (`llamar_llm_seguro` con alias deprecado, skill de auditoría de secretos en `.cline/skills/auditoria-secretos/`, `radar_pycache/` fuera y en `.gitignore`) y código muerto borrado (`ACCIONES_SISTEMA`, `config_app`, `broadcast_mensaje`, `enviar_mensaje_agente`, `delegar_tarea_run_task` y los fixtures `dummy`)
-- `34_c3_finops_y_purga.md` — Bitácora — Encargo 34b (S2.29): C3 (H-6) y purga de despachos sin cierre (H-12) — el cierre espeja el costo real del despacho en `finops_log` (`sistema='agentes'`, candado `finops_claves`, fail-soft) sin doble conteo en el reporte, y la retención purga grupos sin cierre con más de 7 días y sin proceso vivo (`--solo-sin-cierre`, seco por defecto)
-- 35_ci_guardia_y_archivo_despachos.md — Bitácora — Encargo 35b (S2.29b): CI en verde (guardia de la base real determinista en CI) y archivo automático de despachos por versión (secciones por versión, celda Corridas y backfill único de los 8 grupos del 6-dic)
-- `35c_lecciones_purga.md` — Bitácora — Encargo 35c (S2.29c): lecciones semánticas antes de la purga (un párrafo por versión con LLM, tope US$ 0,02 y fail-closed, genealogía fuera, idempotencia por claves) y corrección del backfill del 6-dic (de S2.11 a la etapa anterior MVP)
-- `36_buzon_ordenes.md` — Bitácora — Encargo 36b (S2.30, parte 1): núcleo del buzón de órdenes — cola SQLite idempotente (clave e `update_id`), CLI `encolar`/`iniciar`/`detener`/`estado`, despacho por `lanzar_agente_rol` con tope por orden (US$ 0,05) y diario (US$ 0,25), lock de PID, `--simulado` de costo cero y fail-closed de profundidad
-- `36_buzon_ordenes.md` — Bitácora — Encargo 36c (S2.30, parte 2): Telegram por long polling sin webhook (allowlist del chat, descarte del backlog e idempotencia por `update_id`), respuestas por el bot (acuse y resultado, genealogía fuera) y autoarranque en el Programador de tareas sin privilegios
-- `36_buzon_ordenes.md` — Bitácora — Encargo 36f (S2.30b): el buzón carga el `.env` de la raíz por sí mismo (perezoso, una sola vez, `override=False`, con apagador para las pruebas) y un despacho fallido se cierra como `error` con la causa real en vez de «sigue en curso»
+> ARCHIVO GENERADO — NO EDITAR A MANO.
+> Generado por `python -m src.core.gen_indice_bitacora`; verificar con `--check`.
+> Regenerar tras añadir, renombrar o cerrar una bitácora: `python -m src.core.gen_indice_bitacora`.
 
-- `36g_llaves_por_proposito.md` — Bitácora — Encargo 36g (S2.31): llaves de OpenRouter por propósito (perfil de Cline por propósito con `--config`, variable heredable `ECOSISTEMA_PROPOSITO_LLAVE`, fail-closed sin llave, juez y evals con la llave de pruebas y FinOps que sigue sumando todas las llaves)
-- `36i_buzon_fallback_y_respuestas.md` — Bitácora — Encargo 36i (S2.32): el buzón despacha al arquitecto cuando el enrutador empata (marca de fallback y `detalle`), responde con el texto completo del hijo partido en mensajes de ≤3900 y no lanza `asistente-escritorio`; el ruteo ignora el ruido conversacional. Continuación 36j: índice de documentos en verde (resumen de la ficha de estado acortado) y reordenamiento del backlog pedido por Jeremy (SkillOpt primero con las lecciones revisadas como entrada, `BACKLOG-AUTOCORREGIBLE` al final)
-- `36l_skillopt.md` — Bitácora — Encargo 36l (S2.33): registro de lecciones revisadas (JSONL), SkillOpt (`proponer`/`aplicar`/`listar`) evaluado en clones con aprobación Jeremy/Nexo y juez `agy` con calibración Haiku
-- `36p_f1_mismatch_aviso.md` — Bitácora — Encargo 36p (S2.34): F1, aviso a Telegram por MISMATCH de modelo, corte en todas las vías, aislamiento del log en pytest y evidencia de consulta-genealogia
-- `36q_iter_raiz.md` — Bitácora — Encargo 36q (S2.35): ITER-RAIZ, monitor desacoplado (`--desacoplado`/`--estado`), cierre parcial útil al cortar, propuesta de skill para `arquitecto-ecosistema` (sin aplicar) y pruebas con dobles
-- `36r_f5_f6_por_rol_precios.md` — Bitácora — Encargo 36r (S2.36): F5-F6, `por_rol` para los 8 roles con prueba de paridad, módulo `src/core/precios_ssot.py` (lector/validador de `_precios_modelos` y pico/valle `deepseek-flash`) y pruebas con dobles
-- `36t_f2_barrera_hook.md` — Bitácora — Encargo 36t (S2.37): F2-BARRERA, hook oficial `PreToolUse.py` fail-closed (`barrera_comandos.py`), estado `detenido_por_barrera`, prueba real en clon (US$0.00025) y pruebas con dobles
-- `36u_f3_evals_modelo_rol.md` — Bitácora — Encargo 36u (S2.38): F3, evals por modelo en clon (`--ids`, `--modelo-rol`, `--etiqueta`) y comparador Markdown (`comparar_modelos.py`) con pruebas herméticas
-- `36v_backlog_autocorregible_menores_heredados.md` — Bitácora — Encargo 36v (S2.39): revisión local de `BACKLOG.md` solo propuestas (`backlog_revision.py`, sin agenda automática), diagnóstico `MENORES` (`docs/propuesta_menores.md`) y propuesta `HEREDADOS`
-- `36w_s240_retiro_asistente_skillopt_heredados.md` — Bitácora — Encargo 36w (S2.40): retiro de `asistente-escritorio` (SSOT sellado por arquitecto despachado y limpieza de `ejecutor_bionic`/configs/tests/docs), rechazo SkillOpt `20261216_0034_programador` y cierre `HEREDADOS`
-- `36x_s241_retiro_tiers.md` — Bitácora — Encargo 36x (S2.41): retiro del bloque muerto `_tiers` del SSOT (sellado por `arquitecto-ecosistema`), retiro de `catalogo_tiers()` y `tier=` en `RouterLLM.call` (exige `model`, fail-closed), `precios_ssot` solo sobre `roles`, pruebas y documentación S2.41
-- `38a_s244_modo_nexo_fase1.md` — Bitácora — Encargo 38a (S2.44): Modo Nexo Fase 1 (F1a–F1e): contrato permanente del arquitecto y `.clinerules`, memoria persistente versionada (`AGENTS.md`, `.cline/rules/00-memoria.md`, `docs/memoria/`), consolidador bajo demanda (`memoria_consolidador.py`), compuerta `memoria_check` en CI/push y evals deterministas de conducta (`conducta.py` + `casos_conducta.json`)
-- `38b_s245_puente_memoria_skillopt.md` — Bitácora — Encargo 38b (S2.45): puente cierre de entregas (`memoria_consolidador.py` y `[CORRECCION]` en `docs/memoria/decisiones.md`) -> registro de lecciones SkillOpt (`shared/lecciones_revisadas.jsonl`) en estado `pendiente`, con `dry_run` estricto y pruebas unitarias herméticas
-- `38c_s246_fixes_prueba_desktop.md` — Bitácora — Encargo 38c (S2.46): corrección de los 5 hallazgos de la prueba en vivo de Cline Desktop (`COR-008` en `.clinerules`, `MODO-NEXO-MCP`, ruta canónica `logs/delegacion_idempotencia.jsonl` + `leer_ledger()`, lock de concurrencia del workspace, recuperación de muerte silenciosa sin fallback, `--espera 18` y estandarización `America/Lima`)
+Total: 59 bitácoras.
 
+- `09_revisor_agy_y_reglas.md` — bitacora — Crea la auditoria de diff y la revision con agy, y deja las reglas del flujo autonomo (Etapa 1).
+- `10_piloto_robustez_etapa4.md` — bitacora — Piloto del flujo autonomo: robustez de la etapa 4 del radar (compilador de propuestas).
+- `11_skills_especialista.md` — bitacora — Seis skills cortos (uno por tecnologia) en .cline/skills con hechos verificados del repo.
+- `12_roles_skills_delegacion.md` — bitacora — Nombres de rol aprobados, varias skills por rol, delegacion como camino normal y guarda de push.
+- `13_humo_delegacion.md` — bitacora — Indice de bitacoras y prueba de humo del camino de delegacion.
+- `14_renombre_ssot_preset.md` — bitacora — Renombre de roles en el SSOT, fusion del auditor y paso al preset de modelos.
+- `15_aislamiento_hijo_gitignore_textos.md` — bitacora — Directorio de trabajo explicito del hijo, .gitignore de radar_* y textos del sello.
+- `16_radar_etapa1_deepseek.md` — bitacora — La etapa 1 del radar pasa de Bionic a DeepSeek V4.1 Flash (OpenRouter), con tope compartido.
+- `17_radar_json_y_notificador.md` — bitacora — Curador que devuelve JSON (razonamiento apagado), notificador solo con relevantes y renombre neutro.
+- `18_notificador_sin_duplicados.md` — bitacora — Columna notificado en el notificador y analista sin razonamiento.
+- `19_gates_seguridad.md` — bitacora — audit_secrets con exit real, CI en semana2, allowlist en clientes y --force en despachos.
+- `20_indice_documentos.md` — bitacora — Fichas YAML para todo .md rastreado, INDICE.md generado sin modelo, --check en CI y push, y auditoria movida a docs/auditorias.
+- `21_documentacion_vigente.md` — bitacora — Protocolos operativos reales (sin team_task ni CONTEXTO.md), estado S2.11-S2.17, documentos superados marcados y sin rutas de unidad a mano.
+- `22_banco_evaluacion_juez.md` — bitacora — Banco a demanda: capa 1 de ruteo determinista (17/20 medido) y capa 2 con juez Haiku sobre clon desechable y tope de costo.
+- `22b_banco_evaluacion_captura.md` — bitacora — El banco despacha con --detach/--monitor y captura texto, costo y cierre; sin respuesta o timeout no se juzgan ni puntúan.
+- `22c_banco_evaluacion_falso_timeout.md` — bitacora — La vigilancia del banco se ancla en el archivo (done/run_result) y no en `completado`; el cierre procedencia_rechazada ya no produce un falso timeout de 600 s.
+- `23_bloque_b_ruteo.md` — bitacora — Ejemplos de intención en el SSOT (programador, genealogía, arquitecto, documentador), prueba blindada de las 20 consultas reales y fallback visible en --auto: 20/20 con 1 fallback.
+- `24_procedencia_run_result.md` — bitacora — El modelo se lee del run_result (primer nivel) y el cierre sin fuente queda como completado_no_verificado (anotado, nunca MATCH); se corrige la bitacora 23.
+- `24b_tope_costo_finops.md` — bitacora — Tope de costo ejecutable por despacho y por flujo (vigilante, taskkill y estado detenido_por_tope) y reporte FinOps unificado de agentes + finops_log.
+- `25_retencion_logs.md` — bitacora — Rotacion segura del log de la aplicacion y retencion opt-in de logs/ (deleg_* y backups .log.N) que nunca toca ledgers .jsonl, logs/evals/ ni despachos en curso; en seco por defecto.
+- `26_costos_falsos_iteraciones.md` — bitacora — pytest ya no escribe en la base REAL (guardia en conftest.py + prueba guardiana), el limite de iteraciones es ejecutable (detenido_por_iteraciones) y --tope-flujo-usd sobreescribe el tope del flujo.
+- `27_sesion_raiz_y_topes_por_rol.md` — bitacora — Lanzador oficial de la sesion raiz (topologia A) con sesion=raiz en meta/cierre/ledger, monitor de espera larga hasta 1200 s, topes por rol y procedencia no_verificado_por_corte.
+- `28_bloque_d_gobernanza.md` — bitacora — Cierra el Bloque D (H-7/H-9/H-10): estado y backlog vivos, procedencia rechazada como fallo duro con alerta local, log_execution sin valores crudos y puntero cruzado de reglas.
+- `29_esperas_baratas_y_push_desacoplado.md` — bitacora — S2.24 (encargo 29): monitor compacto de una linea, push desacoplado con archivo de estado, FinOps por sesion, log sin ruido y R21-R23/T06-T08 del banco (23/23 de ruteo).
+- `30_bloque_e1_delegacion.md` — bitacora — "S2.25 (encargos 30b, 30c y 30d): refactor puro de delegacion.py (1747 -> 466 lineas) en siete modulos con fachada CLI; 604 -> 608 pruebas; revision del arquitecto y cierre en 30d."
+- `31_bloque_e2_registro_modelos.md` — bitacora — "S2.26 (encargos 31b y 31c): fuera _prioridades y config_modelos.json; el guardrail deriva los tiers del SSOT (_tiers) y la paridad de allowlist/precios queda como candado."
+- `32_compacto_respuesta_y_banco.md` — bitacora — "Encargo 32 (S2.27): el monitor compacto devuelve `respuesta` (texto final del hijo, truncado y redactado) cuando el hijo ya cerró, y el banco suma R24-R28 + T09-T10 con los candados en 28/28."
+- `33_higiene_estructural.md` — bitacora — "Encargo 33 (S2.28): convención única de pruebas en src/**/test_*.py (E4/H-16), H-15 nombres que no mienten (llamar_llm_seguro con alias) y H-14 código muerto borrado."
+- `34_c3_finops_y_purga.md` — bitacora — El cierre espeja el costo real del despacho en finops_log (sistema agentes, idempotente, fail-soft) sin doble conteo, y la retencion purga grupos sin cierre viejos y sin proceso vivo.
+- `35_ci_guardia_y_archivo_despachos.md` — bitacora — Guardia de la base real determinista en CI y archivo automatico de despachos por version (docs/archivo_despachos.md, celda Corridas y backfill unico de 8 grupos del 6-dic).
+- `35c_lecciones_purga.md` — bitacora — Paso semántico antes de purgar (un párrafo por versión con LLM, tope US$ 0,02, fail-closed), genealogía fuera, idempotencia por claves y backfill del 6-dic movido a la etapa anterior MVP.
+- `36_buzon_ordenes.md` — bitacora — Parte 1 de S2.30: cola SQLite idempotente, CLI y despacho con topes. Parte 2: Telegram por long polling sin webhook, respuestas por el bot y autoarranque sin privilegios.
+- `36g_llaves_por_proposito.md` — bitacora — Llaves de OpenRouter por proposito (diario y pruebas-juez): perfil de Cline por proposito, variable heredable, fail-closed sin llave, juez y evals con la llave de pruebas; FinOps suma todas.
+- `36i_buzon_fallback_y_respuestas.md` — bitacora — El buzón despacha al arquitecto cuando el enrutador empata, responde con el texto completo del hijo partido en mensajes de 3900 y deja de lanzar asistente-escritorio.
+- `36l_skillopt.md` — bitacora — Registro de lecciones revisadas en JSONL, ciclo SkillOpt (proponer, evaluar en clones, aplicar con aprobacion Jeremy/Nexo) y juez agy seleccionable con fallback y calibracion Haiku.
+- `36p_f1_mismatch_aviso.md` — bitacora — Aviso fail-soft a Telegram ante procedencia_rechazada (sin secretos ni genealogia), corte en via sincrona y monitor compacto, aislamiento de logs en pytest y evidencia de pruebas.
+- `36q_iter_raiz.md` — bitacora — Monitor --desacoplado/--estado en logs/deleg_<tag>.monitor.json, bloque parcial en cierres cortados (sin texto en consulta-genealogia), propuesta de skill y pruebas con dobles.
+- `36r_f5_f6_por_rol_precios.md` — bitacora — por_rol explicito para los 8 roles con prueba de paridad y modulo src/core/precios_ssot.py para leer y validar _precios_modelos del SSOT.
+- `36t_f2_barrera_hook.md` — bitacora — Hook PreToolUse.py fail-closed con barrera_comandos.py, cierre detenido_por_barrera, prueba real en clon y pruebas con dobles.
+- `36u_f3_evals_modelo_rol.md` — bitacora — Opciones --ids/--modelo-rol/--etiqueta en ejecutar_evals (solo clon) y comparador comparar_modelos.py con tabla Markdown por rol y modelo.
+- `36v_backlog_autocorregible_menores_heredados.md` — bitacora — Modulo stdlib src/core/backlog_revision.py (solo propuestas, lectura local, redaccion), diagnostico docs/propuesta_menores.md y registro de propuesta HEREDADOS en BACKLOG.md.
+- `36w_s240_retiro_asistente_skillopt_heredados.md` — bitacora — Retiro de asistente-escritorio (SSOT sellado por arquitecto-ecosistema), limpieza de referencias y ejecutor_bionic, rechazo SkillOpt 20261216_0034_programador y cierre HEREDADOS.
+- `36x_s241_retiro_tiers.md` — bitacora — Retiro del bloque muerto _tiers del SSOT por arquitecto-ecosistema (sello 173ae9d7), eliminacion de catalogo_tiers y tier= en RouterLLM.call (fail-closed), pruebas y docs S2.41.
+- `36y_s242_regla_env_monitor_desacoplado.md` — bitacora — Regla .env en los 7 roles, RESTRICCION_ENV_TAREA idempotente en delegacion/sesion_raiz, alineacion al monitor desacoplado y pytest en segundo plano, y prueba en vivo OK.
+- `38a_s244_modo_nexo_fase1.md` — bitacora — Implementacion del contrato Modo Nexo, memoria persistente versionada, consolidador bajo demanda, memoria_check en CI/push y evals deterministas de conducta.
+- `38b_s245_puente_memoria_skillopt.md` — bitacora — Sincronizacion automatica en cierre de entregas desde docs/archivo_despachos.md y [CORRECCION] de docs/memoria/decisiones.md hacia shared/lecciones_revisadas.jsonl en estado pendiente.
+- `38c_s246_fixes_prueba_desktop.md` — bitacora — Reglas raiz .clinerules (COR-008), ruta canonica ledgers y leer_ledger(), lock workspace, recuperacion muerte silenciosa sin fallback, --espera 18 y hora America/Lima.
+- `39_salud_autodiagnostico.md` — bitacora — src/core/salud.py agrega en un solo veredicto los 6 chequeos existentes y la evidencia de logs/ (procedencia, alertas, idempotencia, muerte silenciosa, retencion), solo lectura, con --json y --check.
+- `40_f1_us0_procedencia_declarativa_vs_verificada.md` — bitacora — Reporte de procedencia por rol que separa evidencia declarativa (origen forzado) de verificada (run_result/agent_event), campo evidencia en Procedencia y salud con la separacion.
+- `41_f2_procedencia_sesion.md` — bitacora — Compuerta del paso 0 NEGATIVA medida: el payload del hook PreToolUse de Cline no trae el modelo ni el provider, asi que no se implemento el hook ni procedencia_sesion.py y F2 salta a F3.
+- `42_f3_procedencia_openrouter.md` — bitacora — Compuerta del paso 0 positiva medida en vivo: el alias @preset/ejecutor-cohere-fp8 resuelve a deepseek/deepseek-v4.1-flash-1017 (Cohere, fp8); cliente inyectable, fail-closed y pruebas sin red.
+- `43_matriz_roles.md` — bitacora — Decide quién escribe qué por rol en el SSOT, lo hace cumplir en el hook PreToolUse y en el enrutador, con pruebas positivas y negativas.
+- `44_p1_p2_p3_lock_git_bin_finops.md` — bitacora — Cierra P1 (limite de 500 lineas), P2 (git por ruta) y P3 (FinOps degradado) con pruebas en tmp_path; sin commit por la politica de ramas en revision.
+- `45_eventos_arbol_candado_api.md` — bitacora — Confirma con evidencia que el conversor legado esta roto y sin llamadores, propone el contrato de eventos con privacidad y disena el candado fail-closed por endpoint con topes duros. Nada de red.
+- `46_skillopt_gobierno_ramas.md` — bitacora — SkillOpt se salta con ediciones manuales; se anade sello de procedencia y compuerta en CI, y se decide una rama por sesion con main como principal.
+- `47_skills_500_runbook.md` — bitacora — Dictamen rol por rol de los 8 SKILL.md con correcciones aplicadas y selladas, reparto de autoridad SkillOpt/Jeremy, ubicación del runbook de usuario y arreglo del límite de 500 líneas del despacho.
+- `48_despliegue_ambiente.md` — bitacora — Se añade `src/core/despliegue_ambiente.py` (check/aplicar idempotente del intérprete y de la entrada MCP `ecosistema-despacho`) y `autoApprove` con `despachar_y_esperar`; pruebas en tmp_path.
+- `49_runbook_despliegue_mcp.md` — bitacora — Se añade la sección de despliegue en un ambiente nuevo (nueve pasos y fail-closed) y se deja la tool MCP como vía preferida de despacho, con la CLI como respaldo.
+- `144_b144_parche_sin_rclone_y_reporte_local.md` — bitacora — El paso de gobierno del parche deja de depender de rclone (modo montaje) y el reporte de diferencias se escribe fuera de Drive cuando la raiz esta dentro del montaje.

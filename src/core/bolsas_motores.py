@@ -977,6 +977,7 @@ def resultado_dry_run(
     limite_iter: int | None,
     tope_flujo: float,
     proposito: str,
+    limite_min: float | None = None,
 ) -> dict:
     """Construye la respuesta de `dry_run=True` conservando todos los campos existentes."""
     res = {
@@ -995,6 +996,7 @@ def resultado_dry_run(
         "tope_usd": tope_efectivo,
         "flujo": flujo,
         "max_iteraciones": limite_iter,
+        "max_minutos": limite_min,
         "tope_flujo_usd": tope_flujo,
         "proposito": proposito,
         "comando": cmd,
@@ -1033,9 +1035,17 @@ def evaluar_fallback_tras_ejecucion(
     """Evalua si un fallo de `agy` dispara salto a la siguiente bolsa (con breaker solo en cuota/auth/bin)."""
     if seleccion.get("motor") != "agy":
         return False, bolsas_saltadas, motivos_saltos
-    if resultado.get("timeout") or resultado.get("detenido_por_tope") or resultado.get("detenido_por_iteraciones"):
+    if (
+        resultado.get("timeout")
+        or resultado.get("detenido_por_tope")
+        or resultado.get("detenido_por_iteraciones")
+        or resultado.get("detenido_por_tiempo")
+    ):
         return False, bolsas_saltadas, motivos_saltos
     if resultado.get("detached") and resultado.get("returncode") is None and not resultado.get("completado"):
+        # Hijo REALMENTE en curso (el `--detach` lo dejo corriendo): saltar de bolsa lanzaria un
+        # segundo cline-cli en el mismo workspace. La carrera "cerro justo despues de la ventana"
+        # ya no llega aqui sin `returncode`: `runner` la resuelve con `_esperar_cierre_en_gracia`.
         return False, bolsas_saltadas, motivos_saltos
     if seleccion.get("bolsa_id") in bolsas_saltadas:
         return False, bolsas_saltadas, motivos_saltos
@@ -1216,6 +1226,7 @@ def cerrar_y_armar_resultado_sync(
     leer_fn,
     escribir_meta_fn,
     cerrar_fn,
+    limite_min: float | None = None,
 ) -> dict:
     """Cierra una corrida sincrona (frenos, meta, cierre) y arma el dict de resultado."""
     stdout = leer_fn(out_path)
@@ -1223,12 +1234,20 @@ def cerrar_y_armar_resultado_sync(
     costo = 0.0 if motor == "agy" else presupuesto.costo_acumulado(out_path)
     detenido = presupuesto.ruta_marcador(out_path).exists()
     detenido_iter = presupuesto.ruta_marcador_iteraciones(out_path).exists()
+    detenido_tiempo = presupuesto.ruta_marcador_tiempo(out_path).exists()
     extra = {"agent_id": agent_id, "totalCost": costo, "tope_usd": tope_efectivo}
     if flujo:
         extra["flujo"] = flujo
     cierre = None
     if vencido:
-        motivo = "tope" if detenido else ("iteraciones" if detenido_iter else "timeout")
+        if detenido:
+            motivo = "tope"
+        elif detenido_iter:
+            motivo = "iteraciones"
+        elif detenido_tiempo:
+            motivo = "tiempo"
+        else:
+            motivo = "timeout"
         logger.error(f"Despacho '{agent_id}' detenido por {motivo} (sincrono): arbol terminado, rc={rc}, costo US$ {costo:.6f}")
     if detenido:
         logger.error(f"Despacho '{agent_id}' DETENIDO por tope (sincrono): US$ {costo:.6f}")
@@ -1238,6 +1257,10 @@ def cerrar_y_armar_resultado_sync(
         logger.error(f"Despacho '{agent_id}' DETENIDO por iteraciones (sincrono): {presupuesto.iteraciones_acumuladas(out_path)} (maximo {limite_iter})")
         if clave is not None:
             anotar_despacho(clave, panel, estado="detenido_por_iteraciones", extra=extra)
+    elif detenido_tiempo:
+        logger.error(f"Despacho '{agent_id}' DETENIDO por tiempo (sincrono): {presupuesto.minutos_desde_meta(out_path)} min (maximo {limite_min})")
+        if clave is not None:
+            anotar_despacho(clave, panel, estado="detenido_por_tiempo", extra=extra)
     elif not vencido:
         if rc != 0:
             logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | stderr={stderr[:500]}")
@@ -1246,14 +1269,14 @@ def cerrar_y_armar_resultado_sync(
                 out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
                 panel=panel, pid=pid, tope_usd=tope_efectivo, flujo=flujo,
                 max_iteraciones=limite_iter, motor=motor, bolsa_id=bolsa_id,
-                fallback_desde=fallback_desde,
+                fallback_desde=fallback_desde, max_minutos=limite_min,
             )
             cierre = cerrar_fn(out_path, returncode=rc, gracia=0.0)
 
     estado_cierre = cierre.get("estado") if cierre is not None else None
     rechazada = estado_cierre == "procedencia_rechazada"
     completado = (
-        not detenido and not detenido_iter and not vencido and rc == 0
+        not detenido and not detenido_iter and not detenido_tiempo and not vencido and rc == 0
         and (cierre is None or cierre["estado"] in ESTADOS_COMPLETADOS)
     )
     resultado = {
@@ -1264,10 +1287,12 @@ def cerrar_y_armar_resultado_sync(
         "completado": completado,
         "detenido_por_tope": detenido,
         "detenido_por_iteraciones": detenido_iter,
+        "detenido_por_tiempo": detenido_tiempo,
         "costo_usd": costo,
         "tope_usd": tope_efectivo,
         "flujo": flujo,
         "max_iteraciones": limite_iter,
+        "max_minutos": limite_min,
         "tope_flujo_usd": tope_flujo,
         "proposito": proposito,
         "stdout": "" if rechazada else stdout,
@@ -1279,6 +1304,8 @@ def cerrar_y_armar_resultado_sync(
         resultado["estado"] = "detenido_por_tope"
     elif detenido_iter:
         resultado["estado"] = "detenido_por_iteraciones"
+    elif detenido_tiempo:
+        resultado["estado"] = "detenido_por_tiempo"
     elif vencido:
         resultado["timeout"] = True
         resultado["estado"] = "detenido_por_timeout"

@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 100 documentos con ficha, 32 excluidos de la ficha.
+Total: 102 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -32,9 +32,10 @@ Total: 100 documentos con ficha, 32 excluidos de la ficha.
 | [AGENTS.md](AGENTS.md) | Indice de arranque Modo Nexo para Cline y agy | Punto de entrada compacto que enlaza preferencias globales, memoria del proyecto, decisiones, reglas de workspace y compuerta de verificacion. |
 | [BACKLOG.md](BACKLOG.md) | Backlog vivo del ecosistema (pendientes y bloques) | Backlog vivo unico: estado real de los bloques A-E de la auditoria, pendientes abiertos con su hallazgo y brechas conocidas del circuito. |
 | [docs/archivo_despachos.md](docs/archivo_despachos.md) | Archivo de despachos por version | Una seccion por version del changelog, con una linea por despacho cerrado (fecha de Lima, rol, modelo, costo/tokens y respuesta redactada). |
-| [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
+| [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice GENERADO de las bitacoras de encargos en docs/bitacora_cline; se regenera con `python -m src.core.gen_indice_bitacora`. |
 | [docs/memoria/INDICE.md](docs/memoria/INDICE.md) | Indice de memoria persistente del proyecto | Indice compacto (<= 150 lineas) que separa preferencias globales de Jeremy, memoria del proyecto (ADR, rechazadas, correcciones) y archivo historico. |
 | [docs/memoria/decisiones.md](docs/memoria/decisiones.md) | Registro de decisiones ADR, rechazadas y correcciones | Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CORRECCION], incluyendo criterio de promocion a skill. |
+| [docs/runbooks/RUNBOOK_USUARIO.md](docs/runbooks/RUNBOOK_USUARIO.md) | Runbook del usuario (desplegar, lanzar, vigilar y cerrar) | Como desplegar el ambiente en una maquina nueva, lanzar un encargo a un rol, despachar y vigilar por MCP sin bloquear el shell, leer los codigos de salida y cerrar sin push a semana2. |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
 | [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 20-dic-2026: MVP en main, roadmap S2.11-S2.45 (F3 cerrado con la compuerta del paso 0 positiva: el alias del preset se resuelve contra la API de OpenRouter) y bloques A-E cerrados. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
@@ -141,6 +142,7 @@ Total: 100 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/30_bloque_e1_delegacion.md](docs/bitacora_cline/30_bloque_e1_delegacion.md) | "E1: partir delegacion.py en modulos con fachada CLI" | "S2.25 (encargos 30b, 30c y 30d): refactor puro de delegacion.py (1747 -> 466 lineas) en siete modulos con fachada CLI; 604 -> 608 pruebas; revision del arquitecto y cierre en 30d." |
 | [docs/bitacora_cline/31_bloque_e2_registro_modelos.md](docs/bitacora_cline/31_bloque_e2_registro_modelos.md) | "E2: el SSOT es el unico registro de modelos" | "S2.26 (encargos 31b y 31c): fuera _prioridades y config_modelos.json; el guardrail deriva los tiers del SSOT (_tiers) y la paridad de allowlist/precios queda como candado." |
 | [docs/bitacora_cline/32_compacto_respuesta_y_banco.md](docs/bitacora_cline/32_compacto_respuesta_y_banco.md) | "S2.27: texto final en el monitor compacto y banco ampliado" | "Encargo 32 (S2.27): el monitor compacto devuelve `respuesta` (texto final del hijo, truncado y redactado) cuando el hijo ya cerró, y el banco suma R24-R28 + T09-T10 con los candados en 28/28." |
+| [docs/bitacora_cline/47_skills_500_runbook.md](docs/bitacora_cline/47_skills_500_runbook.md) | Revisión de los 8 SKILL.md, sello y límite de 500 líneas | Dictamen rol por rol de los 8 SKILL.md con correcciones aplicadas y selladas, reparto de autoridad SkillOpt/Jeremy, ubicación del runbook de usuario y arreglo del límite de 500 líneas del despacho. |
 
 ### auditoria
 

@@ -1,6 +1,6 @@
 {
   "_comentario": "Configuracion declarativa multi-bolsa de motores y modelos (extensible a N bolsas). Permite cambiar orden, politica, bolsa forzada y modelos permitidos sin editar codigo.",
-  "_comentario_permisos": "modo_permisos='auto' fue verificado en Windows headless para permitir comandos (Bash); 'accept-edits' auto-deniega comandos y deja response vacio.",
+  "_comentario_permisos": "modo_permisos='auto' NO garantiza comandos en Windows headless (corregido 26-dic-2026, agy 1.6.4): '--mode auto' degrada con aviso ('sandboxing on Windows requires Windows 11 24H2 or later...') al modo por defecto, y ahi TODA herramienta 'command' se auto-deniega (denied_actions + response vacio) mientras read_file si se permite. Las allow-rules de permissions.allow son literales por comando (command(echo) no cubre 'echo HOLA'); solo command(*) cubre comandos arbitrarios, lo que equivale a --dangerously-skip-permissions (prohibido por la skill agy-antigravity). Ver docs/memoria/decisiones.md COR-012.",
   "orden_cascada": [
     "agy-gemini",
     "agy-claude",

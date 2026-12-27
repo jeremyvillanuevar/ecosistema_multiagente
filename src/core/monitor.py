@@ -50,6 +50,13 @@ _ROOT = Path(__file__).resolve().parents[2]
 # propio marcador `deleg_<tag>.iteraciones.json` y el estado `detenido_por_iteraciones`.
 _SIGUE_CORRIENDO = object()
 
+# Gracia tras vencer la ventana de `--detach --espera N` (27-dic-2026): el hijo puede cerrar JUSTO
+# despues (medido: `agy-gemini` fallo con `acciones_denegadas_headless` a los 18,5 s con `--espera 18`,
+# 0,5 s tarde). Sin gracia el resultado salia sin `returncode`, la cascada de bolsas se suprimia y el
+# despacho quedaba `fallido` con costo 0 (`logs/desp_arq2.out.txt`). 1,0 s = doble del retraso medido,
+# y deja el `--detach --espera 18` muy por debajo del corte de ~30 s del shell.
+GRACIA_CIERRE_VENTANA = 1.0
+
 
 def _supera_tope(ruta_salida, tope_usd, pid) -> bool:
     """True si el costo acumulado ya supera el tope (deja el marcador y detiene el arbol)."""
@@ -89,17 +96,69 @@ def _supera_iteraciones(ruta_salida, maximo, pid) -> bool:
     return True
 
 
-def _esperar_hijo(proc, ruta_salida, tope_usd, espera, intervalo=2.0, max_iteraciones=None):
-    """Espera al hijo en tramos de `intervalo`, comprobando el costo y las iteraciones.
+def _supera_tiempo(ruta_salida, max_minutos, pid, inicio=None) -> bool:
+    """True si el despacho ya supero `max_minutos` (deja el marcador de tiempo y detiene el arbol).
+
+    Espejo de `_supera_iteraciones` para el FRENO PRIMARIO (26-dic-2026): `max_minutos` falsy
+    (None o 0) desactiva el freno y, si el marcador ya existe, devuelve True sin volver a matar
+    (idempotente con el vigilante y el monitor).
+
+    Los minutos salen del `ts` del `.meta.json` (`presupuesto.minutos_desde_meta`). `inicio` es un
+    `time.monotonic()` opcional: la via SINCRONA todavia no tiene `.meta.json` (se escribe al
+    cerrar), asi que `_esperar_hijo` aporta su propio reloj y se toma el mayor de los dos. Sin
+    ninguna de las dos fuentes NO se frena (nunca se inventa el inicio).
+    `detener_proceso` se resuelve EN LA LLAMADA (no en el `def`) para que las pruebas lo puedan
+    monkeypatchear: asi nunca se mata un proceso real.
+    """
+    if not max_minutos:
+        return False
+    if presupuesto.ruta_marcador_tiempo(ruta_salida).exists():
+        return True
+    minutos = presupuesto.minutos_desde_meta(ruta_salida)
+    if inicio is not None:
+        propios = (time.monotonic() - inicio) / 60.0
+        minutos = propios if minutos is None else max(minutos, propios)
+    if minutos is None or minutos <= float(max_minutos):
+        return False
+    logger.warning(
+        f"Limite de tiempo superado: {minutos:.1f} min > {float(max_minutos):g} min (pid={pid})"
+    )
+    presupuesto.detener_por_tiempo(
+        ruta_salida, pid, minutos, max_minutos, detener=presupuesto.detener_proceso
+    )
+    return True
+
+
+def _esperar_hijo(
+    proc, ruta_salida, tope_usd, espera, intervalo=2.0, max_iteraciones=None, max_minutos=None,
+    gracia_cierre=0.0,
+):
+    """Espera al hijo en tramos de `intervalo`, comprobando el tiempo, el costo y las iteraciones.
 
     `espera` falsy = sin limite (modo sincrono): bloquea hasta que el hijo termine.
     Devuelve el returncode, o `_SIGUE_CORRIENDO` si vencio la ventana (o no murio tras el freno).
+
+    `gracia_cierre` (27-dic-2026, solo `--detach`): al vencer la ventana el hijo puede cerrar unas
+    decimas despues (medido: agy fallo a los 18,5 s con `--espera 18`); si se indica, se re-chequea
+    el proceso y se le da esa gracia (`_esperar_cierre_en_gracia`) antes de declararlo en curso.
+    El modo sincrono no la usa (0): tras vencer su ventana el hijo se mata, no se espera.
+
+    El freno por TIEMPO lleva su PROPIO `time.monotonic()`: es la unica via que tambien cubre el
+    despacho SINCRONO, que no tiene `.meta.json` hasta que cierra (`_supera_tiempo` toma el mayor
+    entre esos minutos y los del meta).
     """
     inicio = time.monotonic()
     while True:
         restante = None if not espera else espera - (time.monotonic() - inicio)
         if restante is not None and restante <= 0:
-            return _SIGUE_CORRIENDO
+            # Carrera del 27-dic-2026: el hijo puede haber cerrado JUSTO al vencer la ventana (agy
+            # fallo a los 18,5 s con `--espera 18`). Antes se devolvia `_SIGUE_CORRIENDO` sin mirar
+            # el proceso: el resultado salia sin `returncode` y la cascada de bolsas se quedaba en
+            # `fallido` con costo 0. Se re-chequea y, si el llamador lo pide, se concede la gracia.
+            codigo = proc.poll()
+            if codigo is None and gracia_cierre:
+                codigo = _esperar_cierre_en_gracia(proc, gracia=gracia_cierre)
+            return _SIGUE_CORRIENDO if codigo is None else codigo
         try:
             return proc.wait(timeout=intervalo if restante is None else min(intervalo, restante))
         except subprocess.TimeoutExpired:
@@ -113,14 +172,55 @@ def _esperar_hijo(proc, ruta_salida, tope_usd, espera, intervalo=2.0, max_iterac
                     return proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     return _SIGUE_CORRIENDO
+            if _supera_tiempo(ruta_salida, max_minutos, proc.pid, inicio=inicio):
+                try:
+                    return proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    return _SIGUE_CORRIENDO
             time.sleep(0.05)  # solo relevante con procesos falsos (wait real ya espero)
 
 
-def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=None, env=None):
+def _esperar_cierre_en_gracia(proc, gracia=GRACIA_CIERRE_VENTANA, intervalo=0.1):
+    """Espera hasta `gracia` segundos a que el hijo cierre JUSTO despues de vencer la ventana.
+
+    Carrera del 27-dic-2026 (`logs/desp_arq2.out.txt` vs `logs/desp_prog2.out.txt`): con
+    `--detach --espera 18` el hijo de `agy-gemini` fallo con `acciones_denegadas_headless` a los
+    18,5 s. La ventana ya habia vencido, `_esperar_hijo` devolvio `_SIGUE_CORRIENDO`, el resultado
+    salio SIN `returncode` y `bolsas_motores.evaluar_fallback_tras_ejecucion` suprimio la cascada
+    (un hijo que "sigue corriendo" no puede saltar de bolsa): el despacho quedo `fallido` con
+    costo 0 y la bolsa siguiente nunca se intento.
+
+    Esta espera CORTA y ACOTADA convierte ese "casi terminado" en su cierre real, para que la
+    cascada decida con el resultado verdadero. Devuelve el `returncode` si el hijo cerro dentro de
+    la gracia, o `_SIGUE_CORRIENDO` si sigue vivo (el despacho se deja en segundo plano, como antes).
+    """
+    if not gracia or float(gracia) <= 0:
+        codigo = proc.poll()
+        return _SIGUE_CORRIENDO if codigo is None else codigo
+    intervalo = max(0.01, float(intervalo))
+    fin = time.monotonic() + float(gracia)
+    while True:
+        codigo = proc.poll()
+        if codigo is not None:
+            return codigo
+        restante = fin - time.monotonic()
+        if restante <= 0:
+            return _SIGUE_CORRIENDO
+        try:
+            return proc.wait(timeout=min(intervalo, restante))
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def _lanzar_vigilante(
+    ruta_salida, pid, tope_usd, profundidad, max_iteraciones=None, env=None, max_minutos=None
+):
     """Lanza `python -m src.core.presupuesto vigilar` en segundo plano (muere con el hijo).
 
     `env` permite pasar el entorno de una SESION RAIZ (`sesion_raiz.entorno_raiz()`, sin
     `ECOSISTEMA_DELEGATION_*`); por defecto se usa el del hijo (profundidad incrementada).
+    `max_minutos` viaja como `--max-minutos` (freno primario; el vigilante lo mide desde el `ts`
+    del `.meta.json`).
     """
     cmd = [
         sys.executable, "-m", "src.core.presupuesto", "vigilar",
@@ -131,6 +231,9 @@ def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=N
     ]
     if max_iteraciones:
         cmd += ["--max-iteraciones", str(int(max_iteraciones))]
+    if max_minutos:
+        cmd += ["--max-minutos", str(float(max_minutos))]
+
     try:
         return subprocess.Popen(
             cmd,
@@ -156,7 +259,7 @@ def _lanzar_vigilante(ruta_salida, pid, tope_usd, profundidad, max_iteraciones=N
 # identicas). Medido en el encargo 27: la herramienta de comandos del orquestador corta a 30 s, por
 # eso la recomendacion operativa es quedarse por debajo de ese corte; 1200 s es el techo duro.
 MAX_ESPERA_MONITOR = 1200
-_ESTADOS_CORTADOS = ("detenido_por_iteraciones", "detenido_por_tope")
+_ESTADOS_CORTADOS = ("detenido_por_iteraciones", "detenido_por_tope", "detenido_por_tiempo")
 
 # Texto final del hijo en el compacto (encargo 32): la raiz gastaba una iteracion extra leyendo
 # el log con `Get-Content -Tail 40` despues de un `--monitor --compacto` que ya decia `completado`.
@@ -233,14 +336,15 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
         `cierre`, True solo si el estado del cierre esta en ESTADOS_COMPLETADOS (procedencia
         verificada o completado sin verificar).
       - completado=False -> `estado` = "en_curso" (aun corre), "sin_salida" (no existe el
-        archivo todavia), "detenido_por_tope" o "detenido_por_iteraciones": incluye `salida` y
-        `clave` para volver a monitorear.
+        archivo todavia), "detenido_por_tope", "detenido_por_iteraciones" o
+        "detenido_por_tiempo": incluye `salida` y `clave` para volver a monitorear.
 
-    Topes (S2.21 y encargo 26): en cada vuelta se comprueban el `costo_acumulado` y las
-    `iteraciones_acumuladas` contra el `tope_usd` y el `max_iteraciones` de `meta.json` (doble
-    seguro con el vigilante; idempotente por los marcadores). Si cualquiera de los dos marcadores
-    ya existe, el despacho se cierra como `detenido_por_tope` o `detenido_por_iteraciones`
-    aunque el `done` haya llegado.
+    Topes (S2.21, encargo 26 y 26-dic-2026): en cada vuelta se comprueban el `costo_acumulado` y
+    las `iteraciones_acumuladas` contra el `tope_usd` y el `max_iteraciones` de `meta.json` (doble
+    seguro con el vigilante; idempotente por los marcadores). Si cualquiera de los TRES marcadores
+    ya existe (tope, iteraciones o tiempo), el despacho se cierra con su estado aunque el `done`
+    haya llegado. El freno por tiempo lo aplica el vigilante/la espera (aqui solo se LEE su
+    marcador, para no duplicar la decision).
 
     `clave`: clave de idempotencia del despacho (la devuelve el modo --detach). Si no se indica,
     se deriva el tag de la propia RUTA_SALIDA (`deleg_<tag>.out.json`).
@@ -257,12 +361,17 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
     tope_usd, max_iteraciones, pid = _tope_y_pid_de_meta(ruta)
 
     while True:
-        if presupuesto.ruta_marcador(ruta).exists() or presupuesto.ruta_marcador_iteraciones(ruta).exists():
-            estado = (
-                "detenido_por_tope"
-                if presupuesto.ruta_marcador(ruta).exists()
-                else "detenido_por_iteraciones"
-            )
+        if (
+            presupuesto.ruta_marcador(ruta).exists()
+            or presupuesto.ruta_marcador_iteraciones(ruta).exists()
+            or presupuesto.ruta_marcador_tiempo(ruta).exists()
+        ):
+            if presupuesto.ruta_marcador(ruta).exists():
+                estado = "detenido_por_tope"
+            elif presupuesto.ruta_marcador_iteraciones(ruta).exists():
+                estado = "detenido_por_iteraciones"
+            else:
+                estado = "detenido_por_tiempo"
             return _resultado_detenido(ruta, clave, dormir, reloj, estado=estado)
         evento = buscar_evento_done(ruta)
         if evento is not None:

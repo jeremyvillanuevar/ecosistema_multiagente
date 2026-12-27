@@ -215,6 +215,20 @@ def test_la_memoria_se_verifica_antes_de_pytest_y_del_push():
     assert posiciones == sorted(posiciones), posiciones
 
 
+def test_el_indice_de_bitacoras_se_verifica_antes_de_pytest_y_del_push():
+    # Nuevo generador de `docs/bitacora_cline/INDICE.md`: misma compuerta que el indice raiz.
+    texto = _texto()
+    orden = [
+        "& $py -m src.core.gen_indice_docs --check",
+        "& $py -m src.core.gen_indice_bitacora --check",
+        "& $py -m src.core.memoria_check --check",
+        "& $py -m pytest -q",
+        "& git push origin semana2",
+    ]
+    posiciones = [texto.index(c) for c in orden]
+    assert posiciones == sorted(posiciones), posiciones
+
+
 def _estado_de(repo: Path) -> Path:
     return repo / "logs" / "push_semana2.estado.json"
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import delegacion, presupuesto
+from src.core import delegacion, presupuesto, runner
 from src.core.delegacion import (
     DelegacionBloqueadaError,
     buscar_evento_done,
@@ -42,12 +42,27 @@ class _PopenFalso:
         self.returncode = self._rc
         return self._rc
 
+    def poll(self):
+        """Como un `Popen` real: `None` mientras el hijo sigue vivo (`expira`)."""
+        return None if self._expira else self._rc
+
+
+@pytest.fixture(autouse=True)
+def _gracia_de_cierre_corta(monkeypatch):
+    """Gracia de cierre minima en esta suite: los dobles de hijo nunca cierran.
+
+    `GRACIA_CIERRE_VENTANA` (1 s real) es para hijos de verdad que cierran justo despues de la
+    ventana; con un doble que jamas cierra solo alargaria cada prueba `--detach`. La logica de la
+    gracia se prueba en `test_monitor.py` y en `test_bolsas_motores.py` (cascada).
+    """
+    monkeypatch.setattr(runner, "GRACIA_CIERRE_VENTANA", 0.05)
+
 
 def test_resolver_modelo_rol_registrado():
-    # Rol genealogia declarado como deepseek v4.1 flash (prioridad mid)
+    # Rol genealogia declarado con el preset unico del ecosistema (prioridad mid)
     provider, model, prioridad = resolver_modelo_rol("consulta-genealogia")
     assert provider == "openrouter"
-    assert model == "deepseek/deepseek-v4.1-flash"
+    assert model == "@preset/ejecutor-cohere-fp8"
     assert prioridad == "mid"
 
 
@@ -85,7 +100,7 @@ def test_construir_comando_modo_act_sin_yolo():
 def test_lanzar_agente_rol_dry_run_no_ejecuta():
     resultado = lanzar_agente_rol("consulta-genealogia", "consulta", dry_run=True)
     assert resultado["dry_run"] is True
-    assert resultado["model"] == "deepseek/deepseek-v4.1-flash"
+    assert resultado["model"] == "@preset/ejecutor-cohere-fp8"
     assert resultado["prioridad"] == "mid"
     # No debe devolver salida de proceso real
     assert "stdout" not in resultado
@@ -167,6 +182,9 @@ def test_clave_idempotencia_es_estable_y_discrimina():
 def test_idempotencia_omite_despacho_repetido(monkeypatch, tmp_path):
     panel = tmp_path / "ledger.jsonl"
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    # Hermetico: el lock del workspace vive en tmp_path (si no, se lee el de logs/ real, que
+    # puede estar tomado por el despacho que corre estas pruebas).
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
@@ -194,6 +212,7 @@ def test_idempotencia_no_aplica_en_dry_run(monkeypatch, tmp_path):
 def test_idempotencia_expira_por_ttl(monkeypatch, tmp_path):
     panel = tmp_path / "ledger.jsonl"
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     # Entrada vieja (ts=0 => fuera de la ventana TTL)
     panel.write_text(
@@ -217,6 +236,7 @@ def test_idempotencia_no_envenena_tras_despacho_fallido(monkeypatch, tmp_path):
     # todos los reintentos respondian "Idempotencia: despacho omitido".
     panel = tmp_path / "ledger.jsonl"
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
@@ -315,6 +335,9 @@ def _ledger_reciente(panel, tarea="consulta"):
 def test_forzar_despacha_aunque_el_ledger_marque_reciente(monkeypatch, tmp_path):
     panel = tmp_path / "ledger.jsonl"
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    # El lock de workspace tambien se aisla: si hay un despacho REAL en curso, su lock vive en
+    # `logs/` y esta prueba (que no lo aislo nunca) fallaba por concurrencia, no por el ledger.
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path / "logs"))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
@@ -531,7 +554,8 @@ def test_main_monitor_acepta_clave_explicita(tmp_path, capsys):
 
 # --- N4: cerrar el ciclo del --detach (meta + monitor + modelo en agent_event + metricas) ---
 
-_MODELO_GENEALOGIA = "deepseek/deepseek-v4.1-flash"  # el declarado en el SSOT para consulta-genealogia
+_MODELO_GENEALOGIA = "@preset/ejecutor-cohere-fp8"  # el declarado en el SSOT para consulta-genealogia
+_MODELO_REAL_MUESTRA = "deepseek/deepseek-v4.1-flash"  # el que corrio de verdad en la muestra (no se edita)
 _FIXTURE_REAL = Path(__file__).resolve().parent / "fixtures" / "deleg_real_muestra.jsonl"
 
 
@@ -565,6 +589,16 @@ def _linea_agent_event_modelo(id_modelo=_MODELO_GENEALOGIA, provider="openrouter
     if provider is not None:
         modelo["provider"] = provider
     return json.dumps({"ts": "t", "type": "agent_event", "event": {"type": "config", "model": modelo}})
+
+
+def _muestra_real_con_modelo_declarado():
+    """Muestra REAL con el id de modelo sustituido EN MEMORIA por el declarado del rol.
+
+    El fixture `deleg_real_muestra.jsonl` es evidencia de una corrida real (deepseek-v4.1-flash)
+    y NO se edita; el gate de procedencia compara contra el modelo declarado en el SSOT
+    (`@preset/ejecutor-cohere-fp8`, ADR-001), asi que el literal se reemplaza solo al leerlo.
+    """
+    return _FIXTURE_REAL.read_text(encoding="utf-8").replace(_MODELO_REAL_MUESTRA, _MODELO_GENEALOGIA)
 
 
 def _lanzar_detach_vencido(monkeypatch, tmp_path):
@@ -601,7 +635,7 @@ def test_n4_monitor_cierra_el_ciclo_y_registra_metricas_en_el_ledger(monkeypatch
     panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
     assert _estados(panel)[-1] == "lanzado"
     # log con la forma ANTIGUA (incluye una linea corrupta): modelo en un agent_event, run_result sin model
-    salida.write_text(_FIXTURE_REAL.read_text(encoding="utf-8"), encoding="utf-8")
+    salida.write_text(_muestra_real_con_modelo_declarado(), encoding="utf-8")
 
     res = monitorizar_salida(salida, clave=clave, max_espera=1, intervalo=0.01)
     cierre = res["cierre"]
@@ -771,9 +805,9 @@ def test_n4_despacho_antiguo_sin_meta_se_comporta_como_antes(tmp_path):
 
 def test_rol_retirado_y_su_alias_no_se_despachan():
     cmd, provider, model, prioridad = construir_comando("consulta-genealogia", "consulta el arbol")
-    assert (provider, model, prioridad) == ("openrouter", "deepseek/deepseek-v4.1-flash", "mid")
+    assert (provider, model, prioridad) == ("openrouter", "@preset/ejecutor-cohere-fp8", "mid")
     assert cmd[cmd.index("--provider") + 1] == "openrouter"
-    assert cmd[cmd.index("--model") + 1] == "deepseek/deepseek-v4.1-flash"
+    assert cmd[cmd.index("--model") + 1] == "@preset/ejecutor-cohere-fp8"
     with pytest.raises(delegacion.RolDesconocidoError):
         construir_comando("asistente-escritorio", "lista el escritorio")
     with pytest.raises(delegacion.RolDesconocidoError):
@@ -834,6 +868,8 @@ def test_dry_run_reporta_el_rol_y_su_nombre():
 def test_alias_e_id_del_ssot_comparten_la_clave_de_idempotencia(monkeypatch, tmp_path):
     panel = tmp_path / "ledger.jsonl"
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
+    # Mismo aislamiento del lock que arriba: el despacho real en curso no debe bloquear la prueba.
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path / "logs"))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)
@@ -972,7 +1008,7 @@ def _no_lanzar(*_a, **_k):
 
 def test_flujo_agotado_bloquea_el_despacho_sin_lanzar_nada(monkeypatch, tmp_path):
     panel = _preparar_tope(monkeypatch, tmp_path)
-    _ledger_con_gasto(panel, "flujo-1", 0.20)  # ya gasto el tope del flujo (0.20)
+    _ledger_con_gasto(panel, "flujo-1", 0.35)  # ya gasto el tope del flujo (0.35)
     monkeypatch.setattr("src.core.runner.subprocess.Popen", _no_lanzar)
 
     resultado = lanzar_agente_rol(
@@ -986,7 +1022,7 @@ def test_flujo_agotado_bloquea_el_despacho_sin_lanzar_nada(monkeypatch, tmp_path
 
 def test_main_devuelve_4_cuando_el_flujo_agoto_el_presupuesto(monkeypatch, tmp_path, capsys):
     panel = _preparar_tope(monkeypatch, tmp_path)
-    _ledger_con_gasto(panel, "flujo-1", 0.20)
+    _ledger_con_gasto(panel, "flujo-1", 0.35)
     monkeypatch.setattr("src.core.runner.subprocess.Popen", _no_lanzar)
 
     rc = delegacion._main(["--agent", "programador", "--task", "x", "--flujo", "flujo-1"])
@@ -998,8 +1034,8 @@ def test_main_devuelve_4_cuando_el_flujo_agoto_el_presupuesto(monkeypatch, tmp_p
 
 def test_tope_efectivo_del_despacho_es_el_saldo_del_flujo(monkeypatch, tmp_path):
     panel = _preparar_tope(monkeypatch, tmp_path)
-    # Flujo con 0.20 de tope y 0.10 ya gastado => saldo 0.10, menor que el tope del rol (0.12).
-    _ledger_con_gasto(panel, "flujo-1", 0.10)
+    # Flujo con 0.35 de tope y 0.25 ya gastado => saldo 0.10, menor que el tope del rol (0.20).
+    _ledger_con_gasto(panel, "flujo-1", 0.25)
     monkeypatch.setattr("src.core.runner.subprocess.Popen", lambda *a, **k: _PopenFalso(returncode=0))
 
     resultado = lanzar_agente_rol(
@@ -1027,21 +1063,21 @@ def test_la_linea_lanzada_guarda_el_flujo_y_el_tope(monkeypatch, tmp_path):
 
 def test_cierre_detenido_por_tope_anota_el_ledger_aunque_no_haya_run_result(monkeypatch, tmp_path):
     panel, salida, _clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
-    # El hijo alcanzo a emitir `usage` (0.06 > tope 0.05) y el vigilante dejo el marcador.
-    salida.write_text(_usage_de("agent_x", 0.06) + "\n", encoding="utf-8")
-    presupuesto.detener_por_tope(salida, 4242, 0.06, 0.05, detener=lambda _pid: True)
+    # El hijo alcanzo a emitir `usage` (0.09 > tope 0.08 del rol) y el vigilante dejo el marcador.
+    salida.write_text(_usage_de("agent_x", 0.09) + "\n", encoding="utf-8")
+    presupuesto.detener_por_tope(salida, 4242, 0.09, 0.08, detener=lambda _pid: True)
 
     cierre = delegacion.cerrar_despacho(salida)
 
     assert cierre["estado"] == "detenido_por_tope"
     assert cierre["verificado"] is False
-    assert cierre["totalCost"] == pytest.approx(0.06)
-    assert cierre["costo_usd"] == pytest.approx(0.06)
-    assert cierre["tope_usd"] == pytest.approx(0.05)
+    assert cierre["totalCost"] == pytest.approx(0.09)
+    assert cierre["costo_usd"] == pytest.approx(0.09)
+    assert cierre["tope_usd"] == pytest.approx(0.08)
     linea = _ultima_linea(panel)
     assert linea["estado"] == "detenido_por_tope"
     assert linea["agent_id"] == "consulta-genealogia"
-    assert linea["totalCost"] == pytest.approx(0.06)
+    assert linea["totalCost"] == pytest.approx(0.09)
 
     # Idempotente: el cierre queda cacheado y no se vuelve a anotar.
     n = len(_estados(panel))
@@ -1071,7 +1107,8 @@ def test_c3_el_cierre_espeja_el_costo_en_finops_log(monkeypatch, tmp_path):
     base = tmp_path / "ecosistema.db"
     monkeypatch.setenv("ECOSISTEMA_DB_FINOPS", str(base))
     init_db(base)
-    salida.write_text(_FIXTURE_REAL.read_text(encoding="utf-8"), encoding="utf-8")
+    # Muestra real con el modelo sustituido en memoria: el gate compara contra el declarado (ADR-001).
+    salida.write_text(_muestra_real_con_modelo_declarado(), encoding="utf-8")
 
     cierre = delegacion.cerrar_despacho(salida)
 
@@ -1112,7 +1149,7 @@ def test_monitor_devuelve_detenido_por_tope_cuando_hay_marcador(monkeypatch, tmp
 
 def test_monitor_detiene_si_el_costo_supera_el_tope_aunque_no_haya_marcador(monkeypatch, tmp_path):
     _, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
-    salida.write_text(_usage_de("agent_x", 0.06) + "\n", encoding="utf-8")
+    salida.write_text(_usage_de("agent_x", 0.09) + "\n", encoding="utf-8")  # tope del rol: 0.08
     detenidos = []
     monkeypatch.setattr("src.core.presupuesto.detener_proceso", lambda pid: detenidos.append(pid) or True)
 
@@ -1158,6 +1195,10 @@ class _PopenHuerfano:
         if not self.detenido:
             raise subprocess.TimeoutExpired(cmd="cline-cli", timeout=timeout)
         self.returncode = -9
+        return self.returncode
+
+    def poll(self):
+        """Como un `Popen` real: `None` mientras no se le detiene."""
         return self.returncode
 
 
@@ -1282,12 +1323,16 @@ def test_esperar_hijo_detiene_por_iteraciones_y_devuelve_entero(monkeypatch, tmp
 
 
 def test_dry_run_informa_el_limite_de_iteraciones():
-    # Encargo 27: el defecto sale del bloque por_rol (programador 0.12/120).
-    assert lanzar_agente_rol("programador", "x", dry_run=True)["max_iteraciones"] == 120
-    assert lanzar_agente_rol("programador", "x", dry_run=True)["tope_usd"] == pytest.approx(0.12)
+    # Encargo 27 y recalibracion 26-dic-2026: el defecto sale del bloque por_rol
+    # (programador 25 min / 0.20 / 360).
+    assert lanzar_agente_rol("programador", "x", dry_run=True)["max_iteraciones"] == 360
+    assert lanzar_agente_rol("programador", "x", dry_run=True)["tope_usd"] == pytest.approx(0.20)
+    assert lanzar_agente_rol("programador", "x", dry_run=True)["max_minutos"] == pytest.approx(25.0)
     assert lanzar_agente_rol("programador", "x", dry_run=True, max_iteraciones=7)["max_iteraciones"] == 7
+    assert lanzar_agente_rol("programador", "x", dry_run=True, max_minutos=3)["max_minutos"] == pytest.approx(3.0)
     # `<= 0` desactiva el freno: no se pasa limite (None) al despacho.
     assert lanzar_agente_rol("programador", "x", dry_run=True, max_iteraciones=0)["max_iteraciones"] is None
+    assert lanzar_agente_rol("programador", "x", dry_run=True, max_minutos=0)["max_minutos"] is None
 
 
 def test_main_acepta_max_iteraciones_y_tope_flujo(monkeypatch, tmp_path, capsys):
@@ -1312,7 +1357,7 @@ def test_main_acepta_max_iteraciones_y_tope_flujo(monkeypatch, tmp_path, capsys)
 
 def test_flujo_agotado_no_llama_al_despacho(monkeypatch, tmp_path):
     panel = _preparar_tope(monkeypatch, tmp_path)
-    _ledger_con_gasto(panel, "f", 0.20)  # config: tope del flujo 0.20 => agotado
+    _ledger_con_gasto(panel, "f", 0.35)  # config: tope del flujo 0.35 => agotado
 
     monkeypatch.setattr(
         "src.core.runner._despachar_en_segundo_plano",
@@ -1322,7 +1367,7 @@ def test_flujo_agotado_no_llama_al_despacho(monkeypatch, tmp_path):
     resultado = lanzar_agente_rol("programador", "x", flujo="f", detach=True)
 
     assert resultado["bloqueado_por_presupuesto"] is True
-    assert resultado["tope_usd"] == pytest.approx(0.20)
+    assert resultado["tope_usd"] == pytest.approx(0.35)
 
 
 def test_tope_flujo_por_parametro_desbloquea_y_usa_el_saldo(monkeypatch, tmp_path):
@@ -1703,20 +1748,46 @@ def test_la_fachada_expone_lo_que_usan_los_consumidores():
     assert delegacion.monitorizar_salida is monitor.monitorizar_salida
 
 
+# Limite de 500 lineas por modulo del despacho (26-dic-2026). Los modulos que entran son los
+# del arbol de despacho, incluidos los extraidos ese dia: un limite que solo cubre los modulos
+# viejos deja pasar el mismo movimiento al reves (vaciar la fachada en un modulo nuevo igual de
+# gordo). El reparto lo decide `arquitecto-ecosistema`; lo implementa `programador`.
+_MODULOS_DEL_DESPACHO = (
+    "delegacion",
+    "roles_repo",
+    "ledger",
+    "eventos",
+    "cortacircuito",
+    "cierre",
+    "monitor",
+    "runner",
+    "monitor_desacoplado",
+    "frenos_cli",
+    "cli_opciones",
+    "lock_workspace",
+    "proceso_hijo",
+    "git_bin",
+    "aviso_procedencia",
+)
+
+LIMITE_LINEAS_MODULO = 500
+
+
 def test_ningun_modulo_del_despacho_supera_500_lineas():
     base = Path(__file__).parent
-    for nombre in (
-        "delegacion",
-        "roles_repo",
-        "ledger",
-        "eventos",
-        "cortacircuito",
-        "cierre",
-        "monitor",
-        "runner",
-    ):
-        lineas = len((base / f"{nombre}.py").read_text(encoding="utf-8").splitlines())
-        assert lineas < 500, f"{nombre}.py tiene {lineas} lineas"
+    for nombre in _MODULOS_DEL_DESPACHO:
+        ruta = base / f"{nombre}.py"
+        assert ruta.is_file(), (
+            f"falta src/core/{nombre}.py: actualiza la lista del limite "
+            "(_MODULOS_DEL_DESPACHO), no la dejes obsoleta"
+        )
+        lineas = len(ruta.read_text(encoding="utf-8").splitlines())
+        assert lineas < LIMITE_LINEAS_MODULO, (
+            f"src/core/{nombre}.py tiene {lineas} lineas (limite {LIMITE_LINEAS_MODULO}): la "
+            "responsabilidad de mas no se queda en el modulo, se MUEVE a otro (decide el reparto: "
+            "`arquitecto-ecosistema`; implementa: `programador`). Pasar codigo a un modulo nuevo "
+            "sin adelgazar el de origen no arregla nada"
+        )
 
 
 def test_la_cli_de_la_fachada_sigue_siendo_la_misma(capsys):
