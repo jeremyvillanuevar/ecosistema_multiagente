@@ -31,6 +31,8 @@ _POLITICAS_VALIDAS = ("cascada", "solo-bolsa", "openrouter")
 # Jeremy el 27-dic-2026, hora Lima). Fuente unica: `despliegue_ambiente --check` la verifica.
 AUTO_APPROVE: tuple[str, ...] = ("estado_bolsas", "despachar_y_esperar")
 _MAX_RESPUESTA_CHARS, _MAX_MOTIVO_CHARS = 6000, 500
+# Cola del archivo de evidencia que se lee si el resultado no trae `stdout` (el dictamen esta al final).
+_MAX_LECTURA_SALIDA = 2_000_000
 _MARCA_TRUNCADO = "…[truncado]"
 
 _TOOLS_SCHEMA = [
@@ -162,27 +164,85 @@ def _validar_args_despachar(args: dict[str, Any]) -> tuple[dict[str, Any] | None
 
 
 def _extraer_texto_stdout(stdout_str: str) -> str | None:
-    """Extrae el texto final desde salida JSONL (`run_result.text` ultimo o `done.text`)."""
+    """Extrae el texto final desde salida JSONL (`run_result.text` ultimo o `done.text`).
+
+    Cubre ademas la salida de `agy`, que NO emite `run_result` ni `done`: emite eventos
+    `content_start|content_update|content_end` con el texto acumulado por contenido
+    (`accumulated`). Sin esto el resumen MCP devolvia `respuesta: null` en los despachos por
+    `agy` (incidente db1dd563afde, 27-dic-2026) y se perdia el dictamen del hijo.
+    """
     ultimo_rr = ultimo_done = unico_obj = None
+    acumulados: dict[str, str] = {}
+    sueltas: list[str] = []
     for linea in (stdout_str or "").splitlines():
         limpia = linea.strip()
         if not limpia:
             continue
-        with contextlib.suppress(json.JSONDecodeError):
+        try:
             obj = json.loads(limpia)
-            if isinstance(obj, dict):
-                unico_obj = obj
-                if obj.get("type") == "run_result":
-                    ultimo_rr = obj
-                ev = obj.get("event")
-                if isinstance(ev, dict) and ev.get("type") == "done":
-                    ultimo_done = ev
+        except json.JSONDecodeError:
+            sueltas.append(limpia)  # salida de texto plano (herramientas que no dan JSONL)
+            continue
+        if not isinstance(obj, dict):
+            sueltas.append(limpia)
+            continue
+        unico_obj = obj
+        if obj.get("type") == "run_result":
+            ultimo_rr = obj
+        ev = obj.get("event")
+        if isinstance(ev, dict):
+            if ev.get("type") == "done":
+                ultimo_done = ev
+            elif ev.get("contentType") == "text" and isinstance(ev.get("accumulated"), str):
+                acumulados[str(ev.get("agentId") or "")] = ev["accumulated"]
     texto = ultimo_rr.get("text") if isinstance(ultimo_rr, dict) else None
     if not texto and isinstance(ultimo_done, dict):
         texto = ultimo_done.get("text")
+    if not texto and acumulados:
+        texto = "\n\n".join(v for v in acumulados.values() if v.strip())
     if not texto and isinstance(unico_obj, dict) and isinstance(unico_obj.get("response"), str):
         texto = unico_obj.get("response")
+    if not texto and sueltas:
+        texto = "\n".join(sueltas)
     return str(texto).strip() if texto and str(texto).strip() else None
+
+
+def _texto_de_salida(resultado: dict[str, Any]) -> str:
+    """`stdout` del resultado o, si viene vacio, el archivo de evidencia (`salida`).
+
+    El camino sincrono deja la evidencia en `logs/deleg_<tag>.out.json`; leerla aqui es la red
+    de seguridad para no perder la respuesta del hijo cuando el dictamen llega por esa via.
+    """
+    texto = str(resultado.get("stdout") or "")
+    if texto.strip():
+        return texto
+    salida = resultado.get("salida")
+    if not salida:
+        return ""
+    try:
+        return Path(salida).read_text(encoding="utf-8", errors="replace")[-_MAX_LECTURA_SALIDA:]
+    except OSError:
+        return ""
+
+
+def _cierre_de_evidencia(resultado: dict[str, Any]) -> dict[str, Any]:
+    """`cierre` del resultado o, si no vino, el `deleg_<tag>.cierre.json` ya escrito."""
+    cierre = resultado.get("cierre")
+    if isinstance(cierre, dict) and cierre:
+        return cierre
+    salida = resultado.get("salida")
+    if not salida:
+        return {}
+    from src.core.eventos import _ruta_hermana
+
+    ruta = _ruta_hermana(salida, "cierre")
+    if ruta is None or not ruta.is_file():
+        return {}
+    try:
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return datos if isinstance(datos, dict) else {}
 
 
 def _formatear_respuesta(estado: str, cierre: dict[str, Any], stdout_str: str, redactar_fn: Any) -> str | None:
@@ -212,7 +272,7 @@ def _armar_resumen_despacho(
     resultado: dict[str, Any], agent: str, duracion_s: float,
     decision_dict: dict[str, Any] | None, aviso_fallback: bool, redactar_fn: Any,
 ) -> dict[str, Any]:
-    cierre = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else {}
+    cierre = _cierre_de_evidencia(resultado)
     bloqueado = any(bool(resultado.get(k)) for k in ("omitido", "bloqueado_por_presupuesto", "bloqueado_por_concurrencia"))
     estado = str(resultado.get("estado") or cierre.get("estado") or ("completado" if bool(resultado.get("completado")) and not bloqueado else "fallido"))
     completado = bool(resultado.get("completado", False)) and not bloqueado and estado != "procedencia_rechazada"
@@ -230,7 +290,7 @@ def _armar_resumen_despacho(
         "motor": motor, "bolsa_id": resultado.get("bolsa_id") or cierre.get("bolsa_id"),
         "model": resultado.get("model") or cierre.get("model"),
         "costo_openrouter_usd": costo_or, "duracion_s": duracion_s,
-        "respuesta": _formatear_respuesta(estado, cierre, str(resultado.get("stdout") or ""), redactar_fn),
+        "respuesta": _formatear_respuesta(estado, cierre, _texto_de_salida(resultado), redactar_fn),
         "ruta_cierre": _resolver_ruta_cierre(resultado),
         "fallback_desde": resultado.get("fallback_desde") or cierre.get("fallback_desde"),
         "motivo_fallo": motivo_fallo,

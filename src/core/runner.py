@@ -13,9 +13,7 @@ cortacircuito se pueden probar sin lanzar nada. Lo usan la fachada `delegacion` 
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 from src.core import bolsas_motores, llaves_proposito, presupuesto
@@ -27,7 +25,6 @@ from src.core.cortacircuito import (
     entorno_hijo,
     profundidad_actual,
 )
-from src.core.eventos import _ruta_hermana
 from src.core.gate_modelos import registrar_procedencia
 from src.core.ledger import (
     ESTADOS_COMPLETADOS,
@@ -40,7 +37,6 @@ from src.core.ledger import (
     liberar_lock_workspace,
     recuperar_despacho_muerto,
     ruta_ledger,
-    ruta_logs_delegacion,
     verificar_lock_workspace,
 )
 from src.core.logging_config import get_logger
@@ -50,7 +46,12 @@ from src.core.monitor import (
     _esperar_hijo,
     _lanzar_vigilante,
 )
-from src.core.proceso_hijo import _escribir_meta, _matar_hijo, _resultado_concurrencia
+from src.core.proceso_hijo import (
+    _escribir_meta,
+    _matar_hijo,
+    _resultado_concurrencia,
+    rutas_evidencia,
+)
 from src.core.roles_repo import (
     _con_nombre_operativo,
     construir_comando,
@@ -106,19 +107,9 @@ def _despachar_en_segundo_plano(
     Motivo: el shell del orquestador mata los comandos a ~30 s (medido en el encargo 27: 30 s); un
     despacho que invoca `cline-cli` (trabajo multi-paso) puede exceder ese limite. Asi no se pierde.
     """
-    tag = (clave or clave_idempotencia(agent_id, cmd[-1]))[:12]
-    base = ruta_logs_delegacion()
-    base.mkdir(parents=True, exist_ok=True)
-    out_path = base / f"deleg_{tag}.out.json"
-    err_path = base / f"deleg_{tag}.err.txt"
-
+    out_path, err_path = rutas_evidencia(clave, agent_id, cmd[-1])
     fo = open(out_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
     fe = open(err_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
-    # Un reintento reutiliza el mismo tag: borra el cierre y los marcadores anteriores.
-    _ruta_hermana(out_path, "cierre").unlink(missing_ok=True)
-    _ruta_hermana(out_path, "tope").unlink(missing_ok=True)
-    _ruta_hermana(out_path, "iteraciones").unlink(missing_ok=True)
-    _ruta_hermana(out_path, "tiempo").unlink(missing_ok=True)
     # `--detach` debe SOBREVIVIR al padre: el shell del orquestador corta a ~30 s y, sin
     # `DETACHED_PROCESS`, el hijo moria en silencio con el padre (mismo patron que
     # `monitor_desacoplado._lanzar_vigilante`).
@@ -433,9 +424,10 @@ def lanzar_agente_rol(
             resultado["tope_flujo_usd"] = tope_flujo
             resultado["proposito"] = proposito
         else:
-            tmp = Path(tempfile.mkdtemp(prefix="ecosistema_deleg_sync_"))
-            out_path = tmp / "deleg_sync.out.json"
-            err_path = tmp / "deleg_sync.err.txt"
+            # Misma evidencia que `--detach`, DENTRO de `logs/`: antes iba a un directorio
+            # temporal que se borraba al salir y el resumen del MCP perdia `respuesta` y
+            # `ruta_cierre` (incidente db1dd563afde, 27-dic-2026).
+            out_path, err_path = rutas_evidencia(clave, agent_id, cmd[-1])
             vencido = False
             proc_pid = None
             rc = 0
@@ -487,10 +479,13 @@ def lanzar_agente_rol(
                     leer_fn=_leer_si_existe, escribir_meta_fn=_escribir_meta, cerrar_fn=cerrar_despacho,
                     limite_min=limite_min,
                 )
+                # Rutas de la evidencia en `logs/`: de aqui salen `respuesta` y `ruta_cierre`
+                # del resumen MCP (el cierre y el meta se escriben junto a `salida`).
+                resultado["salida"] = str(out_path)
+                resultado["error"] = str(err_path)
             finally:
                 if proc_pid is not None:
                     liberar_lock_workspace(clave=clave, pid=proc_pid)
-                shutil.rmtree(tmp, ignore_errors=True)
 
         final = bolsas_motores.avanzar_o_cerrar_fallback(seleccion, resultado, estado_fb)
         if final is None:

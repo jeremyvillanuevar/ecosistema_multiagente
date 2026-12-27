@@ -38,6 +38,36 @@ def _config_coherente(tmp_path: Path, capsys) -> Path:
     return config
 
 
+@pytest.fixture(autouse=True)
+def registro_falso(monkeypatch):
+    """Ninguna prueba lee ni escribe el registro real (`HKCU\\Environment`) ni el PATH del shell.
+
+    Estado en memoria: `path` es el PATH del usuario y `escrituras` cuenta las escrituras.
+    Por defecto `agy` NO se localiza, asi que `--aplicar` no toca nada.
+    """
+    estado = {"path": r"C:\Windows", "escrituras": 0}
+
+    def _escribir(valor: str) -> bool:
+        estado["escrituras"] += 1
+        estado["path"] = valor
+        return True
+
+    monkeypatch.setattr(despliegue_ambiente, "_leer_path_usuario", lambda: estado["path"])
+    monkeypatch.setattr(despliegue_ambiente, "_escribir_path_usuario", _escribir)
+    monkeypatch.setattr(despliegue_ambiente, "localizar_agy", lambda: None)
+    return estado
+
+
+def _agy_falso(tmp_path, monkeypatch, registro_falso):
+    """`agy` instalado en la carpeta del perfil simulada (nada real del SO)."""
+    esperado = tmp_path / "AppData" / "Local" / "agy" / "bin" / "agy.exe"
+    esperado.parent.mkdir(parents=True, exist_ok=True)
+    esperado.write_text("", encoding="utf-8")
+    monkeypatch.setattr(despliegue_ambiente, "ruta_agy_esperada", lambda: esperado)
+    monkeypatch.setattr(despliegue_ambiente, "localizar_agy", lambda: str(esperado))
+    return esperado
+
+
 def test_check_verde_con_config_coherente(tmp_path, capsys, python_falso):
     config = _config_coherente(tmp_path, capsys)
     rc = despliegue_ambiente._main(["--check", "--ruta-config", str(config)])
@@ -203,4 +233,77 @@ def test_verificar_import_reporta_fallo(monkeypatch):
     paso = despliegue_ambiente._verificar_import()
     assert paso["ok"] is False
     assert "ModuleNotFoundError" in paso["detalle"]
+
+
+# --- agy: ejecutable y PATH del usuario (Task 2, 27-dic-2026) ---
+
+
+def test_check_sin_agy_es_aviso_y_no_bloquea_el_resto(tmp_path, capsys, python_falso, registro_falso):
+    """Sin agy el bootstrap sigue en verde: se despacha por openrouter (hallazgo informativo)."""
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(["--check", "--ruta-config", str(config)])
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert "agy_exe" in salida
+    assert "[AVISO] agy_exe" in salida
+    assert "Avisos (no bloquean): agy_exe" in salida
+    # el resto de pasos verdes se siguen reportando
+    assert "mcp_auto_approve" in salida
+    assert "Resultado: verde" in salida
+
+
+def test_detecta_agy_no_en_path_y_lo_reconoce_cuando_esta(tmp_path, monkeypatch, registro_falso):
+    esperado = _agy_falso(tmp_path, monkeypatch, registro_falso)
+    directorio = str(esperado.parent)
+
+    fuera = despliegue_ambiente._verificar_agy_en_path(lector=lambda: r"C:\Windows;C:\Otro")
+    assert fuera["paso"] == "agy_en_path"
+    assert fuera["ok"] is False
+    assert fuera["informativo"] is True
+    assert directorio in fuera["detalle"]
+
+    dentro = despliegue_ambiente._verificar_agy_en_path(
+        lector=lambda: f"C:\\Windows;{directorio.upper()};C:\\Otro"
+    )
+    assert dentro["ok"] is True  # mayusculas y orden no importan
+
+
+def test_aplicar_anade_agy_al_path_una_sola_vez(tmp_path, monkeypatch, registro_falso):
+    esperado = _agy_falso(tmp_path, monkeypatch, registro_falso)
+    registro_falso["path"] = r"C:\Windows;C:\Otro"
+
+    primero = despliegue_ambiente.aplicar_agy_en_path()
+    assert primero["ok"] is True, primero["detalle"]
+    assert "actualizado" in primero["detalle"]
+    assert registro_falso["path"] == rf"C:\Windows;C:\Otro;{esperado.parent}"
+    assert registro_falso["escrituras"] == 1
+
+    segundo = despliegue_ambiente.aplicar_agy_en_path()
+    assert segundo["ok"] is True
+    assert "sin cambios" in segundo["detalle"]
+    assert registro_falso["escrituras"] == 1, "la segunda pasada no debe reescribir el PATH"
+    assert registro_falso["path"].count(str(esperado.parent)) == 1
+    assert registro_falso["path"].startswith(r"C:\Windows;C:\Otro")  # no reordena lo existente
+
+
+def test_aplicar_sin_agy_no_toca_el_path(tmp_path, capsys, python_falso, registro_falso):
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(["--aplicar", "--ruta-config", str(config)])
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert "agy_path" in salida
+    assert "omitido" in salida
+    assert registro_falso["escrituras"] == 0
+
+
+def test_agregar_al_path_es_idempotente_y_conserva_lo_previo(tmp_path, monkeypatch, registro_falso):
+    esperado = _agy_falso(tmp_path, monkeypatch, registro_falso)
+    directorio = str(esperado.parent)
+
+    assert despliegue_ambiente.agregar_al_path(directorio, "") == directorio
+    assert despliegue_ambiente.agregar_al_path(directorio, r"C:\Windows;") == rf"C:\Windows;{directorio}"
+    assert despliegue_ambiente.agregar_al_path(directorio, rf"C:\Windows;{directorio}") == rf"C:\Windows;{directorio}"
+    # la marca sin expandir cuenta como el mismo directorio (no se duplica)
+    marca = "%LOCALAPPDATA%\\agy\\bin"
+    assert despliegue_ambiente.directorio_en_path(directorio, rf"C:\Windows;{marca}") is True
 

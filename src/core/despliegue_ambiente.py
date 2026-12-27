@@ -1,11 +1,20 @@
 """Bootstrap idempotente de un ambiente nuevo del Ecosistema (CLI).
 
-Verifica y aplica los dos requisitos de arranque de una maquina nueva:
+Verifica y aplica los requisitos de arranque de una maquina nueva:
 
 1. existe el interprete del `.venv` del repo (`<raiz>/.venv/Scripts/python.exe`);
 2. la entrada MCP `ecosistema-despacho` esta instalada y es coherente con
    `src.core.mcp_despacho.construir_entrada_cline()` (comando, args, cwd, timeout,
-   `disabled` y `autoApprove` que incluye `despachar_y_esperar`).
+   `disabled` y `autoApprove` que incluye `despachar_y_esperar`);
+3. `agy_exe`: el ejecutable de `agy` se localiza con la MISMA resolucion que el despacho
+   (`roles_repo.encontrar_agy`: PATH o `<perfil>\\AppData\\Local\\agy\\bin\\agy.exe`);
+4. `agy_en_path`: su carpeta esta en el PATH **del usuario** (`HKCU\\Environment`, leido del
+   registro, nunca del shell).
+
+Los pasos 3 y 4 son INFORMATIVOS: sin `agy` el despacho por `openrouter` funciona, asi que no
+tumban el veredicto del resto de pasos. `--aplicar` ademas agrega esa carpeta al PATH del
+usuario de forma idempotente (no duplica, no reordena, no toca el PATH de sistema) y notifica
+a Windows con `WM_SETTINGCHANGE`.
 
 `--check` es solo lectura; `--aplicar` reutiliza `mcp_despacho.instalar_en_cline()` y al final
 revalida con el mismo chequeo. No lanza `cline-cli`, no toca `shared/db/`, no escribe fuera de
@@ -27,11 +36,21 @@ _ROOT = Path(__file__).resolve().parents[2]
 NOMBRE_SERVIDOR = "ecosistema-despacho"
 HERRAMIENTA_CLAVE = "despachar_y_esperar"
 _TIMEOUT_IMPORT_S = 120
+# Instalacion de agy en el perfil del usuario, derivada de `Path.home()` (nunca de una variable
+# del shell: la barrera F2 prohibe leer el entorno desde este modulo).
+RUTA_AGY_PERFIL = ("AppData", "Local", "agy", "bin", "agy.exe")
+_SUBLLAVE_ENTORNO = "Environment"
+_NOMBRE_PATH = "Path"
+_MARCA_LOCALAPPDATA = "%localappdata%"
 
 
-def _paso(nombre: str, ok: bool, detalle: str) -> dict[str, Any]:
-    """Un paso/hallazgo del bootstrap: nombre estable, veredicto y detalle legible."""
-    return {"paso": nombre, "ok": bool(ok), "detalle": detalle}
+def _paso(nombre: str, ok: bool, detalle: str, *, informativo: bool = False) -> dict[str, Any]:
+    """Un paso/hallazgo del bootstrap: nombre estable, veredicto y detalle legible.
+
+    `informativo=True` = se reporta pero NO cambia el veredicto global (p. ej. falta `agy`,
+    que solo afecta a quien despache por esa bolsa).
+    """
+    return {"paso": nombre, "ok": bool(ok), "detalle": detalle, "informativo": bool(informativo)}
 
 
 def _configurar_stream_utf8(stream: Any) -> None:
@@ -49,6 +68,152 @@ def ruta_config_defecto() -> Path:
 def ruta_python_venv() -> Path:
     """Interprete que el ambiente nuevo debe tener en la raiz del repo."""
     return _ROOT / ".venv" / "Scripts" / "python.exe"
+
+
+# --- agy: ejecutable y PATH del usuario (solo lectura del registro; nunca del shell) ---
+
+
+def ruta_agy_esperada() -> Path:
+    """Ruta de instalacion de `agy` en el perfil del usuario."""
+    return Path.home().joinpath(*RUTA_AGY_PERFIL)
+
+
+def localizar_agy() -> str | None:
+    """Ejecutable de `agy` con la MISMA resolucion que el despacho (`roles_repo.encontrar_agy`)."""
+    from src.core.roles_repo import encontrar_agy
+
+    return encontrar_agy()
+
+
+def _winreg():
+    """Modulo `winreg` (solo Windows); `None` en otros SO."""
+    try:
+        import winreg
+    except ImportError:  # pragma: no cover - solo Windows tiene winreg
+        return None
+    return winreg
+
+
+def _leer_path_usuario() -> str | None:
+    """PATH del USUARIO desde `HKCU\\Environment`; `None` si no se puede leer."""
+    winreg = _winreg()
+    if winreg is None:
+        return None
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _SUBLLAVE_ENTORNO) as clave:
+            valor, _tipo = winreg.QueryValueEx(clave, _NOMBRE_PATH)
+    except OSError:
+        return None
+    return str(valor)
+
+
+def _notificar_cambio_entorno() -> None:
+    """Avisa a Windows de que el entorno cambio (`WM_SETTINGCHANGE`); best-effort."""
+    try:
+        import ctypes
+
+        hwnd_broadcast, wm_settingchange, smto_abortifhung = 0xFFFF, 0x001A, 0x0002
+        ctypes.windll.user32.SendMessageTimeoutW(  # type: ignore[attr-defined]
+            hwnd_broadcast, wm_settingchange, 0, "Environment", smto_abortifhung, 5000, None
+        )
+    except Exception:  # noqa: BLE001 - notificacion best-effort, no rompe el bootstrap
+        return
+
+
+def _escribir_path_usuario(valor: str) -> bool:
+    """Escribe el PATH del usuario conservando su tipo de registro y notifica el cambio."""
+    winreg = _winreg()
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, _SUBLLAVE_ENTORNO, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE
+        ) as clave:
+            try:
+                _previo, tipo = winreg.QueryValueEx(clave, _NOMBRE_PATH)
+            except OSError:
+                tipo = winreg.REG_EXPAND_SZ
+            winreg.SetValueEx(clave, _NOMBRE_PATH, 0, tipo, valor)
+    except OSError:
+        return False
+    _notificar_cambio_entorno()
+    return True
+
+
+def _normalizar_entrada_path(entrada: str) -> str:
+    """Entrada de PATH comparable: sin comillas, sin barra final y sin mayusculas."""
+    limpio = entrada.strip().strip('"').rstrip("\\").lower()
+    if limpio.startswith(_MARCA_LOCALAPPDATA):
+        limpio = str(ruta_agy_esperada().parents[2]).lower() + limpio[len(_MARCA_LOCALAPPDATA):]
+    return limpio
+
+
+def directorio_en_path(directorio: str, valor: str | None) -> bool:
+    """`True` si `directorio` ya esta en ese PATH (sin duplicar por mayusculas ni comillas)."""
+    objetivo = _normalizar_entrada_path(directorio)
+    return any(_normalizar_entrada_path(entrada) == objetivo for entrada in (valor or "").split(";") if entrada.strip())
+
+
+def agregar_al_path(directorio: str, valor: str | None) -> str:
+    """PATH con `directorio` al FINAL: idempotente, no reordena lo que ya estaba."""
+    actual = (valor or "").strip()
+    if directorio_en_path(directorio, actual):
+        return actual
+    if not actual:
+        return directorio
+    separador = "" if actual.endswith(";") else ";"
+    return f"{actual}{separador}{directorio}"
+
+
+def _verificar_agy_exe(*, localizador=None) -> dict[str, Any]:
+    """Paso `agy_exe`: hallazgo informativo, no bloquea el resto del bootstrap."""
+    ruta = (localizador or localizar_agy)()
+    if ruta and Path(ruta).is_file():
+        return _paso("agy_exe", True, f"ejecutable localizado: {ruta}")
+    return _paso(
+        "agy_exe",
+        False,
+        f"agy no localizado (ni en el PATH ni en {ruta_agy_esperada()}); solo afecta a quien "
+        "despache por la bolsa agy",
+        informativo=True,
+    )
+
+
+def _verificar_agy_en_path(*, lector=None) -> dict[str, Any]:
+    """Paso `agy_en_path`: carpeta de agy en el PATH del usuario (registro, no el shell)."""
+    directorio = str(ruta_agy_esperada().parent)
+    valor = (lector or _leer_path_usuario)()
+    if valor is None:
+        return _paso(
+            "agy_en_path", False, "no se pudo leer el PATH del usuario (HKCU\\Environment)", informativo=True
+        )
+    if directorio_en_path(directorio, valor):
+        return _paso("agy_en_path", True, f"{directorio} ya esta en el PATH del usuario")
+    return _paso(
+        "agy_en_path", False, f"falta {directorio} en el PATH del usuario; ejecuta --aplicar", informativo=True
+    )
+
+
+def aplicar_agy_en_path(*, localizador=None, lector=None, escritor=None) -> dict[str, Any]:
+    """Agrega la carpeta de `agy` al PATH del USUARIO si hace falta (idempotente)."""
+    ruta = (localizador or localizar_agy)()
+    if not ruta or not Path(ruta).is_file():
+        return _paso("agy_path", False, "omitido: agy no esta instalado en esta maquina", informativo=True)
+    directorio = str(ruta_agy_esperada().parent)
+    actual = (lector or _leer_path_usuario)()
+    if actual is None:
+        return _paso(
+            "agy_path", False, "no se pudo leer el PATH del usuario (HKCU\\Environment)", informativo=True
+        )
+    if directorio_en_path(directorio, actual):
+        return _paso("agy_path", True, f"sin cambios: {directorio} ya estaba en el PATH del usuario")
+    if not (escritor or _escribir_path_usuario)(agregar_al_path(directorio, actual)):
+        return _paso(
+            "agy_path", False, f"no se pudo escribir el PATH del usuario; agrega {directorio} a mano"
+        )
+    return _paso(
+        "agy_path", True, f"PATH del usuario actualizado: se agrego {directorio} (WM_SETTINGCHANGE notificado)"
+    )
 
 
 def _resolver_ruta(ruta_config: Path | None) -> Path:
@@ -171,9 +336,9 @@ def _verificar_import() -> dict[str, Any]:
 def verificar(
     ruta_config: Path | None = None, *, prefijo: str = "", comprobar_import: bool = True
 ) -> list[dict[str, Any]]:
-    """Chequeo completo (solo lectura): interprete, config MCP e importacion del modulo."""
+    """Chequeo completo (solo lectura): interprete, agy, config MCP e importacion del modulo."""
     ruta = _resolver_ruta(ruta_config)
-    pasos = [_verificar_python()]
+    pasos = [_verificar_python(), _verificar_agy_exe(), _verificar_agy_en_path()]
     try:
         entrada = _entrada_esperada()
     except Exception as exc:  # noqa: BLE001 - fail-closed con hallazgo nombrado
@@ -205,6 +370,7 @@ def aplicar(ruta_config: Path | None = None, *, comprobar_import: bool = True) -
         else:
             detalle = " ".join(buffer.getvalue().split()) or f"instalar_en_cline devolvio rc {rc}"
             pasos.append(_paso("instalar_mcp", rc == 0, detalle))
+    pasos.append(aplicar_agy_en_path())
     pasos.extend(verificar(ruta, prefijo="check_", comprobar_import=comprobar_import))
     return pasos
 
@@ -212,12 +378,19 @@ def aplicar(ruta_config: Path | None = None, *, comprobar_import: bool = True) -
 def _imprimir_texto(pasos: list[dict[str, Any]], *, titulo: str) -> None:
     print(titulo)
     for paso in pasos:
-        print(f"  [{'OK  ' if paso['ok'] else 'FALLA'}] {paso['paso']}: {paso['detalle']}")
-    fallidos = [paso["paso"] for paso in pasos if not paso["ok"]]
+        if paso["ok"]:
+            marca = "OK  "
+        else:
+            marca = "AVISO" if paso.get("informativo") else "FALLA"
+        print(f"  [{marca}] {paso['paso']}: {paso['detalle']}")
+    fallidos = [paso["paso"] for paso in pasos if not paso["ok"] and not paso.get("informativo")]
+    avisos = [paso["paso"] for paso in pasos if not paso["ok"] and paso.get("informativo")]
     if fallidos:
         print(f"Resultado: {len(fallidos)} hallazgo(s) -> {', '.join(fallidos)}")
     else:
         print("Resultado: verde")
+    if avisos:
+        print(f"Avisos (no bloquean): {', '.join(avisos)}")
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -234,7 +407,7 @@ def _main(argv: list[str] | None = None) -> int:
     _configurar_stream_utf8(sys.stdout)
     ruta = Path(args.ruta_config) if args.ruta_config else None
     pasos = aplicar(ruta) if args.aplicar else verificar(ruta)
-    ok = all(paso["ok"] for paso in pasos)
+    ok = all(paso["ok"] for paso in pasos if not paso.get("informativo"))
     if args.json:
         print(json.dumps({"ok": ok, "pasos": pasos}, ensure_ascii=False, indent=2))
     else:

@@ -255,6 +255,10 @@ _Inferencia de un modelo (`@preset/ejecutor-cohere-fp8`) a partir del extracto d
 - 2026-12-27 10:53 (Lima) · arquitecto-ecosistema · gemini-helium-medium · US$0.000000 · tokens 45059/1031 · no registrado <!-- clave=a25972754b632a2b611eb52c80f46d8bc62d0024659afa68f5721a7b1bd0bd43 costo=0.000000000 -->
 - 2026-12-27 11:02 (Lima) · documentador · @preset/ejecutor-cohere-fp8 · US$0.010290 · tokens 1280218/8556 · [omitido: contenido genealogico] <!-- clave=6b01e07677de17312bc548e2530aff835938461ee6e926180904623084742891 costo=0.010290210 -->
 - 2026-12-27 11:33 (Lima) · programador · gemini-helium-low · US$0.000000 · tokens 14667/293 · no registrado <!-- clave=8a477cc96f0c3896754f5bbbd88c1be59dd48ed52bcdc1389be4f314d962a565 costo=0.000000000 -->
+- 2026-12-27 12:12 (Lima) · arquitecto-ecosistema · @preset/ejecutor-cohere-fp8 · US$0.012051 · tokens 1729295/3059 · no registrado <!-- clave=db1dd563afdea60062f0b2949b3218abd721e423c1a701953cbfda6da7531ab8 costo=0.012050605 -->
+- 2026-12-27 12:31 (Lima) · programador · @preset/ejecutor-cohere-fp8 · US$0.064061 · tokens 14886543/34609 · Submission recorded (verified): ## Preflight Leí `shared/ontologia_ecosistema.md` y `shared/REGISTRO_ROLES.md` (frontera `programador`: `src/**/*.py`, `scripts/**`, `tests/**`, `docs/bitacora_cline/*… <!-- clave=824203db9ad614195b99ca0456cec367fd6cac40115c4f6c129023190ebb09c2 costo=0.064061495 -->
+- 2026-12-27 12:31 (Lima) · arquitecto-ecosistema · gemini-helium-medium · US$0.000000 · tokens 16420/564 · no registrado <!-- clave=cf8de9bde2dad759ede6c0493163f98cac6fed4412b73880a4268dc876604b55 costo=0.000000000 -->
+- 2026-12-27 12:35 (Lima) · admin-genealogia · gemini-helium-low · US$0.000000 · tokens 81099/3754 · [omitido: contenido genealogico] <!-- clave=a07fb113d0e2d05321952786bf44823a87d9117fe5160d6cc06d765587b2b06c costo=0.000000000 -->
 
 <a id="s2-43"></a>
 ## S2.43 FASE 0 de autogestión y autodiagnóstico: verificador de salud unificado

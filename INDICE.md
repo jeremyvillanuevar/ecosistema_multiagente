@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 104 documentos con ficha, 32 excluidos de la ficha.
+Total: 105 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -120,6 +120,7 @@ Total: 104 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/11_skills_especialista.md](docs/bitacora_cline/11_skills_especialista.md) | Encargo 11 (S2.7): skills de especialista | Seis skills cortos (uno por tecnologia) en .cline/skills con hechos verificados del repo. |
 | [docs/bitacora_cline/12_roles_skills_delegacion.md](docs/bitacora_cline/12_roles_skills_delegacion.md) | Encargo 12 (S2.8): roles, skills y delegacion | Nombres de rol aprobados, varias skills por rol, delegacion como camino normal y guarda de push. |
 | [docs/bitacora_cline/13_humo_delegacion.md](docs/bitacora_cline/13_humo_delegacion.md) | Encargo 13 (S2.9): indice y humo de delegacion | Indice de bitacoras y prueba de humo del camino de delegacion. |
+| [docs/bitacora_cline/145_mcp_evidencia_y_agy_path.md](docs/bitacora_cline/145_mcp_evidencia_y_agy_path.md) | Evidencia del despacho MCP y PATH de agy | El despacho sincrono (MCP) deja su evidencia en `logs/` como `--detach` y el resumen recupera `respuesta` y `ruta_cierre`; agy se resuelve igual en el script y en el despliegue, con PATH idempotente. |
 | [docs/bitacora_cline/14_renombre_ssot_preset.md](docs/bitacora_cline/14_renombre_ssot_preset.md) | Encargo 14 (S2.10): renombre SSOT y preset | Renombre de roles en el SSOT, fusion del auditor y paso al preset de modelos. |
 | [docs/bitacora_cline/15_aislamiento_hijo_gitignore_textos.md](docs/bitacora_cline/15_aislamiento_hijo_gitignore_textos.md) | Encargo 15 (S2.11): aislamiento del hijo | Directorio de trabajo explicito del hijo, .gitignore de radar_* y textos del sello. |
 | [docs/bitacora_cline/16_radar_etapa1_deepseek.md](docs/bitacora_cline/16_radar_etapa1_deepseek.md) | Encargo 16 (S2.12): etapa 1 a DeepSeek | La etapa 1 del radar pasa de Bionic a DeepSeek V4.1 Flash (OpenRouter), con tope compartido. |

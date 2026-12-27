@@ -357,6 +357,111 @@ def test_despachar_y_esperar_fallos_excepciones_y_validacion(monkeypatch):
     assert "profundidad excedida" in json.loads(r_exc["content"][0]["text"])["motivo_fallo"]
 
 
+class _PopenEscribe:
+    """Hijo simulado: escribe su salida en el handle recibido y termina (sin cline-cli real)."""
+
+    def __init__(self, rc: int = 0, pid: int = 4242):
+        self.pid = pid
+        self.returncode = None
+        self._rc = rc
+
+    def wait(self, timeout=None):
+        self.returncode = self._rc
+        return self._rc
+
+    def poll(self):
+        return self._rc
+
+
+def _popen_que_escribe(jsonl: bytes, rc: int = 0):
+    def popen(cmd, **kwargs):
+        handle = kwargs.get("stdout")
+        if handle is not None and jsonl:
+            handle.write(jsonl)
+            handle.flush()
+        return _PopenEscribe(rc=rc)
+
+    return popen
+
+
+def _jsonl_hijo(texto: str, modelo: str = "@preset/ejecutor-cohere-fp8") -> bytes:
+    """Salida JSONL de un hijo `cline-cli`: `done` + `run_result` con modelo verificable."""
+    done = {"type": "agent_event", "event": {"type": "done", "reason": "completed", "text": texto}}
+    run_result = {
+        "type": "run_result",
+        "finishReason": "completed",
+        "text": texto,
+        "model": {"id": modelo, "provider": "openrouter"},
+        "usage": {"inputTokens": 10, "outputTokens": 5, "totalCost": 0.0},
+    }
+    return (json.dumps(done) + "\n" + json.dumps(run_result) + "\n").encode("utf-8")
+
+
+def _aislar_despacho(tmp_path, monkeypatch) -> None:
+    """Ledger, logs de delegacion y procedencia en `tmp_path`: nada toca `logs/` real."""
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "GRACIA_CIERRE_VENTANA", 0.05)
+
+
+def test_extraer_texto_stdout_entiende_eventos_de_contenido_de_agy():
+    """agy no emite `run_result`/`done`: el dictamen llega en `content_*` (`accumulated`)."""
+    lineas = [
+        {"type": "agent_event", "event": {"type": "content_start", "contentType": "reasoning", "accumulated": "pienso"}},
+        {"type": "agent_event", "event": {"type": "content_start", "contentType": "text", "accumulated": "primer trozo", "agentId": "a1"}},
+        {"type": "agent_event", "event": {"type": "content_end", "contentType": "text", "accumulated": "dictamen final del hijo", "agentId": "a1"}},
+        {"type": "agent_event", "event": {"type": "usage", "outputTokens": 3059}},
+    ]
+    salida = "\n".join(json.dumps(linea) for linea in lineas)
+    assert mcp_despacho._extraer_texto_stdout(salida) == "dictamen final del hijo"
+
+
+def test_despacho_sincrono_deja_evidencia_en_logs_y_respuesta(tmp_path, monkeypatch):
+    """(a) el camino sincrono escribe en `logs/`; (b) el resumen trae respuesta y ruta_cierre."""
+    _aislar_despacho(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner.subprocess, "Popen", _popen_que_escribe(_jsonl_hijo("dictamen final del hijo")))
+
+    res = _llamar_tool(
+        "despachar_y_esperar",
+        {"task": "revisa el diff", "agent": "programador", "politica": "openrouter"},
+    )["result"]
+    resumen = json.loads(res["content"][0]["text"])
+
+    tag = resumen["clave"][:12]
+    out = tmp_path / f"deleg_{tag}.out.json"
+    cierre = tmp_path / f"deleg_{tag}.cierre.json"
+    meta = tmp_path / f"deleg_{tag}.meta.json"
+    # (a) evidencia auditable en el directorio de logs, con el mismo nombre que --detach
+    assert out.is_file(), sorted(p.name for p in tmp_path.iterdir())
+    assert cierre.is_file(), sorted(p.name for p in tmp_path.iterdir())
+    assert meta.is_file()
+    assert "dictamen final del hijo" in out.read_text(encoding="utf-8")
+    # (b) el resumen de la tool no pierde ni la respuesta ni la ruta del cierre
+    assert resumen["respuesta"] and "dictamen final del hijo" in resumen["respuesta"]
+    assert resumen["ruta_cierre"] and Path(resumen["ruta_cierre"]).is_file()
+
+
+def test_resumen_conserva_respuesta_y_cierre_cuando_no_completa(tmp_path, monkeypatch):
+    """Aunque `completado` sea false, si el hijo cerro se devuelven `respuesta` y `ruta_cierre`."""
+    _aislar_despacho(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        runner.subprocess, "Popen", _popen_que_escribe(_jsonl_hijo("analisis parcial del hijo"), rc=1)
+    )
+
+    res = _llamar_tool(
+        "despachar_y_esperar",
+        {"task": "revisa el diff", "agent": "programador", "politica": "openrouter"},
+    )["result"]
+    resumen = json.loads(res["content"][0]["text"])
+
+    assert resumen["completado"] is False
+    assert resumen["respuesta"] and "analisis parcial del hijo" in resumen["respuesta"]
+    assert resumen["ruta_cierre"] and Path(resumen["ruta_cierre"]).is_file()
+
+
 def test_instalar_cline_nuevo_merge_backup_e_invalido(tmp_path, capsys):
     # 1) Archivo nuevo (crea carpetas)
     destino_nuevo = tmp_path / "sub" / "cline_mcp_settings.json"

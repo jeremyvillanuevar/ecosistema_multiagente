@@ -223,6 +223,27 @@ vivos)**. Evidencia de la ronda: `docs/investigacion/API_FAMILYSEARCH_EVALUACION
 | FS-10 | `INDICE.md` no lista los 4 documentos nuevos (`docs/investigacion/API_FAMILYSEARCH_EVALUACION.md`, `docs/memoria/adr-010_…md`, `docs/bitacora_cline/45_…md`): `gen_indice_docs` solo ve archivos en `git ls-files`. Regenerar tras el `git add` (COR-009) | **abierto** (compuerta `gen_indice_docs --check` rc 0 hoy, 102 documentos, sin los untracked) | `AGENTS.md` §3 · `docs/memoria/decisiones.md` (COR-009) |
 
 
+
+### Sesión 27-dic-2026 · MCP de despacho, evidencia y PATH de `agy`
+
+Hecho y verificado en esta sesión (no repetir): `docs/bitacora_cline/48_despliegue_ambiente.md`,
+`49_runbook_despliegue_mcp.md` y `145_mcp_evidencia_y_agy_path.md` — servidor MCP
+`ecosistema-despacho` registrado en Cline, `autoApprove` con `despachar_y_esperar`, bootstrap
+`src/core/despliegue_ambiente.py` (`--check`/`--aplicar`/`--json`), índice de bitácoras generado
+(`gen_indice_bitacora.py` + `--check` en la compuerta de push), fix de la cascada de bolsas al vencer
+la espera y fix de la evidencia/respuesta del despacho por MCP.
+
+#### Pendientes abiertos de esta sesión
+
+| ID | Qué | Estado | Evidencia / hallazgo |
+| :--- | :--- | :--- | :--- |
+| MCP-ASYNC | El servidor MCP solo es sincrónico: `despachar_y_esperar` bloquea la conversación hasta que el hijo cierra o vence `timeout_s` (dos llamadas reales: 1527 s y 162 s). Falta `despachar_async` + `estado_despacho` (equivalente a `--detach` + `--monitor --estado`) para no esperar dentro del turno | **abierto** | `src/core/mcp_despacho.py` (`_TOOLS_SCHEMA`) · riesgos a resolver antes: lock de un solo `cline-cli` (`lock_workspace.py`), idempotencia (`ledger.py`) e hijo huérfano si el cliente cierra |
+| RUNBOOK-AGY-PATH | La sección de despliegue en ambiente nuevo de `docs/runbooks/RUNBOOK_USUARIO.md` no incluye los dos pasos nuevos del bootstrap (`agy_exe`, `agy_en_path`), ni la nota de que estar en el PATH **no** habilita `command` en headless, ni cómo revertir el cambio de PATH | **abierto** (el despacho al `documentador` quedó sin evidencia por el incidente CONCURRENCIA-2701 y no escribió) | Implementado y verde en `src/core/despliegue_ambiente.py` y `scripts/revisar_con_agy.ps1`; falta solo la documentación |
+| DICTAMEN-INDICE-BITACORA | Falta el dictamen de arquitectura: ¿`docs/bitacora_cline/INDICE.md` debe existir si el índice raíz ya lista las bitácoras (104 documentos, incluidas las de `tipo: bitacora`)? ¿Unificar `gen_indice_docs` y `gen_indice_bitacora`? ¿Añadir el `--check` a `.github/workflows/ci.yml` (y quién es el dueño de `.github/**`, que no está en la matriz)? | **abierto** (el dictamen se perdió: el servidor MCP devolvía `respuesta: null` y borraba el temporal; ya corregido en 145) | `src/core/gen_indice_bitacora.py` + `scripts/push_semana2.ps1` (ya integrado) · el índice de bitácoras era **manual** y llevaba sin actualizarse desde el commit 38c (25-dic) |
+| FLAKY-LATENCIA-HOOK | `src/core/test_barrera_comandos.py::test_latencia_hook_rapido` falla de forma **intermitente** (501–555 ms contra un umbral de 500 ms) y tumba el `pytest -q` de la compuerta de push. No es regresión: aislado pasa, y `barrera_comandos.py` no se tocó | **abierto** | Medido 27-dic-2026 (máquina con `cline-app`, `cline-cli` ×2 y el servidor MCP): 3 corridas aisladas, 1 fallo. Decisión pendiente: subir el umbral (~800 ms) con justificación o marcarlo condicional |
+| CONCURRENCIA-2701 | El 27-dic 12:34–12:36 aparecieron despachos **no lanzados** por la sesión raíz (`deleg_cf8de9bde2da` = `arquitecto-ecosistema`, 6,4 MB; `deleg_a07fb113d0e2` = `admin-genealogia`) y desapareció la evidencia de `deleg_a4859ad8b96b` (quedó solo `.monitor.json`, sin `.out.json`/`.err.txt`/`.meta.json`), con el lock liberado. Violación de la regla de un solo `cline-cli` por workspace | **abierto** | `logs/delegacion_idempotencia.jsonl` (claves `cf8de9bd…`, `a07fb113…`) · `logs/deleg_cf8de9bde2da.out.json` · efecto colateral: `src/systems/skillopt/test_skillopt.py` dio `ERROR` en la suite completa y **15/15 passed** aislado (contaminación, no defecto) |
+| AGY-HEADLESS-COMMAND | `agy` **sí está instalado** (v1.6.4, `%LOCALAPPDATA%\agy\bin\agy.exe`) y ya se resuelve por ruta, pero en headless **no puede ejecutar comandos**: `--mode auto` degrada en este Windows (falta la API de sandbox de Win11 24H2) y el modo por defecto auto-deniega `command`. Las allow-rules son literales (`command(echo)` no cubre `echo HOLA`) y solo `command(*)` funcionaría, lo que equivale a `--dangerously-skip-permissions` (prohibido) | **abierto** (decisión de Jeremy: aceptar que los roles que usan shell nunca corran en `agy`, o revisar la política) | COR-012 en `docs/memoria/decisiones.md` · `src/core/config_bolsas_motores.json` · stderr literal en `logs/deleg_a25972754b63.err.txt` |
+
 | Ítem | Evidencia |
 | :--- | :--- |
 | Esperas baratas: `--monitor --compacto` (una línea JSON con estado, completado, iteraciones, costo, segundos, cierre y procedencia) | `src/core/delegacion.py`, `src/core/test_delegacion.py`, `docs/bitacora_cline/29_esperas_baratas_y_push_desacoplado.md` |
