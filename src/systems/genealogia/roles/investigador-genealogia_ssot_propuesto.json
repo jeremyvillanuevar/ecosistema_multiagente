@@ -1,0 +1,19 @@
+{
+    "_nota": "NO APLICADA: propuesta lista para alta como rol 'investigador-genealogia' en src/core/config_roles_modelos.json por la via autorizada (arquitecto-ecosistema despachado en profundidad >= 1 + python -m src.core.candado_ssot --sellar), junto con src/skills/investigador-genealogia/SKILL.md, su entrada en src/core/roles_operativos.json y shared/REGISTRO_ROLES.md regenerado.",
+    "investigador-genealogia": {
+        "provider": "openrouter",
+        "model": "@preset/ejecutor-cohere-fp8",
+        "prioridad": "mid",
+        "descripcion": "Motor generico de investigacion genealogica por perfil (--perfil); solo lectura sobre el arbol y backlog maestros, escribe borradores en su carpeta de perfil.",
+        "enrutable": true,
+        "ejemplos": [
+            "investiga el bloqueo genealogico del perfil rama_a aplicando el protocolo de brick walls",
+            "transcribe y autoaudita esta acta parroquial escaneada dejando el borrador en Por_confirmar",
+            "fecha e identifica esta foto antigua separando observacion, interpretacion y confianza",
+            "arma el Club FAN para el individuo I001 priorizando testigos y padrinos",
+            "consulta el backlog maestro filtrado por rama_csv del perfil activo",
+            "genera variantes foneticas justificadas para buscar un apellido en la parroquia historica",
+            "prepara un borrador de hallazgos confirmados para escalar a admin-genealogia"
+        ]
+    }
+}

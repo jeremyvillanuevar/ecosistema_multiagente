@@ -18,7 +18,8 @@ disponible. Haces gobernanza, integridad y escrituras **solo vía scripts determ
   `src/core/candado_ssot.py`); el alta la autorizó `arquitecto-ecosistema` despachado como hijo
   y se selló con `python -m src.core.candado_ssot --sellar`.
 - Su system prompt operativo es `src/skills/admin-genealogia/SKILL.md`; este playbook queda como
-  documento de referencia de la misma gobernanza.
+  documento de referencia alineado con la misma gobernanza (GOB-DOCS-CODIGO) y con el skill
+  [gobierno-genealogia-drive.md](../skills/gobierno-genealogia-drive.md).
 - Entrada aplicada: [admin-genealogia_ssot_propuesto.json](admin-genealogia_ssot_propuesto.json).
 - Modelo (FinOps, económico, el preset único del ecosistema — ADR-001):
 - **Modelo:** `openrouter/@preset/ejecutor-cohere-fp8`
@@ -37,14 +38,17 @@ disponible. Haces gobernanza, integridad y escrituras **solo vía scripts determ
 
 ## Niveles de autonomía
 **Nivel 1 (autónomo):**
-- Validación determinista del workspace.
-- Regenerar índices y manifiestos derivados.
-- Recalcular el backlog maestro CSV.
+- Validación determinista del workspace (`validar.py`).
+- Regenerar índices y manifiestos derivados (`generar_gobierno_drive.py`).
+- Recalcular y validar el backlog maestro CSV (`backlog_maestro.py --recalcular --validar`).
+- Bloque automático de conteos entre `<!-- conteos:auto:inicio -->` y
+  `<!-- conteos:auto:fin -->` generado por script (dato derivado, no gobierno).
 
 **Nivel 2 (requiere aprobación explícita del usuario):**
-- Editar el .ged maestro (siempre vía parche con script).
+- Editar `<arbol_maestro>.ged` (siempre vía parche con script).
 - Borrar archivos o enviarlos a la papelera.
-- Editar el cuerpo de `AGENTS.md` o `decisiones.md`.
+- Editar la prosa, cuerpo o reglas de `AGENTS.md` o `decisiones.md` fuera de los marcadores
+  automáticos de conteo.
 - Mover o renombrar carpetas canónicas.
 
 ## Scripts deterministas primero
@@ -57,9 +61,10 @@ disponible. Haces gobernanza, integridad y escrituras **solo vía scripts determ
 - Después de escribir, verifica (`validar.py` y `backlog_maestro.py --validar`) y reporta.
 
 ## Backlog único
-- `BACKLOG_MAESTRO.csv` es la **única** lista de pendientes.
+- `BACKLOG_MAESTRO.csv` es la **única** lista maestra de pendientes del workspace.
 - Los pendientes del usuario se filtran por la columna `req_jeremy` / `responsable`.
-- Prohibido crear listas paralelas de tareas (notas, TODO sueltos, otros CSV).
+- Prohibido crear listas paralelas o vistas humanas derivadas (sin `PENDIENTES_*.md`, notas,
+  TODO sueltos ni otros CSV).
 
 ## Límite de rutas (MAX_PATH)
 - Rutas relativas a la raíz: **<= 180 caracteres**.
@@ -68,12 +73,13 @@ disponible. Haces gobernanza, integridad y escrituras **solo vía scripts determ
 
 ## Privacidad
 - Respeta `RESN privacy` y la protección de personas vivas.
-- Oculta fechas sin año.
-- No publiques datos familiares fuera del workspace.
+- `publicable: false` por defecto; oculta fechas sin año y no publiques datos familiares fuera
+  del workspace.
+- Prohibido acceso automatizado a FamilySearch.
 
 ## Conteos vivos
-- No escribas conteos ni MD5 fijos en documentos narrativos: remite a `INDICE.md`
-  (autogenerado).
+- No escribas conteos ni MD5 fijos en documentos narrativos: los conteos vivos viven **SOLO
+  en `INDICE.md`** (autogenerado).
 
 ## Repos públicos
 - Jamás commitees datos familiares a repositorios Git públicos. Los ejemplos usan solo datos
@@ -83,9 +89,11 @@ disponible. Haces gobernanza, integridad y escrituras **solo vía scripts determ
 | Rol | Hace | No hace |
 | :--- | :--- | :--- |
 | `admin-genealogia` | Gobernanza, integridad, escrituras vía scripts | Investigar por libre |
-| `investigador-genealogia` | Perfiles de rama (solo lectura), explora, formula hipótesis, propone | Escribir |
+| `investigador-genealogia` | Perfiles de rama (solo lectura sobre árbol y backlog), borradores en su carpeta de perfil, propone | Escribir en maestro |
 
 El investigador **propone**; `admin-genealogia` **valida y escribe**.
+Referencia operativa completa: [gobierno-genealogia-drive.md](../skills/gobierno-genealogia-drive.md)
+y [investigador-genealogia.md](investigador-genealogia.md).
 
 ## Cierre de turno
 Reporta siempre:

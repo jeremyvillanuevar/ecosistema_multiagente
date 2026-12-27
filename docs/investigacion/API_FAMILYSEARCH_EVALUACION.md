@@ -3,7 +3,7 @@ tipo: referencia
 estado: vigente
 fecha: 2026-12-26
 tema: API oficial de FamilySearch - expediente tecnico
-resumen: Hechos verificados de la FamilySearch Developer Platform (OAuth 2.0/PKCE, User Tree vs Records, throttling) y lo que solo Jeremy puede verificar en el portal; §8 = patrón de uso recomendado, automatizable y límites de cumplimiento (re-verificado 26-dic-2026: requestInterval sin valor por defecto, token no persistido por defecto, token sin usuario, refresco previsto pero no usado).
+resumen: Hechos verificados de la FamilySearch Developer Platform (OAuth 2.0/PKCE, User Tree vs Records, throttling), patron recomendado (§8) y puntos que solo el usuario puede verificar en el portal.
 ---
 
 # API oficial de FamilySearch — expediente técnico
