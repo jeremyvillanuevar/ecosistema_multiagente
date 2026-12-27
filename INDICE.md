@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 102 documentos con ficha, 32 excluidos de la ficha.
+Total: 104 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -143,6 +143,8 @@ Total: 102 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/31_bloque_e2_registro_modelos.md](docs/bitacora_cline/31_bloque_e2_registro_modelos.md) | "E2: el SSOT es el unico registro de modelos" | "S2.26 (encargos 31b y 31c): fuera _prioridades y config_modelos.json; el guardrail deriva los tiers del SSOT (_tiers) y la paridad de allowlist/precios queda como candado." |
 | [docs/bitacora_cline/32_compacto_respuesta_y_banco.md](docs/bitacora_cline/32_compacto_respuesta_y_banco.md) | "S2.27: texto final en el monitor compacto y banco ampliado" | "Encargo 32 (S2.27): el monitor compacto devuelve `respuesta` (texto final del hijo, truncado y redactado) cuando el hijo ya cerró, y el banco suma R24-R28 + T09-T10 con los candados en 28/28." |
 | [docs/bitacora_cline/47_skills_500_runbook.md](docs/bitacora_cline/47_skills_500_runbook.md) | Revisión de los 8 SKILL.md, sello y límite de 500 líneas | Dictamen rol por rol de los 8 SKILL.md con correcciones aplicadas y selladas, reparto de autoridad SkillOpt/Jeremy, ubicación del runbook de usuario y arreglo del límite de 500 líneas del despacho. |
+| [docs/bitacora_cline/48_despliegue_ambiente.md](docs/bitacora_cline/48_despliegue_ambiente.md) | Bootstrap de ambiente nuevo y autoApprove del MCP | Se añade `src/core/despliegue_ambiente.py` (check/aplicar idempotente del intérprete y de la entrada MCP `ecosistema-despacho`) y `autoApprove` con `despachar_y_esperar`; pruebas en tmp_path. |
+| [docs/bitacora_cline/49_runbook_despliegue_mcp.md](docs/bitacora_cline/49_runbook_despliegue_mcp.md) | Runbook del usuario: despliegue y despacho por MCP | Se añade la sección de despliegue en un ambiente nuevo (nueve pasos y fail-closed) y se deja la tool MCP como vía preferida de despacho, con la CLI como respaldo. |
 
 ### auditoria
 
