@@ -28,7 +28,7 @@
         }
     },
     "_enrutamiento_comentario": "SSOT del ENRUTAMIENTO DINAMICO intencion->rol (src/core/enrutador.py). Cada rol enrutable declara su 'descripcion' + 'ejemplos' (frases naturales de INTENCION, no palabras clave): el enrutador las vectoriza (TF-IDF) y asigna la consulta al rol mas parecido POR SIGNIFICADO. Para sumar un rol o ampliar cobertura se agregan FRASES de ejemplo aqui; jamas una tabla palabra->agente. 'enrutable': false excluye al rol (despachador es el propio orquestador). Fail-closed: sin senal suficiente => rol_fallback (nunca responde el orquestador). 'solo_lectura': true declara un rol que NO escribe (p.ej. consulta-genealogia) y 'dominio' agrupa los roles que compiten por los mismos datos: si el top-1 cae en un rol de solo lectura y otro rol ESCRIBIDOR DEL MISMO DOMINIO queda por encima del umbral, el enrutador NO despacha: pide validacion y propone el rol capaz (26-dic-2026, despacho 2b60d2dd). Candado: src/core/test_enrutador.py.",
-    "_fronteras_comentario": "MATRIZ DE COMPETENCIAS rol x puede/no puede ESCRIBIR (26-dic-2026). Es la UNICA fuente de verdad de las fronteras: `shared/REGISTRO_ROLES.md` la RENDERIZA (python -m src.core.gen_registro_roles) y cada SKILL.md declara solo su propia frontera apuntando aqui; no se duplica la tabla. Campos por rol: 'dominio' (agrupa roles que compiten por los mismos datos), 'solo_lectura' (no escribe en su dominio), 'escribe_en' (globs permitidos) y 'no_escribe_en' (globs PROHIBIDOS: la prohibicion explicita gana siempre). Semantica de los globs: fnmatch sobre cualquier sufijo de la ruta normalizada con '/', asi `herramientas_datos/**` vale para una ruta absoluta de cualquier unidad. Consumo: `src/core/fronteras_roles.py` (unica implementacion) lo usan el ENRUTADOR (no despacha una orden de ESCRITURA a un rol que no escribe esa ruta: pide validacion y propone el rol capaz) y `barrera_comandos` (hook PreToolUse: BLOQUEA la edicion y nombra el rol correcto; el rol del proceso llega en `ECOSISTEMA_ROL_ACTUAL`, que inyecta `cortacircuito.entorno_hijo`). Limites inmutables: `shared/db/**` no lo escribe nadie; el SSOT y su sello solo los escribe `arquitecto-ecosistema`. Candado: src/core/test_fronteras_roles.py.",
+    "_fronteras_comentario": "MATRIZ DE COMPETENCIAS rol x puede/no puede ESCRIBIR (26-dic-2026). Es la UNICA fuente de verdad de las fronteras: `shared/REGISTRO_ROLES.md` la RENDERIZA (python -m src.core.gen_registro_roles) y cada SKILL.md declara solo su propia frontera apuntando aqui; no se duplica la tabla. Campos por rol: 'dominio' (agrupa roles que compiten por los mismos datos), 'solo_lectura' (no escribe en su dominio), 'escribe_en' (globs permitidos), 'no_escribe_en' (globs PROHIBIDOS: la prohibicion explicita gana siempre) y 'nivel_2_en' (subconjunto de 'escribe_en' cuya escritura exige aprobacion explicita de Jeremy en el encargo: normas, datos maestros y el SSOT; una lista vacia significa que todo lo suyo es Nivel 1). ADR-011 (26-dic-2026): el nivel es DATO del SSOT, no prosa de un SKILL.md, y los conteos derivados del .ged son Nivel 1 generado por script. Semantica de los globs: fnmatch sobre cualquier sufijo de la ruta normalizada con '/', asi `herramientas_datos/**` vale para una ruta absoluta de cualquier unidad. Consumo: `src/core/fronteras_roles.py` (unica implementacion) lo usan el ENRUTADOR (no despacha una orden de ESCRITURA a un rol que no escribe esa ruta: pide validacion y propone el rol capaz) y `barrera_comandos` (hook PreToolUse: BLOQUEA la edicion y nombra el rol correcto; el rol del proceso llega en `ECOSISTEMA_ROL_ACTUAL`, que inyecta `cortacircuito.entorno_hijo`). Limites inmutables: `shared/db/**` no lo escribe nadie; el SSOT y su sello solo los escribe `arquitecto-ecosistema`. Candado: src/core/test_fronteras_roles.py.",
     "_enrutamiento": {
         "umbral_confianza": 0.12,
         "ratio_margen": 1.15,
@@ -56,7 +56,8 @@
                 "*.ged",
                 "docs/memoria/**",
                 "shared/db/**"
-            ]
+            ],
+            "nivel_2_en": []
         },
         "arquitecto-ecosistema": {
             "provider": "openrouter",
@@ -71,6 +72,7 @@
                 ".cline/rules/**",
                 "AGENTS.md",
                 "src/skills/*/SKILL.md",
+                "src/skills/*/GUARDRAILS.md",
                 "shared/ontologia_ecosistema.md",
                 "shared/REGISTRO_ROLES.md",
                 "docs/memoria/**",
@@ -84,6 +86,18 @@
                 "src/systems/**",
                 "scripts/**",
                 "shared/db/**"
+            ],
+            "nivel_2_en": [
+                "src/core/config_roles_modelos.json",
+                "src/core/ssot_gobernanza.json",
+                ".clinerules",
+                ".cline/rules/**",
+                "AGENTS.md",
+                "src/skills/*/SKILL.md",
+                "src/skills/*/GUARDRAILS.md",
+                "shared/ontologia_ecosistema.md",
+                "docs/memoria/decisiones.md",
+                "docs/memoria/preferencias_globales.md"
             ],
             "ejemplos": [
                 "revisa la arquitectura del ecosistema y propón mejoras de diseño",
@@ -136,6 +150,7 @@
                 "BACKLOG_MAESTRO.csv",
                 "shared/db/**"
             ],
+            "nivel_2_en": [],
             "ejemplos": [
                 "escribe una función en Python con sus pruebas pytest",
                 "corrige este bug: el traceback dice que falla una excepción",
@@ -173,6 +188,9 @@
                 "*.ged",
                 "shared/db/**"
             ],
+            "nivel_2_en": [
+                "shared/PROTOCOLOS_OPERATIVOS.md"
+            ],
             "ejemplos": [
                 "redacta y actualiza la documentación y el README del proyecto",
                 "resume y organiza estas notas en un documento de conocimiento",
@@ -202,6 +220,7 @@
                 "docs/memoria/**",
                 "shared/db/**"
             ],
+            "nivel_2_en": [],
             "ejemplos": [
                 "investiga y evalúa un nuevo framework de agentes de inteligencia artificial",
                 "investigar herramientas de IA",
@@ -235,6 +254,7 @@
                 "docs/memoria/**",
                 "shared/db/**"
             ],
+            "nivel_2_en": [],
             "ejemplos": [
                 "monitorea el consumo y los costos FinOps de los modelos",
                 "ejecuta el QA transversal y reporta si el resultado se aprueba",
@@ -265,6 +285,7 @@
                 "docs/**",
                 "shared/db/**"
             ],
+            "nivel_2_en": [],
             "ejemplos": [
                 "quiénes fueron los padres y abuelos de una persona de la familia Villanueva Rivera",
                 "busca la fecha de nacimiento, matrimonio o defunción de un antepasado",
@@ -304,6 +325,10 @@
                 "src/**",
                 "docs/memoria/**",
                 "shared/db/**"
+            ],
+            "nivel_2_en": [
+                "*.ged",
+                "*.gedcom"
             ],
             "ejemplos": [
                 "valida la integridad del archivo GEDCOM maestro con los scripts deterministas",

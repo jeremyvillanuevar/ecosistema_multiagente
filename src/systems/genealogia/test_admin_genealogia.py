@@ -1,9 +1,8 @@
 """Pruebas del rol `admin-genealogia` (playbook + propuesta de alta en el SSOT).
 
-El rol aun NO esta registrado en el SSOT sellado (src/core/config_roles_modelos.json).
-Estas pruebas fijan:
+El rol YA esta registrado en el SSOT sellado (src/core/config_roles_modelos.json). Estas pruebas fijan:
     - el contenido minimo del playbook y su ficha YAML (gen_indice_docs);
-    - que el SSOT sigue sellado y que el alta futura sea coherente (SKILL.md);
+    - que el SSOT sigue sellado y que la entrada registrada sea coherente (SKILL.md + playbook);
     - que la propuesta JSON es valida y su modelo esta en la allowlist LLM;
     - que los archivos nuevos del rol no contienen datos familiares ni rutas personales.
 """
@@ -124,7 +123,7 @@ def test_propuesta_es_valida():
         assert fragmento in nota
     entrada = datos[_ROL]
     assert entrada["provider"] == "openrouter"
-    assert entrada["model"] == "deepseek/deepseek-v4.1-flash"
+    assert entrada["model"] == "@preset/ejecutor-cohere-fp8"
     assert entrada["prioridad"] == "mid"
     assert entrada["enrutable"] is True
     assert entrada["descripcion"].strip()

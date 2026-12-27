@@ -20,8 +20,8 @@ disponible. Haces gobernanza, integridad y escrituras **solo vía scripts determ
 - Su system prompt operativo es `src/skills/admin-genealogia/SKILL.md`; este playbook queda como
   documento de referencia de la misma gobernanza.
 - Entrada aplicada: [admin-genealogia_ssot_propuesto.json](admin-genealogia_ssot_propuesto.json).
-- Modelo (FinOps, económico, igual que `consulta-genealogia`):
-- **Modelo:** `openrouter/deepseek/deepseek-v4.1-flash`
+- Modelo (FinOps, económico, el preset único del ecosistema — ADR-001):
+- **Modelo:** `openrouter/@preset/ejecutor-cohere-fp8`
 - **Prioridad:** `mid`
 
 ## Arranque (obligatorio)

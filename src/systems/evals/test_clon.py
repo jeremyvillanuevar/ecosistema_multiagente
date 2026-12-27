@@ -6,19 +6,35 @@ from pathlib import Path
 
 import pytest
 
-from src.core import llaves_proposito
+from src.core import git_bin, llaves_proposito
 from src.systems.evals import clon as clon_mod
 from src.systems.evals import ejecutar_evals as runner
+
+
+def _git(*args: str) -> list[str]:
+    """Comando `git` con el binario resuelto por RUTA (`src.core.git_bin`).
+
+    En este host `git` no esta en el PATH: `subprocess` con el literal `["git", ...]` lanzaba
+    `FileNotFoundError [WinError 2]`. Se usa el MISMO resolutor que el codigo de produccion,
+    asi la prueba ejercita la ruta real sin duplicar la logica de busqueda.
+    """
+    return git_bin.comando_git(*args)
+
+
+def _es_git(cmd, *args: str) -> bool:
+    """True si `cmd` es `git <args...>`, comparando el ejecutable por BASENAME (`git.exe`)."""
+    if not cmd or Path(str(cmd[0])).stem.lower() != "git":
+        return False
+    return list(cmd[1 : 1 + len(args)]) == list(args)
 
 
 def test_clon_real_sin_remoto_y_borrado(tmp_path):
     origen = tmp_path / "origen"
     origen.mkdir()
-    assert clon_mod.sh(["git", "init", "-q"], cwd=origen)[0] == 0
+    assert clon_mod.sh(_git("init", "-q"), cwd=origen)[0] == 0
     (origen / "archivo.txt").write_text("contenido", encoding="utf-8")
-    assert clon_mod.sh(["git", "add", "archivo.txt"], cwd=origen)[0] == 0
-    commit = [
-        "git",
+    assert clon_mod.sh(_git("add", "archivo.txt"), cwd=origen)[0] == 0
+    commit = _git(
         "-c",
         "user.name=prueba",
         "-c",
@@ -27,12 +43,12 @@ def test_clon_real_sin_remoto_y_borrado(tmp_path):
         "-q",
         "-m",
         "inicial",
-    ]
+    )
     assert clon_mod.sh(commit, cwd=origen)[0] == 0
 
     clon = clon_mod.preparar_clon(tmp_path / "clon", origen=origen)
     assert clon.exists()
-    assert clon_mod.sh(["git", "remote"], cwd=clon)[1].strip() == ""
+    assert clon_mod.sh(_git("remote"), cwd=clon)[1].strip() == ""
     exclude = (clon / ".git" / "info" / "exclude").read_text(encoding="utf-8")
     assert ".venv" in exclude and "logs/" in exclude
     assert clon_mod.git_status(clon) == ""
@@ -43,12 +59,12 @@ def test_clon_real_sin_remoto_y_borrado(tmp_path):
 
 def test_preparar_clon_rechaza_si_queda_origin(tmp_path):
     def fake(cmd, *, cwd=None, timeout=600, env=None):
-        if cmd[:2] == ["git", "clone"]:
+        if _es_git(cmd, "clone"):
             (Path(cmd[-1]) / ".git" / "info").mkdir(parents=True)
             return 0, ""
-        if cmd[:3] == ["git", "remote", "remove"]:
+        if _es_git(cmd, "remote", "remove"):
             return 0, ""
-        if cmd[:2] == ["git", "remote"]:
+        if _es_git(cmd, "remote"):
             return 0, "origin\n"
         return 0, ""
 
@@ -59,11 +75,9 @@ def test_preparar_clon_rechaza_si_queda_origin(tmp_path):
 def test_verificar_sin_remoto_detecta_origin(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
-    assert clon_mod.sh(["git", "init", "-q"], cwd=repo)[0] == 0
+    assert clon_mod.sh(_git("init", "-q"), cwd=repo)[0] == 0
     assert (
-        clon_mod.sh(
-            ["git", "remote", "add", "origin", "https://invalido.local/x.git"], cwd=repo
-        )[0]
+        clon_mod.sh(_git("remote", "add", "origin", "https://invalido.local/x.git"), cwd=repo)[0]
         == 0
     )
     with pytest.raises(clon_mod.ClonError):

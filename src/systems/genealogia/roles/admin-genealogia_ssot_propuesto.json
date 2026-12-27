@@ -2,7 +2,7 @@
     "_nota": "NO APLICADA POR EDICION DIRECTA (via prohibida): esta entrada YA SE APLICO como rol 'admin-genealogia' de src/core/config_roles_modelos.json por la via autorizada (arquitecto-ecosistema despachado en profundidad >= 1 + python -m src.core.candado_ssot --sellar), junto con src/skills/admin-genealogia/SKILL.md, su entrada en src/core/roles_operativos.json, shared/REGISTRO_ROLES.md regenerado (src.core.gen_registro_roles) y las pruebas de roles actualizadas a 8. Cualquier edicion posterior del SSOT exige re-sellar por esa misma via.",
     "admin-genealogia": {
         "provider": "openrouter",
-        "model": "deepseek/deepseek-v4.1-flash",
+        "model": "@preset/ejecutor-cohere-fp8",
         "prioridad": "mid",
         "descripcion": "Administrador de respaldo y escritor único del workspace de genealogía (gobernanza e integridad vía scripts).",
         "enrutable": true,
