@@ -14,7 +14,7 @@ Rol: Especialista en Radar IA y Auditor de Calidad Transversal.
 - QA Transversal: Exigir salida real de `src/core/qa_verificador.py` (evidencia) antes de emitir `APROBADO`.
 - Monitoreo de consumos (FinOps).
 - Reportes técnicos.
-- **Auditoría Genealogía:** Verificar bloqueos G2 y escrituras en la zona de genealogía definida en `GENEALOGIA_ROOT` (`.env`) mediante `sys2_genealogia/guardrails_genealogia.py`.
+- **Auditoría Genealogía:** Verificar bloqueos G2 y escrituras en la zona de genealogía definida en `GENEALOGIA_ROOT` (`.env`) mediante `src/systems/genealogia/guardrails_genealogia.py`.
 
 
 ## PRE-FLIGHT CHECK (OBLIGATORIO)
@@ -41,6 +41,10 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
   `shared/RADAR_TECNOLOGICO.md`, `src/systems/radar/reportes/**` (artefactos del radar), `logs/**`.
 - **Prohibido:** `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `docs/memoria/**`,
   `shared/db/**`. Mido y reporto; no implemento ni inscribo datos.
+- **Nivel 2 (aprobación explícita de Jeremy en el encargo):** ninguno — todo lo que escribo es
+  Nivel 1 (`nivel_2_en: []` en el SSOT).
+- **Dueño de este `SKILL.md`:** `arquitecto-ecosistema` (Nivel 2: lo aprueba Jeremy y se sella con
+  `python -m src.core.skillopt_gobierno --sellar`; `docs/GOBIERNO_SKILLS.md`).
 - **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
   nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
 

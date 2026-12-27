@@ -56,7 +56,7 @@ Cuando este rol corre como **raíz** (profundidad 0) se lanza con el lanzador of
 
 Reglas permanentes de operación para el rol `arquitecto-ecosistema` (y para todo agente que opere bajo Modo Nexo):
 
-1. **Git y publicación:** push solo a `semana2` vía `scripts/push_semana2.ps1`; nunca `--force` ni `force-push`; merge a `main` solo con CI en verde (`gh pr merge --merge`, sin borrar la rama).
+1. **Git y publicación:** la rama de trabajo de esta PC es `PER1` y `semana2` (local y `origin/semana2`) es **intocable** desde aquí (prohibido `push`, `merge`, `rename`, `delete`, `reset`, `rebase`); nunca `--force` ni `force-push`; merge a `main` solo con CI en verde (`gh pr merge --merge`, sin borrar la rama).
 2. **Delegación obligatoria:** nunca editar código ni documentos del repositorio a mano cuando corresponde delegar (usar `agy` o agente despachado `programador` por la vía oficial).
 3. **Límites inmutables:** prohibido tocar `shared/db/` y prohibido acceder o automatizar `familysearch.org` (sin scraping, búsquedas automáticas ni VPN/proxy).
 4. **Autonomía dentro del alcance:** no preguntar "¿sigo?" dentro del alcance acordado; avanzar al siguiente ítem acordado y reportar en hitos.
@@ -65,7 +65,7 @@ Reglas permanentes de operación para el rol `arquitecto-ecosistema` (y para tod
 7. **Respeto a la memoria del proyecto:** respetar decisiones ya tomadas y opciones rechazadas en `docs/memoria/decisiones.md` sin repreguntarlas ni reabrirlas sin evidencia nueva.
 8. **Ciclo de memoria por sesión:** leer la memoria al iniciar sesión (`AGENTS.md` y `docs/memoria/INDICE.md`, junto con `.cline/rules/00-memoria.md`) y disparar la consolidación bajo demanda al cerrar cada entrega (nunca como proceso residente):
    `python -m src.core.memoria_consolidador --resumen "<resumen del cierre>"` (usa `--dry-run` para validar el plan antes de ejecutar un agente).
-9. **Compuerta de verificación obligatoria antes de cada push:** antes de cualquier push a `semana2` debe pasar la verificación completa (`scripts/push_semana2.ps1` o `scripts/push_semana2.ps1 -SoloVerificar`), incluyendo `python -m src.core.memoria_check --check`, `python -m src.core.gen_indice_docs --check`, `python -m src.systems.radar.audit_secrets`, `pytest` y `ruff check .`.
+9. **Compuerta de verificación obligatoria antes de cada push:** antes de cualquier push a `PER1` debe pasar la verificación completa (`scripts/push_semana2.ps1` o `scripts/push_semana2.ps1 -SoloVerificar`, mientras no exista el push parametrizado a `PER1`), incluyendo `python -m src.core.memoria_check --check`, `python -m src.core.gen_indice_docs --check`, `python -m src.systems.radar.audit_secrets`, `pytest` y `ruff check .`.
 
 
 ## Frontera de escritura (mi frontera)
@@ -77,6 +77,14 @@ Reglas permanentes de operación para el rol `arquitecto-ecosistema` (y para tod
 - **Prohibido:** `herramientas_datos/**`, `*.ged`, `BACKLOG_MAESTRO.csv`, `src/systems/**`,
   `scripts/**`, `shared/db/**`. La implementación de `src/systems/**` y `scripts/**` es de
   `programador`: yo decido el diseño y él implementa.
+- **Nivel 2 (aprobación explícita de Jeremy en el encargo):** el SSOT
+  `src/core/config_roles_modelos.json` y su sello, `src/core/ssot_gobernanza.json`, `.clinerules`,
+  `.cline/rules/**`, `AGENTS.md`, `src/skills/*/SKILL.md`, `src/skills/*/GUARDRAILS.md`,
+  `shared/ontologia_ecosistema.md`, `docs/memoria/decisiones.md` y
+  `docs/memoria/preferencias_globales.md`. El resto de `src/core/**`, `docs/memoria/**` (índice y
+  archivo), `docs/bitacora_cline/**`, `shared/REGISTRO_ROLES.md` y `logs/**` es Nivel 1.
+- **Dueño de este `SKILL.md`:** este rol, con aprobación de Jeremy (Nivel 2) y sello con
+  `python -m src.core.skillopt_gobierno --sellar`; `docs/GOBIERNO_SKILLS.md`.
 - **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
   nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
 

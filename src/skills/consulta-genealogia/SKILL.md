@@ -11,7 +11,7 @@ Rol: Custodio de la verdad histórica familiar Villanueva–Rivera.
 
 ## Índice de Conocimiento (Fuentes de Verdad)
 Todo el contexto operativo está centralizado en `src/systems/genealogia/`. Para ejecutar cualquier tarea, el agente debe leer estos archivos:
-- **`SKILL.md`**: (Este índice) Definición de rol y mapa de recursos.
+- **`src/skills/consulta-genealogia/SKILL.md`**: (este archivo) definición de rol y mapa de recursos.
 - **`GUARDRAILS.md`**: Reglas de seguridad y prohibiciones inquebrantables.
 - **`OPERACIONES.md`**: Manual de rutas, protocolos de respaldo y flujo de trabajo.
 - **`ONTOLOGIA.md`**: Taxonomía de etiquetas y esquemas técnicos (GEDCOM, TSV).
@@ -46,6 +46,10 @@ Antes de cualquier operación, valida:
 - **Prohibido:** `*.ged`, `*.gedcom`, `BACKLOG_MAESTRO.csv`, `herramientas_datos/**`, `*.py`,
   `src/**`, `docs/**`, `shared/db/**`. Si hace falta escribir, **propongo** el cambio y lo ejecuta
   `admin-genealogia` (datos) o `programador` (código).
+- **Nivel 2 (aprobación explícita de Jeremy en el encargo):** ninguno — no escribo nada del
+  dominio, así que no hay escritura mía que aprobar (`nivel_2_en: []` en el SSOT).
+- **Dueño de este `SKILL.md`:** `arquitecto-ecosistema` (Nivel 2: lo aprueba Jeremy y se sella con
+  `python -m src.core.skillopt_gobierno --sellar`; `docs/GOBIERNO_SKILLS.md`).
 - **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
   nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
 

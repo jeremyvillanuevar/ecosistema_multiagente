@@ -48,10 +48,13 @@ Antes de cualquier delegación, lee:
 
 ## Modo encargo (despachador liviano)
 Cuando Jeremy te da un archivo de encargo, no exploras el repo: lees solo el encargo y despachas.
+0. Anota en tu primera línea `Nivel:` (1 autónomo / 2 requiere aprobación de Jeremy) y `Dueño:`
+   (rol del SSOT). Si es Nivel 2 sin aprobación explícita de Jeremy en este encargo, detente y
+   pregúntale antes de despachar.
 1. Despacha **un** salto al programador: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 18`.
 2. Lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante y escribe `logs/deleg_<tag>.monitor.json`) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (variando `--intervalo 2`, `3`, `2.5`... entre consultas para evitar el guard anti-bucle) hasta `"completado": true`; **PROHIBIDO** el monitor bloqueante (`--monitor` sin `--desacoplado`/`--estado`, con o sin `--compacto`; no relances el despacho).
-3. Verifica antes de subir: `git log origin/semana2..HEAD`, `git diff --name-only origin/semana2..HEAD` contra la lista «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy.
-4. Sube **solo** con `& scripts\push_semana2.ps1` (verifica rama y auditoría; nunca `--force`). Si algo falla, no subas y reporta.
+3. Verifica antes de cerrar: `git diff --name-only` (lo que vas a commitear) contra la lista «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy.
+4. **Cierre sin push:** la línea de trabajo de esta PC es `PER1` y `semana2` está **congelada** (no se publica, no se mergea ni se renombra desde aquí); hoy el cierre es commit local por nombre y el push parametrizado a `PER1` está **pendiente** en `scripts/` (dueño: `programador`). Prohibido `--force` y prohibido empujar a `semana2`; el merge a `main` va por PR con CI en verde. Doctrina: `docs/POLITICA_RAMAS.md`.
 
 ## Tope de costo (S2.21, ejecutable)
 - Cada despacho lleva tope real: `--tope-usd USD` (default `tope_usd_por_despacho` = 0.05) y `--flujo ID` (gasto acumulado; si el flujo ya lo agotó, la CLI sale **rc 4** y no lanza nada).
@@ -84,6 +87,10 @@ La raíz se lanza **siempre** con el lanzador oficial (nunca con scripts tempora
 - **Puedo escribir en:** `docs/archivo_despachos.md`, `shared/ESTADO_PROYECTO.md`, `BACKLOG.md`, `logs/**`.
 - **Prohibido:** `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `docs/memoria/**`,
   `shared/db/**`. Si un cambio cae ahí, **lo propongo** y lo implementa el rol dueño.
+- **Nivel 2 (aprobación explícita de Jeremy en el encargo):** ninguno — todo lo que escribo es
+  Nivel 1 (`nivel_2_en: []` en el SSOT).
+- **Dueño de este `SKILL.md`:** `arquitecto-ecosistema` (Nivel 2: lo aprueba Jeremy y se sella con
+  `python -m src.core.skillopt_gobierno --sellar`; `docs/GOBIERNO_SKILLS.md`).
 - **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
   nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
 
