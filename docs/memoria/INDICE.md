@@ -31,6 +31,7 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Verificador unificado de salud bajo demanda y solo lectura (`src/core/salud.py`, `critico` solo gobernanza, evidencia de `logs/` como `degradado`; sin enganchar a CI hasta limpiar deuda histórica, ADR-006).
     - Procedencia de modelos separa evidencia `verificada` (`run_result`/`agent_event`) de `declarativa` (`origen=forzado`, tautológica) y `sin_evidencia` vía `gate_modelos.clasificar_evidencia` y `procedencia_reporte.py` (sin cablear `--check` a CI mientras existan 6 roles históricos sin verificación, ADR-007).
     - Resolución externa, opt-in y fail-closed de modelos vía OpenRouter (`src/core/procedencia_openrouter.py`, separando `configurado` de `servido`; `@preset/ejecutor-cohere-fp8` resuelve a `deepseek/deepseek-v4.1-flash-1017`, solo `Cohere`, `fp8`; sin red en `salud.py` y sin escribir al ledger hasta añadir `origen` en `gate_modelos`, ADR-008).
+    - **[Propuesto, no vigente] API oficial de FamilySearch acotada al *User Tree*** (ADR-010): borrador con C1–C10 mapeadas, 13 artefactos con rol dueño y 8 pasos en [adr-010_propuesto_habilitacion_api_familysearch.md](adr-010_propuesto_habilitacion_api_familysearch.md); pendiente de la decisión de Jeremy y de que él lea el ToU.
   - `[RECHAZADA]` — Opciones descartadas (no reproponer sin evidencia nueva):
     - `deepseek-v4.1-flash` y `claude-haiku-5.5` como reemplazo F3 de roles.
     - Restaurar `ejecutor_bionic.py` o revivir `asistente-escritorio`.

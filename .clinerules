@@ -107,5 +107,11 @@ Los ids viejos de la flota anterior siguen aceptándose como alias legados.
 5. **Reintento sin fallback:** si un despacho falla para un rol ya conocido, reintentar con `--agent <rol>` usando el mismo texto (o esperando liberación automática de idempotencia); **prohibido** reformular la consulta con `--auto` para esquivar idempotencia, porque diluye la señal semántica y cae a fallback.
 6. **Fechas visibles siempre en `America/Lima (UTC-5)`:** toda fecha escrita en reportes, radar, bitácoras o respuestas a Jeremy debe usar hora local de Lima (UTC-5), nunca UTC.
 7. **Ruta real de ledgers en `logs/`:** el ledger de idempotencia es `logs/delegacion_idempotencia.jsonl` (alertas: `logs/alertas_despachos.jsonl`, procedencia: `logs/model_provenance.jsonl`). `logs/ledger_despachos.jsonl` **NO existe**.
+8. **Declarar nivel y dueño en cada encargo (y no cerrar con documentación desfasada):** todo
+   encargo, escrito o despachado, abre con `Nivel: 1 (autónomo) | 2 (requiere aprobación de Jeremy)`
+   y `Dueño: <rol del SSOT>`. Si el nivel es 2 y Jeremy no lo aprobó en ese encargo, el despacho se
+   detiene y se le pregunta; nunca se omite en silencio. Un lote no se cierra si deja desfasados
+   conteos, índices o `INDICE.md`: la compuerta de conteos debe salir rc 0 antes del cierre.
+   Los conteos derivados del `.ged` son Nivel 1 y se generan por script: nunca se teclean a mano.
 
 

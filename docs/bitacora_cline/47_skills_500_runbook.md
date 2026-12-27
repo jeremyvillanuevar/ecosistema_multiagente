@@ -1,8 +1,8 @@
 ---
 tipo: bitacora
-estado: cerrada
+estado: historico
 fecha: 2026-12-26
-tema: Revisión de los 8 SKILL.md, sello de procedencia, runbook de usuario y el límite de 500 líneas
+tema: Revisión de los 8 SKILL.md, sello y límite de 500 líneas
 resumen: Dictamen rol por rol de los 8 SKILL.md con correcciones aplicadas y selladas, reparto de autoridad SkillOpt/Jeremy, ubicación del runbook de usuario y arreglo del límite de 500 líneas del despacho.
 ---
 
@@ -63,7 +63,8 @@ necesitó.
 `memoria_check --check`. El runbook **no** se cita desde los `SKILL.md`: el agente usa `--help`.
 
 **Estado:** encargo redactado y **no ejecutado** (esta sesión es agente hoja: no despacha, y
-`docs/**` no es mi frontera). Guion para `documentador`: (1) qué es el ecosistema y qué rol hace
+`docs/**` no es mi frontera). El encargo completo, listo para despachar a `documentador`, está en
+`logs/encargo_runbook_usuario.md`. Guion: (1) qué es el ecosistema y qué rol hace
 qué, con puntero a `shared/REGISTRO_ROLES.md`; (2) cómo se lanza un encargo (`sesion_raiz` o
 `delegacion --agent|--auto --task-file`, `--detach --espera 18`) y cómo se vigila (`--monitor
 --desacoplado` / `--estado`); (3) qué significa cada código de salida (2, 3, 4, 5, 6, 7, 8);
@@ -98,8 +99,9 @@ ajeno, que el encargo prohíbe. El arreglo viaja con el commit de ese refactor.
 | :--- | :--- |
 | `python -m src.core.skillopt_gobierno --check` | **RC 0** — «Gobierno de SKILL.md OK (8 roles con procedencia)» |
 | `pytest -q src/core/test_delegacion.py` | **107 passed** (incluye el límite de 500 líneas con los 15 módulos) |
-| `pytest -q` (suite completa) | ver informe del cierre |
-| `ruff check .` | ver informe del cierre |
+| `pytest -q` (suite completa) | **1355 passed, 10 skipped** (73 s) |
+| `ruff check .` | **All checks passed** |
+| `qa_verificador --qa-suite` | **RC 0** (ruff exit 0 + pytest exit 0; 1355 passed, 10 skipped) |
 | `gen_registro_roles --check` / `gen_indice_docs --check` / `memoria_check --check` | RC 0 los tres |
 | `candado_ssot --check` | RC 0 (SSOT intacto: no se tocó) |
 | `audit_secrets` | RC 0 (sin secretos) |
