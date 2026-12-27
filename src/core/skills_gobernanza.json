@@ -1,0 +1,69 @@
+{
+  "_comentario": "Sello de procedencia de los SKILL.md (src/skills/*/SKILL.md). ARTEFACTO DERIVADO: lo escribe solo `python -m src.core.skillopt_gobierno --sellar` (origen skillopt:<propuesta> o manual:<referencia> con aprobacion Jeremy/Nexo). Candado: src/core/test_skillopt_gobierno.py + python -m src.core.skillopt_gobierno --check.",
+  "roles": {
+    "admin-genealogia": {
+      "sha256": "327d99efc75369e000670e83060756920348bbdfb86c804236796acfbe0c1877",
+      "origen": "manual:matriz-competencias-a55b004",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T21:27:49-05:00",
+      "ref": "HEAD",
+      "nota": "Registro retroactivo 26-dic-2026 (encargo skillopt_ramas): la matriz de competencias a55b004 edito los 8 SKILL.md sin propuesta SkillOpt; se sella el contenido commiteado en HEAD como procedencia declarada, sin reescribir historia ni borrar lecciones."
+    },
+    "arquitecto-ecosistema": {
+      "sha256": "f62f662d820729e9ce25993e7c5bdf46af037291d28c8daab07dad068767905c",
+      "origen": "manual:matriz-competencias-a55b004",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T21:27:49-05:00",
+      "ref": "HEAD",
+      "nota": "Registro retroactivo 26-dic-2026 (encargo skillopt_ramas): la matriz de competencias a55b004 edito los 8 SKILL.md sin propuesta SkillOpt; se sella el contenido commiteado en HEAD como procedencia declarada, sin reescribir historia ni borrar lecciones."
+    },
+    "consulta-genealogia": {
+      "sha256": "0e6859d0bb8676ca7a0be779de589e6e252910358ae86ffdfcc7f9213e8456f2",
+      "origen": "manual:matriz-competencias-a55b004",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T21:27:49-05:00",
+      "ref": "HEAD",
+      "nota": "Registro retroactivo 26-dic-2026 (encargo skillopt_ramas): la matriz de competencias a55b004 edito los 8 SKILL.md sin propuesta SkillOpt; se sella el contenido commiteado en HEAD como procedencia declarada, sin reescribir historia ni borrar lecciones."
+    },
+    "control-costos": {
+      "sha256": "526cdc60a52f796a1a6d15edaeb128c35a298361a80e6e2370da059b68cf49df",
+      "origen": "manual:matriz-competencias-a55b004",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T21:27:49-05:00",
+      "ref": "HEAD",
+      "nota": "Registro retroactivo 26-dic-2026 (encargo skillopt_ramas): la matriz de competencias a55b004 edito los 8 SKILL.md sin propuesta SkillOpt; se sella el contenido commiteado en HEAD como procedencia declarada, sin reescribir historia ni borrar lecciones."
+    },
+    "despachador": {
+      "sha256": "ae2aa9c390057b76238e4857bbf5c13d54160957c240952d55207c4692c22c1f",
+      "origen": "manual:matriz-competencias-a55b004",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T21:27:49-05:00",
+      "ref": "HEAD",
+      "nota": "Registro retroactivo 26-dic-2026 (encargo skillopt_ramas): la matriz de competencias a55b004 edito los 8 SKILL.md sin propuesta SkillOpt; se sella el contenido commiteado en HEAD como procedencia declarada, sin reescribir historia ni borrar lecciones."
+    },
+    "documentador": {
+      "sha256": "e68f9e107c73e31d65134de0428b5197159a499ef4270fbf472b8fded125f79b",
+      "origen": "manual:matriz-competencias-a55b004",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T21:27:49-05:00",
+      "ref": "HEAD",
+      "nota": "Registro retroactivo 26-dic-2026 (encargo skillopt_ramas): la matriz de competencias a55b004 edito los 8 SKILL.md sin propuesta SkillOpt; se sella el contenido commiteado en HEAD como procedencia declarada, sin reescribir historia ni borrar lecciones."
+    },
+    "investigador-ia": {
+      "sha256": "3e2e04101ad3d0734f2d2a532d693682f636a42a42472f09a0cecc5bf07fec2b",
+      "origen": "manual:matriz-competencias-a55b004",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T21:27:49-05:00",
+      "ref": "HEAD",
+      "nota": "Registro retroactivo 26-dic-2026 (encargo skillopt_ramas): la matriz de competencias a55b004 edito los 8 SKILL.md sin propuesta SkillOpt; se sella el contenido commiteado en HEAD como procedencia declarada, sin reescribir historia ni borrar lecciones."
+    },
+    "programador": {
+      "sha256": "f90e6c2f7771b5d5664c4b0c6e91dd2a1df03a0d8a9ff37936eef0074b2b71c4",
+      "origen": "manual:matriz-competencias-a55b004",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T21:27:49-05:00",
+      "ref": "HEAD",
+      "nota": "Registro retroactivo 26-dic-2026 (encargo skillopt_ramas): la matriz de competencias a55b004 edito los 8 SKILL.md sin propuesta SkillOpt; se sella el contenido commiteado en HEAD como procedencia declarada, sin reescribir historia ni borrar lecciones."
+    }
+  }
+}

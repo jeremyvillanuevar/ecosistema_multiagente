@@ -46,3 +46,7 @@ jobs:
       - name: Verify roles registry
         run: |
           python -m src.core.gen_registro_roles --check
+
+      - name: Verify SKILL.md governance (SkillOpt)
+        run: |
+          python -m src.core.skillopt_gobierno --check

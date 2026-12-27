@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 97 documentos con ficha, 32 excluidos de la ficha.
+Total: 100 documentos con ficha, 32 excluidos de la ficha.
 
 ## Vigente
 
@@ -13,8 +13,10 @@ Total: 97 documentos con ficha, 32 excluidos de la ficha.
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
 | [.cline/rules/00-memoria.md](.cline/rules/00-memoria.md) | Protocolo de memoria persistente (Modo Nexo) | Regla de carga al inicio, consolidacion bajo demanda al cierre con memoria_consolidador, tope de 150 lineas y enforcement en barrera y CI. |
-| [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md) | Bucle autonomo de Cline (encargo, pruebas, push) | Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a semana2. |
+| [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md) | Bucle autonomo de Cline (encargo, pruebas, push) | Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a PER1 (semana2 congelada). |
 | [docs/CONVENCION_DOCUMENTOS.md](docs/CONVENCION_DOCUMENTOS.md) | Convencion de fichas e indice de documentos | Todo .md rastreado lleva ficha YAML; INDICE.md se genera con gen_indice_docs; exclusiones con motivo. |
+| [docs/GOBIERNO_SKILLS.md](docs/GOBIERNO_SKILLS.md) | Gobierno de SKILL.md via SkillOpt (flujo y compuerta) | Un SKILL.md solo cambia por propuesta evaluada y aprobada; el sello de procedencia y la compuerta de CI cierran la edicion manual. |
+| [docs/POLITICA_RAMAS.md](docs/POLITICA_RAMAS.md) | Politica de ramas (una rama por sesion) | main es la principal; PER1 la linea de esta PC; semana2 congelada; una rama por sesion en su worktree y cierre con arbol limpio. |
 | [docs/memoria/archivo/README.md](docs/memoria/archivo/README.md) | Politica de archivo historico de memoria | Criterios y procedimiento para compactar decisiones historicas cuando INDICE.md se acerque a 150 lineas sin perder invariantes. |
 | [docs/memoria/preferencias_globales.md](docs/memoria/preferencias_globales.md) | Preferencias globales de Jeremy (Modo Nexo) | Preferencias duraderas de comunicacion, autonomia, delegacion, FinOps y limites operativos locales aplicables en todas las sesiones. |
 | [shared/PROTOCOLOS_OPERATIVOS.md](shared/PROTOCOLOS_OPERATIVOS.md) | Protocolos operativos del ecosistema | Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bitacora y QA, y cierre con push guardado a semana2. |
@@ -81,6 +83,7 @@ Total: 97 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/41_f2_procedencia_sesion.md](docs/bitacora_cline/41_f2_procedencia_sesion.md) | F2 procedencia de la sesion de escritorio | Compuerta del paso 0 NEGATIVA medida: el payload del hook PreToolUse de Cline no trae el modelo ni el provider, asi que no se implemento el hook ni procedencia_sesion.py y F2 salta a F3. |
 | [docs/bitacora_cline/42_f3_procedencia_openrouter.md](docs/bitacora_cline/42_f3_procedencia_openrouter.md) | F3 procedencia del modelo del lado de OpenRouter | Compuerta del paso 0 positiva medida en vivo: el alias @preset/ejecutor-cohere-fp8 resuelve a deepseek/deepseek-v4.1-flash-1017 (Cohere, fp8); cliente inyectable, fail-closed y pruebas sin red. |
 | [docs/bitacora_cline/43_matriz_roles.md](docs/bitacora_cline/43_matriz_roles.md) | Matriz de competencias entre roles y su cumplimiento duro | Decide quién escribe qué por rol en el SSOT, lo hace cumplir en el hook PreToolUse y en el enrutador, con pruebas positivas y negativas. |
+| [docs/bitacora_cline/46_skillopt_gobierno_ramas.md](docs/bitacora_cline/46_skillopt_gobierno_ramas.md) | Gobierno de SKILL.md (SkillOpt) y politica de ramas | SkillOpt se salta con ediciones manuales; se anade sello de procedencia y compuerta en CI, y se decide una rama por sesion con main como principal. |
 
 ### auditoria
 
