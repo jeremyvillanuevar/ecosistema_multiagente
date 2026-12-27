@@ -53,7 +53,7 @@ def test_protocolo_basico_initialize_ping_notificaciones_y_errores():
     }
     tools = mcp_despacho.procesar_mensaje({"jsonrpc": "2.0", "id": 4, "method": "tools/list"})["result"]["tools"]
     nombres = {t["name"] for t in tools}
-    assert nombres == {"despachar_y_esperar", "estado_bolsas"}
+    assert nombres == {"despachar_y_esperar", "estado_bolsas", "despachar_async", "estado_despacho"}
 
     # Batch -> -32600, metodo desconocido -> -32601, tool desconocida -> -32602
     assert mcp_despacho.procesar_mensaje([{"jsonrpc": "2.0", "id": 1, "method": "ping"}])["error"]["code"] == -32600
@@ -528,7 +528,7 @@ def test_e2e_subprocess_stdio(tmp_path):
         json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
         json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
     ]
-    env = {**os.environ, "ECOSISTEMA_LOG_DIR": str(tmp_path)}
+    env = {**os.environ, "ECOSISTEMA_LOG_DIR": str(tmp_path), mcp_despacho.ENV_LOCK_MCP: str(tmp_path / "mcp.lock.json")}
     proc = subprocess.run(
         [sys.executable, "-m", "src.core.mcp_despacho"],
         input="\n".join(mensajes) + "\n",
@@ -550,4 +550,9 @@ def test_e2e_subprocess_stdio(tmp_path):
     assert [r["id"] for r in respuestas] == [1, 2, 3]
     assert respuestas[0]["result"]["serverInfo"]["name"] == "ecosistema-despacho"
     assert respuestas[1]["result"] == {}
-    assert {t["name"] for t in respuestas[2]["result"]["tools"]} == {"despachar_y_esperar", "estado_bolsas"}
+    assert {t["name"] for t in respuestas[2]["result"]["tools"]} == {
+        "despachar_y_esperar",
+        "estado_bolsas",
+        "despachar_async",
+        "estado_despacho",
+    }

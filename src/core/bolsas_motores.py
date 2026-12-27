@@ -606,6 +606,7 @@ def resolver_motor_rol(
         "prioridad": prioridad_ssot,
         "modo_permisos": bcfg_sel.get("modo_permisos"),
         "politica": politica,
+        "validar_cada_paso": bool(cfg.get("validar_cada_paso", False)),
         "motivo_seleccion": motivo_sel,
         "bolsas_descartadas": descartadas,
         "candidatas_restantes": restantes,
@@ -1021,6 +1022,323 @@ def _anomalia_headless_agy(obj: dict | None, cierre_res: dict | None) -> str | N
     return None
 
 
+# --- Compuerta de validacion tras CADA nivel de la cascada (27-dic-2026) ---
+#
+# `pasos_cascada` declara `[bolsa, "validacion_anterior", bolsa, ...]`: despues de ejecutar cada
+# bolsa se valida su resultado (rc, errores de motor/permisos/auth/cuota y salida sustantiva).
+# Si valida, la cascada se detiene; si no, se registra el motivo exacto y se cae al siguiente nivel.
+# El ultimo nivel (openrouter) tambien se valida: nunca se acepta a ciegas un resultado vacio.
+
+PASO_VALIDACION = "validacion_anterior"
+CODIGO_ERROR_CASCADA = "CASCADA_SIN_RESULTADO_VALIDO"
+_MAX_MOTIVO_VALIDACION = 300
+_MAX_TEXTO_STUB = 200
+_MAX_LECTURA_VALIDACION = 2_000_000
+
+# Errores de motor que invalidan un rc=0 (en stderr o como respuesta corta): auth, cuota, rate-limit.
+_PATRON_ERROR_MOTOR = re.compile(
+    r"quota|resource_exhausted|exhausted|rate.?limit|(?:^|\D)429(?:\D|$)|limit reached|"
+    r"not logged in|unauthenticated|unauthori[sz]ed|auth.*required|session.*expired|"
+    r"invalid api key|(?:^|\D)401(?:\D|$)",
+    re.IGNORECASE,
+)
+_TOKENS_HEADLESS = ("acciones_denegadas_headless", "denied_actions")
+# Respuesta que es SOLO un marcador vacio o de error (no sustantiva).
+_PATRON_STUB_EXACTO = re.compile(
+    r"^[\W_]*(?:null|none|nil|undefined|n/?a|errors?|failed|failure|fallo|fallido|"
+    r"sin respuesta|no response|empty|vac[i\u00ed][oa])[\W_]*$",
+    re.IGNORECASE,
+)
+_PATRON_STUB_PREFIJO = re.compile(
+    r"^[\W_]*(?:error|fatal|exception|traceback|failed|fallo|fallido)\b", re.IGNORECASE
+)
+
+
+def secuencia_cascada_validada(cfg: dict | None = None) -> list[str]:
+    """Secuencia `[bolsa, "validacion_anterior", ...]` garantizando validacion tras cada bolsa.
+
+    Lee `pasos_cascada`; si falta (o sus bolsas no coinciden con `orden_cascada`, que es el orden
+    efectivo del resolvedor) la deriva de `orden_cascada`. Normaliza validaciones faltantes o
+    duplicadas para que despues de CADA bolsa haya exactamente un paso de validacion.
+    """
+    datos = cargar_config() if cfg is None else cfg
+    orden = [str(b) for b in datos.get("orden_cascada") or []]
+    pasos = datos.get("pasos_cascada")
+    bolsas = orden
+    if isinstance(pasos, list) and pasos:
+        declaradas = [str(p) for p in pasos if str(p) != PASO_VALIDACION]
+        if not orden or declaradas == orden:
+            bolsas = declaradas
+        else:
+            logger.warning(
+                f"pasos_cascada {declaradas} no coincide con orden_cascada {orden}: se usa orden_cascada"
+            )
+    secuencia: list[str] = []
+    for bolsa in bolsas:
+        secuencia.extend([bolsa, PASO_VALIDACION])
+    return secuencia
+
+
+def _textos_say_cline(stdout: str) -> str | None:
+    """Ultimo texto `say` (text/completion_result) del JSONL de cline-cli."""
+    ultimo: str | None = None
+    for linea in stdout.splitlines():
+        limpia = linea.strip()
+        if not limpia.startswith("{"):
+            continue
+        try:
+            obj = json.loads(limpia)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(obj, dict)
+            and obj.get("type") == "say"
+            and obj.get("say") in ("text", "completion_result")
+            and isinstance(obj.get("text"), str)
+            and obj["text"].strip()
+        ):
+            ultimo = obj["text"].strip()
+    return ultimo
+
+
+def extraer_texto_salida(stdout: str | None) -> str | None:
+    """Texto util del hijo: `response` de agy, JSONL de agy/cline (`run_result`, `done`,
+    `accumulated`, `say`) o texto plano. None si no hay texto."""
+    texto = str(stdout or "")
+    if not texto.strip():
+        return None
+    obj = parsear_salida_agy(texto)
+    if isinstance(obj, dict) and "response" in obj:
+        resp = obj.get("response")
+        return resp.strip() if isinstance(resp, str) and resp.strip() else None
+    from src.core.mcp_despacho import _extraer_texto_stdout
+
+    return _extraer_texto_stdout(texto) or _textos_say_cline(texto)
+
+
+def _lineas_json(stdout: str) -> Iterable[dict]:
+    for linea in stdout.splitlines():
+        limpia = linea.strip()
+        if not limpia.startswith("{"):
+            continue
+        try:
+            obj = json.loads(limpia)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            yield obj
+
+
+def _detectar_error_motor(stdout: str, stderr: str, texto: str | None) -> str | None:
+    """Motivo de error de motor/permisos/auth/cuota o None. Solo mira campos ESTRUCTURADOS de
+    stdout (una respuesta legitima puede hablar de cuotas o de `denied_actions`)."""
+    obj = parsear_salida_agy(stdout) if stdout.strip() else None
+    if isinstance(obj, dict):
+        info = _inspeccionar_salida_agy(obj)
+        if info["tiene_denied"]:
+            nombres = ", ".join(info["acciones_denegadas"])[:150]
+            return f"acciones_denegadas_headless (denied_actions: {nombres})"
+        status = str(obj.get("status") or "").strip().upper()
+        if status not in ("", "SUCCESS"):
+            return f"status_motor={status}"
+        error_txt = str(obj.get("error") or "").strip()
+        if error_txt:
+            return f"error_motor: {error_txt[:200]}"
+    for linea_obj in _lineas_json(stdout):
+        denied = linea_obj.get("denied_actions")
+        if isinstance(denied, list) and denied:
+            return "acciones_denegadas_headless (denied_actions en stdout)"
+        if linea_obj.get("type") == "run_result" and str(linea_obj.get("finishReason") or "").lower() == "error":
+            return "error_motor: run_result con finishReason=error"
+    for token in _TOKENS_HEADLESS:
+        if token in stderr:
+            return f"acciones_denegadas_headless ({token} en stderr)"
+    for linea in stderr.splitlines():
+        if _PATRON_ERROR_MOTOR.search(linea):
+            return f"error_motor_stderr: {linea.strip()[:200]}"
+    if texto and len(texto) <= _MAX_TEXTO_STUB and _PATRON_ERROR_MOTOR.search(texto):
+        return f"respuesta_es_error_de_motor: {texto[:120]}"
+    return None
+
+
+def _motivo_salida_no_sustantiva(texto: str | None) -> str | None:
+    if not texto or not texto.strip():
+        return "salida_vacia"
+    limpio = texto.strip()
+    if not any(ch.isalnum() for ch in limpio):
+        return f"salida_sin_contenido: {limpio[:60]!r}"
+    if _PATRON_STUB_EXACTO.match(limpio) or (
+        len(limpio) <= _MAX_TEXTO_STUB and _PATRON_STUB_PREFIJO.match(limpio)
+    ):
+        return f"salida_stub_de_error: {limpio[:120]!r}"
+    return None
+
+
+def validar_resultado_bolsa(
+    bolsa: str,
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    respuesta_texto: str | None = None,
+) -> dict:
+    """Compuerta determinista tras CADA nivel de la cascada (sin red ni efectos).
+
+    Exige rc == 0, ningun error de permisos/headless (`acciones_denegadas_headless`,
+    `denied_actions`) ni de auth/cuota/rate-limit, y una salida sustantiva no vacia (usa
+    `respuesta_texto` si se pasa; si no, extrae el texto util de `stdout`).
+    """
+    out = str(stdout or "")
+    err = str(stderr or "")
+    motivos: list[str] = []
+
+    exit_ok = isinstance(returncode, int) and not isinstance(returncode, bool) and returncode == 0
+    if not exit_ok:
+        motivos.append(f"returncode={returncode!r} (se esperaba 0)")
+
+    if isinstance(respuesta_texto, str) and respuesta_texto.strip():
+        texto: str | None = respuesta_texto.strip()
+    else:
+        texto = extraer_texto_salida(out)
+
+    error_motor = _detectar_error_motor(out, err, texto)
+    if error_motor is not None:
+        motivos.append(error_motor)
+
+    motivo_salida = _motivo_salida_no_sustantiva(texto)
+    if motivo_salida is not None:
+        motivos.append(motivo_salida)
+
+    checks = {
+        "exit_ok": exit_ok,
+        "sin_error_motor": error_motor is None,
+        "salida_no_vacia": motivo_salida is None,
+    }
+    ok = all(checks.values())
+    motivo = "ok" if ok else "; ".join(motivos)[:_MAX_MOTIVO_VALIDACION]
+    return {"ok": ok, "bolsa": bolsa, "motivo": motivo, "checks": checks}
+
+
+def _entradas_validacion(resultado: dict) -> tuple[str, str | None]:
+    """`(stdout, respuesta)` a validar: `stdout` del resultado (o la evidencia `salida`) y la
+    `response` del cierre si existe. Una procedencia rechazada no aporta salida."""
+    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else {}
+    rechazada = "procedencia_rechazada" in (resultado.get("estado"), cierre_res.get("estado"))
+    if rechazada:
+        return "", None
+    stdout = str(resultado.get("stdout") or "")
+    if not stdout.strip() and resultado.get("salida"):
+        try:
+            stdout = Path(resultado["salida"]).read_text(encoding="utf-8", errors="replace")[
+                -_MAX_LECTURA_VALIDACION:
+            ]
+        except OSError:
+            stdout = ""
+    resp = cierre_res.get("response")
+    return stdout, (resp if isinstance(resp, str) and resp.strip() else None)
+
+
+def _escribir_evidencia_validacion(resultado: dict, traza: list[dict]) -> None:
+    """Deja la traza en `logs/deleg_<tag>.validacion.json` junto a la evidencia del despacho."""
+    salida = resultado.get("salida")
+    if not salida:
+        return
+    from src.core.eventos import _ruta_hermana
+
+    ruta = _ruta_hermana(salida, "validacion")
+    if ruta is None:
+        return
+    try:
+        ruta.write_text(
+            json.dumps({"traza_validacion_cascada": traza}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        logger.warning(f"No se pudo escribir la evidencia de validacion en {ruta}: {exc}")
+
+
+def _validar_paso_cascada(seleccion: dict, resultado: dict, estado_fb: dict) -> dict | None:
+    """Ejecuta la compuerta tras un nivel; None si esta desactivada o el hijo sigue en curso."""
+    if not seleccion.get("validar_cada_paso") or seleccion.get("politica") != POLITICA_CASCADA:
+        return None
+    if resultado.get("detached") and resultado.get("returncode") is None:
+        return None  # hijo aun corriendo (`--detach`): no hay resultado que validar todavia
+    stdout, respuesta = _entradas_validacion(resultado)
+    validacion = validar_resultado_bolsa(
+        str(seleccion.get("bolsa_id") or ""),
+        resultado.get("returncode"),
+        stdout,
+        str(resultado.get("stderr") or ""),
+        respuesta,
+    )
+    traza = estado_fb.setdefault("traza_validacion_cascada", [])
+    traza.append({**validacion, "nivel": len(traza) + 1, "model": seleccion.get("model")})
+    if validacion["ok"]:
+        logger.info(f"Validacion cascada OK: bolsa={validacion['bolsa']} (nivel {len(traza)})")
+    else:
+        logger.warning(
+            f"Validacion cascada FALLIDA: bolsa={validacion['bolsa']} (nivel {len(traza)}) "
+            f"motivo={validacion['motivo']}"
+        )
+    _escribir_evidencia_validacion(resultado, traza)
+    return validacion
+
+
+def _motivo_corte_cascada(resultado: dict, validacion: dict) -> str | None:
+    """Fallos que NO deben reintentarse en otra bolsa aunque la validacion falle.
+
+    Frenos FinOps/tiempo (timeout, tope, iteraciones, tiempo), procedencia rechazada, barrera de
+    seguridad y errores de TAREA (rc != 0 con stderr propio y sin firma de motor): reintentar
+    repetiria efectos y gasto. Se registran en la traza y la cascada se detiene.
+    """
+    for campo, motivo in (
+        ("timeout", "timeout"),
+        ("detenido_por_tope", "detenido_por_tope"),
+        ("detenido_por_iteraciones", "detenido_por_iteraciones"),
+        ("detenido_por_tiempo", "detenido_por_tiempo"),
+    ):
+        if resultado.get(campo):
+            return motivo
+    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else {}
+    for estado in (resultado.get("estado"), cierre_res.get("estado")):
+        if estado in ("procedencia_rechazada", "detenido_por_barrera"):
+            return str(estado)
+    rc = resultado.get("returncode")
+    stderr = str(resultado.get("stderr") or "").strip()
+    if (
+        rc not in (None, 0)
+        and stderr
+        and validacion["checks"]["sin_error_motor"]
+        and not es_error_fallback_agy(rc, stderr, "")[0]
+    ):
+        return "error_de_tarea"
+    return None
+
+
+def _adjuntar_validacion_cascada(resultado: dict, estado_fb: dict) -> dict:
+    """Adjunta la traza y, si el ultimo nivel no valido, el error estructurado de la cascada."""
+    traza = estado_fb.get("traza_validacion_cascada") or []
+    if not traza:
+        return resultado
+    resultado["traza_validacion_cascada"] = [dict(v) for v in traza]
+    if traza[-1].get("ok"):
+        return resultado
+    fallos = [{"bolsa": v.get("bolsa"), "motivo": v.get("motivo")} for v in traza if not v.get("ok")]
+    motivo = "cascada_sin_resultado_valido: " + " | ".join(f"{f['bolsa']}: {f['motivo']}" for f in fallos)
+    error = {
+        "codigo": CODIGO_ERROR_CASCADA,
+        "motivo": motivo,
+        "fallos": fallos,
+        "niveles_intentados": [v.get("bolsa") for v in traza],
+    }
+    if estado_fb.get("corte_cascada"):
+        error["cascada_detenida_por"] = estado_fb["corte_cascada"]
+    resultado["error_cascada"] = error
+    resultado["completado"] = False  # nunca se acepta a ciegas un resultado que no valido
+    resultado.setdefault("estado", "fallido")
+    resultado.setdefault("motivo", motivo)
+    return resultado
+
+
 def evaluar_fallback_tras_ejecucion(
     seleccion: dict,
     resultado: dict,
@@ -1124,6 +1442,8 @@ def iniciar_estado_fallback(bolsa: str | None, modelo: str | None) -> dict:
         "bolsas_intentadas": set(),
         "ultimo_resultado": None,
         "ultima_seleccion": None,
+        "traza_validacion_cascada": [],
+        "corte_cascada": None,
     }
 
 
@@ -1147,24 +1467,26 @@ def resolver_siguiente_bolsa(
         seleccion = resolver_motor_rol(agent_id, **kwargs_resolver)
     except BolsaNoDisponibleError:
         if estado_fb["ultimo_resultado"] is not None and estado_fb["ultima_seleccion"] is not None:
-            return None, enriquecer_resultado_bolsa(
+            final = enriquecer_resultado_bolsa(
                 estado_fb["ultimo_resultado"],
                 estado_fb["ultima_seleccion"],
                 estado_fb["bolsas_saltadas_prev"],
                 estado_fb["motivos_saltos_prev"],
             )
+            return None, _adjuntar_validacion_cascada(final, estado_fb)
         raise
     if (
         seleccion["bolsa_id"] in estado_fb["bolsas_intentadas"]
         and estado_fb["ultimo_resultado"] is not None
         and estado_fb["ultima_seleccion"] is not None
     ):
-        return None, enriquecer_resultado_bolsa(
+        final = enriquecer_resultado_bolsa(
             estado_fb["ultimo_resultado"],
             estado_fb["ultima_seleccion"],
             estado_fb["bolsas_saltadas_prev"],
             estado_fb["motivos_saltos_prev"],
         )
+        return None, _adjuntar_validacion_cascada(final, estado_fb)
     estado_fb["bolsas_intentadas"].add(seleccion["bolsa_id"])
     return seleccion, None
 
@@ -1186,6 +1508,25 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
     )
     estado_fb["bolsas_saltadas"] = saltadas
     estado_fb["motivos_saltos"] = motivos
+
+    # Compuerta tras CADA nivel (`validar_cada_paso`): valida => detiene la cascada; no valida =>
+    # registra el motivo y cae al siguiente nivel (salvo frenos/errores de tarea, ver corte).
+    validacion = _validar_paso_cascada(seleccion, resultado, estado_fb)
+    if validacion is not None and validacion["ok"]:
+        debe_saltar = False
+        estado_fb["bolsas_saltadas"] = saltadas_prev
+        estado_fb["motivos_saltos"] = motivos_prev
+    elif validacion is not None and not debe_saltar:
+        corte = _motivo_corte_cascada(resultado, validacion)
+        if corte is None and seleccion.get("politica") == POLITICA_CASCADA:
+            debe_saltar = True
+            saltadas = [*saltadas_prev, seleccion["bolsa_id"]]
+            motivos = [*motivos_prev, f"validacion:{validacion['motivo']}"[:_MAX_MOTIVO_VALIDACION]]
+            estado_fb["bolsas_saltadas"] = saltadas
+            estado_fb["motivos_saltos"] = motivos
+        elif corte is not None:
+            estado_fb["corte_cascada"] = corte
+
     if debe_saltar:
         candidatas_sig = [
             b
@@ -1198,9 +1539,10 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
             return None
         estado_fb["bolsas_saltadas"] = saltadas_prev
         estado_fb["motivos_saltos"] = motivos_prev
-    return enriquecer_resultado_bolsa(
+    final = enriquecer_resultado_bolsa(
         resultado, seleccion, estado_fb["bolsas_saltadas"], estado_fb["motivos_saltos"]
     )
+    return _adjuntar_validacion_cascada(final, estado_fb)
 
 
 def cerrar_y_armar_resultado_sync(
@@ -1475,6 +1817,8 @@ def _cli_admin_config(args, parser, ruta_cfg: Path | None, ruta_brk: Path | None
             print(f"ERROR: orden invalido ({nueva}); desconocidas={invalidas}", file=sys.stderr)
             return 2
         cfg["orden_cascada"] = nueva
+        if "pasos_cascada" in cfg:
+            cfg["pasos_cascada"] = secuencia_cascada_validada({"orden_cascada": nueva})
         guardar_config(cfg, ruta_cfg)
         print(f"OK: orden_cascada = {nueva}")
         return 0

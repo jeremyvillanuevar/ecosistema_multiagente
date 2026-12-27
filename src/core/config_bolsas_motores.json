@@ -6,6 +6,16 @@
     "agy-claude",
     "openrouter"
   ],
+  "_comentario_pasos_cascada": "Cada bolsa va seguida de 'validacion_anterior' (bolsas_motores.validar_resultado_bolsa): rc==0, sin error de motor/permisos/auth/cuota y salida sustantiva. Si valida se detiene la cascada; si no, se registra el motivo y se cae al siguiente nivel. 'orden_cascada' sigue siendo el orden efectivo.",
+  "pasos_cascada": [
+    "agy-gemini",
+    "validacion_anterior",
+    "agy-claude",
+    "validacion_anterior",
+    "openrouter",
+    "validacion_anterior"
+  ],
+  "validar_cada_paso": true,
   "politica_activa": "cascada",
   "bolsa_forzada": null,
   "cooldown_sin_reset_min": 30,

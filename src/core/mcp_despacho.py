@@ -8,17 +8,22 @@ de los modulos internos se redirige a `stderr`, incluyendo los `StreamHandler` d
 from __future__ import annotations
 
 import argparse
+import atexit
 import contextlib
 import json
 import logging
 import os
+import re
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 _ROOT = Path(__file__).resolve().parents[2]
 _NOMBRE_SERVIDOR = "ecosistema-despacho"
@@ -34,6 +39,38 @@ _MAX_RESPUESTA_CHARS, _MAX_MOTIVO_CHARS = 6000, 500
 # Cola del archivo de evidencia que se lee si el resultado no trae `stdout` (el dictamen esta al final).
 _MAX_LECTURA_SALIDA = 2_000_000
 _MARCA_TRUNCADO = "…[truncado]"
+
+# --- Despacho asincrono (despachar_async + estado_despacho) y candado de instancia unica ---
+ENV_DIR_DESPACHOS_ASYNC = "ECOSISTEMA_MCP_DESPACHOS_ASYNC_DIR"
+ENV_LOCK_MCP = "ECOSISTEMA_MCP_LOCK"
+_DIR_ASYNC_DEFAULT = _ROOT / "logs" / "despachos_async"
+_LOCK_DEFAULT = _ROOT / "logs" / "mcp_despacho.lock.json"
+# Margen sobre `timeout_s` antes de matar el arbol: `delegacion` aplica el MISMO timeout al hijo y
+# necesita unos segundos para cerrar (cierre, ledger, lock); matarlo justo en `timeout_s` perderia
+# esa evidencia.
+_MARGEN_TIMEOUT_ASYNC_S = 30
+_RE_DISPATCH_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$")
+_MAX_TASK_ARGV = 24_000  # la linea de comandos de Windows admite 32767 caracteres
+_MAX_LECTURA_LOG_ASYNC = 20_000_000
+_ESTADOS_FINALES_ASYNC = ("completado", "fallido", "timeout")
+CODIGO_INSTANCIA_DUPLICADA = "MCP-INSTANCIAS-MULTIPLES"
+RC_INSTANCIA_DUPLICADA = 3
+# Popen lanzados por ESTE proceso: `poll()` da el rc real sin depender del pid.
+_PROCESOS_ASYNC: dict[str, subprocess.Popen] = {}
+
+_SCHEMA_ARGS_DESPACHO: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "task": {"type": "string", "description": "Tarea o consulta a delegar."},
+        "agent": {"type": "string", "description": "ID del rol (opcional; si se omite usa ruteo automatico)."},
+        "timeout_s": {"type": "integer", "default": _TIMEOUT_DEFAULT, "minimum": _TIMEOUT_MIN, "maximum": _TIMEOUT_MAX},
+        "bolsa": {"type": "string"},
+        "modelo": {"type": "string"},
+        "politica": {"type": "string", "enum": list(_POLITICAS_VALIDAS)},
+        "force": {"type": "boolean", "default": False},
+    },
+    "required": ["task"],
+}
 
 _TOOLS_SCHEMA = [
     {
@@ -64,7 +101,29 @@ _TOOLS_SCHEMA = [
         "description": "Estado en vivo de las bolsas agy-gemini, agy-claude y openrouter, cuotas con hora de Lima y circuit breaker (solo lectura, US$0).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "despachar_async",
+        "description": (
+            "Lanza 'python -m src.core.delegacion' en SEGUNDO PLANO y vuelve AL INSTANTE con "
+            "dispatch_id (mismos argumentos que despachar_y_esperar). Preferir para despachos "
+            "largos; consultar el avance con estado_despacho (sin Start-Sleep)."
+        ),
+        "inputSchema": _SCHEMA_ARGS_DESPACHO,
+    },
+    {
+        "name": "estado_despacho",
+        "description": (
+            "Estado de un despacho_async: en_curso | completado | fallido | timeout | desconocido. "
+            "Al terminar devuelve respuesta, returncode, elapsed_s, log_path y traza_validacion."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"dispatch_id": {"type": "string", "description": "ID devuelto por despachar_async."}},
+            "required": ["dispatch_id"],
+        },
+    },
 ]
+_TOOLS_VALIDAS = tuple(t["name"] for t in _TOOLS_SCHEMA)
 
 
 def _configurar_stream_utf8(stream: Any, *, errors: str = "replace") -> None:
@@ -300,6 +359,12 @@ def _armar_resumen_despacho(
         resumen["clave"] = clave
     if resultado.get("returncode") is not None:
         resumen["returncode"] = resultado["returncode"]
+    # Compuerta de validacion por nivel de la cascada (bolsas_motores.validar_resultado_bolsa).
+    for campo in ("traza_validacion_cascada", "error_cascada"):
+        if resultado.get(campo):
+            resumen[campo] = resultado[campo]
+    if not completado and isinstance(resultado.get("error_cascada"), dict) and resultado["error_cascada"].get("motivo"):
+        resumen["motivo_fallo"] = redactar_fn(str(resultado["error_cascada"]["motivo"]))[:_MAX_MOTIVO_CHARS]
     for campo in ("omitido", "bloqueado_por_presupuesto", "bloqueado_por_concurrencia"):
         if campo in resultado:
             resumen[campo] = resultado[campo]
@@ -361,6 +426,521 @@ def _ejecutar_despachar_y_esperar(args: dict[str, Any]) -> dict[str, Any]:
     return _resultado_tool(resumen, is_error=not resumen["completado"])
 
 
+# --- Utilidades de procesos (Windows y POSIX, sin dependencias: se usan tambien al arrancar) ---
+
+
+def _pid_vivo(pid: Any) -> bool:
+    """True si el pid existe y sigue activo (Win32: OpenProcess + GetExitCodeProcess; POSIX: kill 0)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            codigo = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(codigo)):
+                return False
+            return codigo.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _creacion_proceso(pid: Any) -> float | None:
+    """Epoch de creacion del proceso (Windows: GetProcessTimes; Linux: /proc). None si no se sabe.
+
+    Distingue un pid REUTILIZADO por el sistema del proceso original: sin esto, un lock o un
+    despacho obsoleto podria tomarse por vivo (o peor, matarse un proceso ajeno al vencer).
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return None
+        try:
+            tiempos = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in tiempos)):
+                return None
+            ticks = (tiempos[0].dwHighDateTime << 32) | tiempos[0].dwLowDateTime
+            return ticks / 10_000_000 - 11_644_473_600  # FILETIME (1601) -> epoch Unix
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        campos = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        btime = next(
+            int(linea.split()[1])
+            for linea in Path("/proc/stat").read_text(encoding="utf-8").splitlines()
+            if linea.startswith("btime")
+        )
+        return btime + int(campos[19]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration, AttributeError):
+        return None
+
+
+def _proceso_coincide(pid: Any, creado_epoch: Any) -> bool:
+    """El pid esta vivo Y es el mismo proceso (misma hora de creacion, tolerancia 2 s)."""
+    if not _pid_vivo(pid):
+        return False
+    if not isinstance(creado_epoch, (int, float)) or isinstance(creado_epoch, bool):
+        return True
+    actual = _creacion_proceso(pid)
+    return actual is None or abs(actual - float(creado_epoch)) <= 2.0
+
+
+def _escribir_json_atomico(destino: Path, datos: dict[str, Any]) -> None:
+    """Escritura atomica (temporal + `os.replace`), con reintentos breves por lectores en Windows."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=destino.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(datos, ensure_ascii=False, indent=2) + "\n")
+        for intento in range(5):
+            try:
+                os.replace(tmp, destino)
+                break
+            except PermissionError:
+                if intento == 4:
+                    raise
+                time.sleep(0.05)
+    finally:
+        with contextlib.suppress(OSError):
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+
+# --- Candado de instancia unica del servidor MCP (MCP-INSTANCIAS-MULTIPLES) ---
+
+
+class InstanciaDuplicadaError(RuntimeError):
+    """Ya hay otra instancia viva del servidor MCP con el lock tomado."""
+
+    def __init__(self, mensaje: str, info: dict[str, Any] | None = None) -> None:
+        super().__init__(mensaje)
+        self.info = dict(info or {})
+
+
+def ruta_lock_mcp(ruta: Path | str | None = None) -> Path:
+    """Ruta del lockfile: parametro > `ECOSISTEMA_MCP_LOCK` > `logs/mcp_despacho.lock.json`."""
+    if ruta is not None:
+        return Path(ruta)
+    return Path(os.environ.get(ENV_LOCK_MCP) or _LOCK_DEFAULT)
+
+
+class CandadoInstanciaMCP:
+    """Lockfile por PID con limpieza de PIDs obsoletos y liberacion al salir (atexit / `with`).
+
+    La creacion es atomica (`O_CREAT | O_EXCL`): dos servidores que arrancan a la vez no pueden
+    tomar ambos el lock. Un lock cuyo pid murio (o fue reutilizado por otro proceso, detectado por
+    la hora de creacion) se considera obsoleto y se reemplaza.
+    """
+
+    _GRACIA_LOCK_ILEGIBLE_S = 5.0
+
+    def __init__(self, ruta: Path | str | None = None, *, pid: int | None = None) -> None:
+        self.ruta = ruta_lock_mcp(ruta)
+        self.pid = os.getpid() if pid is None else int(pid)
+        self.adquirido = False
+        self._atexit_registrado = False
+
+    def _leer(self) -> dict[str, Any] | None:
+        try:
+            datos = json.loads(self.ruta.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        return datos if isinstance(datos, dict) else None
+
+    def _titular_vivo(self, info: dict[str, Any]) -> bool:
+        otro = info.get("pid")
+        if isinstance(otro, bool) or not isinstance(otro, int) or otro == self.pid:
+            return False
+        return _proceso_coincide(otro, info.get("creado_epoch"))
+
+    def adquirir(self) -> dict[str, Any]:
+        """Toma el lock o lanza `InstanciaDuplicadaError` si otra instancia viva lo tiene."""
+        self.ruta.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "pid": self.pid,
+            "creado_epoch": _creacion_proceso(self.pid),
+            "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "servidor": _NOMBRE_SERVIDOR,
+            "version": _VERSION_SERVIDOR,
+        }
+        for _ in range(3):
+            try:
+                fd = os.open(str(self.ruta), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                info = self._leer()
+                if info is None:
+                    # Ilegible: puede ser otra instancia escribiendolo en este instante.
+                    with contextlib.suppress(OSError):
+                        if time.time() - self.ruta.stat().st_mtime < self._GRACIA_LOCK_ILEGIBLE_S:
+                            raise InstanciaDuplicadaError(
+                                f"Lock {self.ruta} ilegible y reciente: otra instancia arrancando.", {}
+                            ) from None
+                elif self._titular_vivo(info):
+                    raise InstanciaDuplicadaError(
+                        f"Otra instancia de '{_NOMBRE_SERVIDOR}' esta viva (pid={info.get('pid')}) "
+                        f"con el lock {self.ruta}.",
+                        info,
+                    )
+                # Obsoleto (pid muerto/reutilizado, propio o ilegible antiguo): limpiar y reintentar.
+                with contextlib.suppress(FileNotFoundError):
+                    self.ruta.unlink()
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+            self.adquirido = True
+            if not self._atexit_registrado:
+                atexit.register(self.liberar)
+                self._atexit_registrado = True
+            return payload
+        raise InstanciaDuplicadaError(f"No se pudo adquirir el lock {self.ruta} tras reintentos.", {})
+
+    def liberar(self) -> None:
+        """Borra el lock solo si sigue siendo de este pid (nunca el de otra instancia)."""
+        if not self.adquirido:
+            return
+        info = self._leer()
+        if info is not None and info.get("pid") == self.pid:
+            with contextlib.suppress(OSError):
+                self.ruta.unlink()
+        self.adquirido = False
+
+    def __enter__(self) -> Self:
+        self.adquirir()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.liberar()
+
+
+# --- despachar_async / estado_despacho ---
+
+
+def _dir_despachos_async() -> Path:
+    return Path(os.environ.get(ENV_DIR_DESPACHOS_ASYNC) or _DIR_ASYNC_DEFAULT)
+
+
+def _nuevo_dispatch_id() -> str:
+    return f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+
+
+def _comando_delegacion(agent: str, params: dict[str, Any]) -> list[str]:
+    """`python -m src.core.delegacion` SINCRONO (el proceso vive lo que dura el despacho).
+
+    Forma `--opcion=valor`: una tarea que empiece por `-` no se confunde con una opcion.
+    """
+    cmd = [
+        sys.executable, "-m", "src.core.delegacion",
+        f"--agent={agent}", f"--task={params['task']}", f"--timeout={int(params['timeout_s'])}",
+    ]
+    for opcion, campo in (("--bolsa", "bolsa"), ("--modelo", "modelo"), ("--politica", "politica")):
+        if params.get(campo):
+            cmd.append(f"{opcion}={params[campo]}")
+    if params.get("force"):
+        cmd.append("--force")
+    return cmd
+
+
+def _kwargs_segundo_plano() -> dict[str, Any]:
+    """Hijo desacoplado de la consola/senales del servidor (sobrevive a un reinicio del MCP)."""
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        return {"creationflags": flags}
+    return {"start_new_session": True}
+
+
+def _resolver_agente_async(params: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None, bool, dict[str, Any] | None]:
+    """`(agent, enrutamiento, aviso_fallback, pausa)`; misma regla de empate que el camino sincrono."""
+    agent = params["agent"]
+    if agent is not None:
+        return agent, None, False, None
+    from src.core.enrutador import METODO_FALLBACK, enrutar
+
+    decision = enrutar(params["task"])
+    if decision.requiere_validacion_usuario:
+        from src.core.validacion_ruteo import SIGUIENTE_PASO_MCP, payload_pausa
+
+        pausa = {"completado": False, "estado": "requiere_validacion_usuario"} | payload_pausa(
+            decision, siguiente_paso=SIGUIENTE_PASO_MCP
+        )
+        return None, decision.a_dict(), False, pausa
+    return decision.rol, decision.a_dict(), decision.metodo == METODO_FALLBACK, None
+
+
+def _ejecutar_despachar_async(args: dict[str, Any]) -> dict[str, Any]:
+    """Lanza el despacho en segundo plano y vuelve de inmediato con `dispatch_id`."""
+    from src.core.qa_verificador import redactar_linea
+
+    params, err = _validar_args_despachar(args)
+    if err is None and params is not None and len(params["task"]) > _MAX_TASK_ARGV:
+        err = f"Argumento invalido: 'task' supera {_MAX_TASK_ARGV} caracteres (usa delegacion --task-file)."
+    if err is not None:
+        return _resultado_tool({"estado": "error", "motivo_fallo": err}, is_error=True)
+    assert params is not None
+
+    proc: subprocess.Popen | None = None
+    try:
+        agent, decision_dict, aviso_fallback, pausa = _resolver_agente_async(params)
+        if pausa is not None:
+            return _resultado_tool(pausa, is_error=False)
+        assert agent is not None
+        dispatch_id = _nuevo_dispatch_id()
+        carpeta = _dir_despachos_async() / dispatch_id
+        carpeta.mkdir(parents=True, exist_ok=False)
+        log_out, log_err = carpeta / "stdout.log", carpeta / "stderr.log"
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+        with open(log_out, "wb") as fo, open(log_err, "wb") as fe:
+            proc = subprocess.Popen(
+                _comando_delegacion(agent, params), stdout=fo, stderr=fe, stdin=subprocess.DEVNULL,
+                cwd=str(_ROOT), env=env, **_kwargs_segundo_plano(),
+            )
+        inicio = time.time()
+        meta = {
+            "dispatch_id": dispatch_id, "pid": proc.pid, "pid_creado_epoch": _creacion_proceso(proc.pid),
+            "agent": agent, "bolsa": params["bolsa"], "modelo": params["modelo"],
+            "politica": params["politica"], "force": params["force"], "estado": "en_curso",
+            "started_at": datetime.fromtimestamp(inicio, UTC).isoformat(timespec="seconds"),
+            "started_epoch": inicio, "timeout_s": params["timeout_s"],
+            "margen_timeout_s": _MARGEN_TIMEOUT_ASYNC_S,
+            "log_stdout": str(log_out), "log_stderr": str(log_err),
+        }
+        if decision_dict is not None:
+            meta["enrutamiento"] = decision_dict
+        _escribir_json_atomico(carpeta / "meta.json", meta)
+    except Exception as exc:  # noqa: BLE001
+        if proc is not None and proc.poll() is None:
+            _terminar_arbol(proc.pid, proc)  # sin meta no habria forma de seguirlo: no dejar huerfanos
+        return _resultado_tool(
+            {"estado": "error", "agent_id": params.get("agent"), "motivo_fallo": redactar_linea(str(exc)) or type(exc).__name__},
+            is_error=True,
+        )
+    _PROCESOS_ASYNC[dispatch_id] = proc
+    resumen: dict[str, Any] = {
+        "dispatch_id": dispatch_id, "pid": proc.pid, "agent": agent, "bolsa": params["bolsa"],
+        "log_path": str(log_out), "estado": "en_curso",
+    }
+    if decision_dict is not None:
+        resumen["enrutamiento"] = decision_dict
+        if aviso_fallback:
+            resumen["aviso_fallback"] = True
+    return _resultado_tool(resumen, is_error=False)
+
+
+def _terminar_arbol(pid: Any, proc: subprocess.Popen | None = None) -> int | None:
+    """Termina el arbol del despacho (Windows: taskkill /T /F; POSIX: SIGTERM al grupo y luego
+    SIGKILL). Devuelve el rc si se conoce."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if os.name == "nt":
+        with contextlib.suppress(OSError):
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
+    else:
+        with contextlib.suppress(OSError):
+            os.killpg(os.getpgid(pid), signal.SIGTERM)
+    if proc is None:
+        return None
+    try:
+        return proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            return proc.wait(timeout=5)
+    return proc.poll()
+
+
+def _leer_log(ruta: Path) -> str:
+    try:
+        with open(ruta, "rb") as fh:
+            tam = os.fstat(fh.fileno()).st_size
+            if tam > _MAX_LECTURA_LOG_ASYNC:
+                fh.seek(tam - _MAX_LECTURA_LOG_ASYNC)
+            return fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _parsear_resultado_delegacion(texto: str) -> dict[str, Any] | None:
+    """Ultimo objeto JSON de nivel superior que cierra el stdout de `delegacion` (`indent=2`)."""
+    limpio = (texto or "").strip()
+    if not limpio:
+        return None
+    decoder = json.JSONDecoder()
+    posiciones = [0] + [m.start() + 1 for m in re.finditer(r"\n\{", limpio)]
+    for pos in reversed(posiciones):
+        if limpio[pos : pos + 1] != "{":
+            continue
+        try:
+            obj, fin = decoder.raw_decode(limpio, pos)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and not limpio[fin:].strip() and ("agent_id" in obj or "completado" in obj):
+            return obj
+    return None
+
+
+def _buscar_traza_en_salida(texto: str) -> Any:
+    for linea in reversed((texto or "").splitlines()):
+        limpia = linea.strip()
+        if "traza_validacion_cascada" not in limpia or not limpia.startswith("{"):
+            continue
+        with contextlib.suppress(json.JSONDecodeError):
+            obj = json.loads(limpia)
+            if isinstance(obj, dict) and obj.get("traza_validacion_cascada"):
+                return obj["traza_validacion_cascada"]
+    return None
+
+
+def _cerrar_despacho_async(
+    carpeta: Path, meta: dict[str, Any], *, rc: int | None, elapsed_s: float,
+    forzar_timeout: bool, motivo_timeout: str | None = None,
+) -> dict[str, Any]:
+    """Arma el resumen final, lo persiste en `meta.json` (idempotente) y suelta el registro."""
+    from src.core.qa_verificador import redactar_linea
+
+    log_out = Path(meta.get("log_stdout") or carpeta / "stdout.log")
+    log_err = Path(meta.get("log_stderr") or carpeta / "stderr.log")
+    texto_out, texto_err = _leer_log(log_out), _leer_log(log_err)
+    agent = str(meta.get("agent") or "")
+    resultado_deleg = _parsear_resultado_delegacion(texto_out)
+    resumen: dict[str, Any] = {}
+    if resultado_deleg is not None:
+        resumen = _armar_resumen_despacho(resultado_deleg, agent, elapsed_s, None, False, redactar_linea)
+        respuesta = resumen.get("respuesta")
+        traza = resultado_deleg.get("traza_validacion_cascada")
+    else:
+        # stdout crudo (p. ej. JSONL de agy): `_extraer_texto_stdout` nunca pierde el texto.
+        respuesta = _formatear_respuesta("completado", {}, texto_out, redactar_linea)
+        traza = _buscar_traza_en_salida(texto_out)
+    returncode = rc if rc is not None else (resultado_deleg or {}).get("returncode")
+
+    if forzar_timeout:
+        estado = "timeout"
+    elif resultado_deleg is not None:
+        estado = "completado" if resumen.get("completado") and rc in (None, 0) else "fallido"
+    else:
+        estado = "completado" if respuesta and returncode in (None, 0) else "fallido"
+
+    motivo_fallo: str | None = None
+    if estado != "completado":
+        cola_err = redactar_linea(texto_err.strip()[-_MAX_MOTIVO_CHARS:]) if texto_err.strip() else None
+        motivo_fallo = (
+            motivo_timeout if forzar_timeout else None
+        ) or resumen.get("motivo_fallo") or cola_err or (
+            f"returncode={returncode}" if returncode not in (None, 0) else "sin respuesta en stdout"
+        )
+        motivo_fallo = str(motivo_fallo)[:_MAX_MOTIVO_CHARS]
+
+    final: dict[str, Any] = {
+        **resumen,
+        "dispatch_id": meta.get("dispatch_id"), "estado": estado, "completado": estado == "completado",
+        "pid": meta.get("pid"), "agent": agent, "bolsa": meta.get("bolsa"),
+        "elapsed_s": elapsed_s, "returncode": returncode, "respuesta": respuesta,
+        "log_path": str(log_out), "log_stderr": str(log_err),
+        "traza_validacion": traza, "motivo_fallo": motivo_fallo,
+    }
+    meta_final = {
+        **meta, "estado": estado, "returncode": returncode, "elapsed_s": elapsed_s,
+        "finished_at": datetime.now(UTC).isoformat(timespec="seconds"), "resultado": final,
+    }
+    with contextlib.suppress(OSError):
+        _escribir_json_atomico(carpeta / "meta.json", meta_final)
+    _PROCESOS_ASYNC.pop(str(meta.get("dispatch_id")), None)
+    return final
+
+
+def _ejecutar_estado_despacho(args: dict[str, Any]) -> dict[str, Any]:
+    """Consulta (sin bloquear) un despacho async; termina el arbol si vencio su timeout."""
+    dispatch_id = args.get("dispatch_id")
+    if not isinstance(dispatch_id, str) or not _RE_DISPATCH_ID.match(dispatch_id.strip()):
+        return _resultado_tool(
+            {"dispatch_id": dispatch_id, "estado": "desconocido", "motivo_fallo": "dispatch_id invalido"},
+            is_error=True,
+        )
+    dispatch_id = dispatch_id.strip()
+    carpeta = _dir_despachos_async() / dispatch_id
+    try:
+        meta = json.loads((carpeta / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        meta = None
+    if not isinstance(meta, dict):
+        return _resultado_tool(
+            {"dispatch_id": dispatch_id, "estado": "desconocido", "motivo_fallo": "dispatch_id inexistente"},
+            is_error=True,
+        )
+    if meta.get("estado") in _ESTADOS_FINALES_ASYNC and isinstance(meta.get("resultado"), dict):
+        return _resultado_tool(meta["resultado"], is_error=meta["estado"] != "completado")
+
+    inicio = float(meta.get("started_epoch") or time.time())
+    elapsed = round(max(0.0, time.time() - inicio), 1)
+    pid = meta.get("pid")
+    proc = _PROCESOS_ASYNC.get(dispatch_id)
+    rc: int | None = None
+    if proc is not None:
+        rc = proc.poll()
+        vivo = rc is None
+    else:
+        vivo = _proceso_coincide(pid, meta.get("pid_creado_epoch"))
+
+    timeout_s = int(meta.get("timeout_s") or _TIMEOUT_DEFAULT)
+    margen = float(meta.get("margen_timeout_s", _MARGEN_TIMEOUT_ASYNC_S))
+    if vivo and elapsed > timeout_s + margen:
+        rc = _terminar_arbol(pid, proc)
+        motivo = f"supero timeout_s={timeout_s} (+{margen:g} s de margen): arbol del despacho terminado"
+        final = _cerrar_despacho_async(carpeta, meta, rc=rc, elapsed_s=elapsed, forzar_timeout=True, motivo_timeout=motivo)
+        return _resultado_tool(final, is_error=True)
+    if vivo:
+        return _resultado_tool(
+            {
+                "dispatch_id": dispatch_id, "estado": "en_curso", "pid": pid, "agent": meta.get("agent"),
+                "bolsa": meta.get("bolsa"), "elapsed_s": elapsed, "timeout_s": timeout_s,
+                "log_path": meta.get("log_stdout"),
+            },
+            is_error=False,
+        )
+    # Termino: la hora de fin aproximada es la ultima escritura de sus logs.
+    fin = inicio
+    for clave in ("log_stdout", "log_stderr"):
+        with contextlib.suppress(OSError, TypeError):
+            fin = max(fin, Path(meta[clave]).stat().st_mtime)
+    elapsed_fin = round(max(0.0, min(fin, time.time()) - inicio), 1)
+    final = _cerrar_despacho_async(carpeta, meta, rc=rc, elapsed_s=elapsed_fin, forzar_timeout=False)
+    return _resultado_tool(final, is_error=final["estado"] != "completado")
+
+
 def _ejecutar_estado_bolsas() -> dict[str, Any]:
     try:
         from src.core.bolsas_motores import obtener_estado_sistema
@@ -395,7 +975,7 @@ def procesar_mensaje(msg: Any, *, stdout_real: Any = None, stderr: Any = None) -
     if not isinstance(params, dict) or not isinstance(params.get("name"), str):
         return _error_rpc(req_id, -32602, "Invalid params: se requiere 'name'.")
     nombre = params["name"]
-    if nombre not in ("despachar_y_esperar", "estado_bolsas"):
+    if nombre not in _TOOLS_VALIDAS:
         return _error_rpc(req_id, -32602, f"Tool desconocida: {nombre}")
     args = {} if params.get("arguments") is None else params["arguments"]
     if not isinstance(args, dict):
@@ -405,7 +985,14 @@ def procesar_mensaje(msg: Any, *, stdout_real: Any = None, stderr: Any = None) -
     modificados = _redirigir_stream_handlers(stdout_real, err_dest)
     try:
         with contextlib.redirect_stdout(err_dest), contextlib.redirect_stderr(err_dest):
-            res = _ejecutar_despachar_y_esperar(args) if nombre == "despachar_y_esperar" else _ejecutar_estado_bolsas()
+            if nombre == "despachar_y_esperar":
+                res = _ejecutar_despachar_y_esperar(args)
+            elif nombre == "despachar_async":
+                res = _ejecutar_despachar_async(args)
+            elif nombre == "estado_despacho":
+                res = _ejecutar_estado_despacho(args)
+            else:
+                res = _ejecutar_estado_bolsas()
     finally:
         if stdout_real is None:
             _restaurar_stream_handlers(modificados)
@@ -497,6 +1084,10 @@ def _main(argv: list[str] | None = None) -> int:
     grupo.add_argument("--imprimir-config-cline", action="store_true", help="Imprime config JSON para Cline.")
     grupo.add_argument("--instalar-cline", action="store_true", help="Instala entrada en cline_mcp_settings.json.")
     parser.add_argument("--ruta-config", default=None, help="Ruta alternativa para --instalar-cline.")
+    parser.add_argument(
+        "--lock-file", default=None,
+        help=f"Lockfile de instancia unica (defecto: ${ENV_LOCK_MCP} o logs/mcp_despacho.lock.json).",
+    )
     args = parser.parse_args(argv)
     if args.imprimir_config_cline:
         _configurar_stream_utf8(sys.stdout, errors="backslashreplace")
@@ -506,7 +1097,34 @@ def _main(argv: list[str] | None = None) -> int:
         return instalar_en_cline(Path(args.ruta_config) if args.ruta_config else None)
     if args.ruta_config:
         parser.error("--ruta-config requiere --instalar-cline")
-    return ejecutar_servidor()
+    return servir_con_candado(args.lock_file)
+
+
+def servir_con_candado(ruta_lock: Path | str | None = None, *, stderr: Any = None) -> int:
+    """Arranca el servidor solo si toma el candado de instancia unica (MCP-INSTANCIAS-MULTIPLES).
+
+    Si otra instancia viva ya lo tiene: aviso JSON estructurado en `stderr` (stdout queda limpio
+    para JSON-RPC), no toca el lock ajeno ni la evidencia y sale con `RC_INSTANCIA_DUPLICADA`.
+    """
+    err = sys.stderr if stderr is None else stderr
+    candado = CandadoInstanciaMCP(ruta_lock)
+    try:
+        candado.adquirir()
+    except (InstanciaDuplicadaError, OSError) as exc:
+        info = exc.info if isinstance(exc, InstanciaDuplicadaError) else {}
+        aviso = {
+            "evento": "mcp_instancia_duplicada", "codigo": CODIGO_INSTANCIA_DUPLICADA,
+            "servidor": _NOMBRE_SERVIDOR, "pid": os.getpid(), "pid_existente": info.get("pid"),
+            "lock": str(candado.ruta), "detalle": str(exc),
+            "ts": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        _configurar_stream_utf8(err, errors="backslashreplace")
+        print(json.dumps(aviso, ensure_ascii=False), file=err, flush=True)
+        return RC_INSTANCIA_DUPLICADA
+    try:
+        return ejecutar_servidor()
+    finally:
+        candado.liberar()
 
 
 if __name__ == "__main__":
