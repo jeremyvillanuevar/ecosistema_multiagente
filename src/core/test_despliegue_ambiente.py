@@ -307,3 +307,79 @@ def test_agregar_al_path_es_idempotente_y_conserva_lo_previo(tmp_path, monkeypat
     marca = "%LOCALAPPDATA%\\agy\\bin"
     assert despliegue_ambiente.directorio_en_path(directorio, rf"C:\Windows;{marca}") is True
 
+
+# --- .env y rutas externas: solo lectura, sin filtrar valores ni secretos ---
+
+
+def test_dotenv_ausente_y_presente_sin_filtrar_valores(tmp_path):
+    secreto = "valor-super-secreto-no-filtrar-12345"
+    ruta_env = tmp_path / ".env"
+
+    ausente = despliegue_ambiente._verificar_dotenv(ruta_env=ruta_env)
+    assert ausente["paso"] == "dotenv_archivo"
+    assert ausente["ok"] is False
+    assert ausente["informativo"] is True
+    assert ".env.example" in ausente["detalle"]
+
+    ruta_env.write_text(f"OPENROUTER_API_KEY={secreto}\n", encoding="utf-8")
+    presente = despliegue_ambiente._verificar_dotenv(ruta_env=ruta_env)
+    assert presente["paso"] == "dotenv_archivo"
+    assert presente["ok"] is True
+    assert secreto not in presente["detalle"]
+
+
+def test_rutas_externas_reporta_estado_sin_filtrar_rutas(tmp_path):
+    corpus = tmp_path / "corpus_privado_no_mostrar"
+    corpus.mkdir()
+    inexistente = tmp_path / "ruta_faltante_no_mostrar"
+    secreto = "token-telegram-no-filtrar-99999"
+    ruta_env = tmp_path / ".env"
+    ruta_env.write_text(
+        "\n".join(
+            [
+                f"TELEGRAM_BOT_TOKEN={secreto}",
+                f'GENEALOGIA_ROOT="{corpus}"',
+                f"GENEALOGIA_REPO_DIR={inexistente}",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    paso = despliegue_ambiente._verificar_rutas_externas(ruta_env=ruta_env, entorno={})
+    assert paso["paso"] == "rutas_externas"
+    assert paso["ok"] is False
+    assert paso["informativo"] is True
+    assert "GENEALOGIA_ROOT=definida (existe)" in paso["detalle"]
+    assert "GENEALOGIA_DIR=no definida" in paso["detalle"]
+    assert "GENEALOGIA_REPO_DIR=definida (no existe)" in paso["detalle"]
+    assert str(corpus) not in paso["detalle"]
+    assert str(inexistente) not in paso["detalle"]
+    assert secreto not in paso["detalle"]
+
+
+def test_rutas_externas_verde_cuando_definidas_existen(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    paso = despliegue_ambiente._verificar_rutas_externas(
+        ruta_env=tmp_path / "no_existe.env",
+        entorno={"GENEALOGIA_ROOT": str(corpus)},
+    )
+    assert paso["ok"] is True
+    assert "GENEALOGIA_ROOT=definida (existe)" in paso["detalle"]
+    assert str(corpus) not in paso["detalle"]
+    assert "GENEALOGIA_DIR=no definida" in paso["detalle"]
+    assert "GENEALOGIA_REPO_DIR=no definida" in paso["detalle"]
+    assert "no definida" in paso["detalle"]
+
+
+def test_check_incluye_dotenv_y_rutas_externas_sin_bloquear(tmp_path, capsys, python_falso, monkeypatch):
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: tmp_path / ".env")
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(["--check", "--ruta-config", str(config)])
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert "[AVISO] dotenv_archivo" in salida
+    assert "[AVISO] rutas_externas" in salida
+    assert "Resultado: verde" in salida
+
+

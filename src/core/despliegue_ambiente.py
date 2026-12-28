@@ -42,6 +42,7 @@ RUTA_AGY_PERFIL = ("AppData", "Local", "agy", "bin", "agy.exe")
 _SUBLLAVE_ENTORNO = "Environment"
 _NOMBRE_PATH = "Path"
 _MARCA_LOCALAPPDATA = "%localappdata%"
+CLAVES_RUTAS_EXTERNAS = ("GENEALOGIA_ROOT", "GENEALOGIA_DIR", "GENEALOGIA_REPO_DIR")
 
 
 def _paso(nombre: str, ok: bool, detalle: str, *, informativo: bool = False) -> dict[str, Any]:
@@ -68,6 +69,87 @@ def ruta_config_defecto() -> Path:
 def ruta_python_venv() -> Path:
     """Interprete que el ambiente nuevo debe tener en la raiz del repo."""
     return _ROOT / ".venv" / "Scripts" / "python.exe"
+
+
+def ruta_dotenv() -> Path:
+    """Ruta esperada del archivo `.env` en la raiz del repo (nunca se imprimen sus valores)."""
+    return _ROOT / ".env"
+
+
+def _leer_claves_rutas_dotenv(ruta_env: Path) -> dict[str, str]:
+    """Extrae SOLO `CLAVES_RUTAS_EXTERNAS` de `.env` con stdlib (nunca toca secretos)."""
+    encontradas: dict[str, str] = {}
+    if not ruta_env.is_file():
+        return encontradas
+    try:
+        contenido = ruta_env.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return encontradas
+    objetivo = set(CLAVES_RUTAS_EXTERNAS)
+    for linea in contenido.splitlines():
+        limpia = linea.strip()
+        if not limpia or limpia.startswith("#") or "=" not in limpia:
+            continue
+        clave, valor = limpia.split("=", 1)
+        clave = clave.strip()
+        if clave not in objetivo:
+            continue
+        valor = valor.strip()
+        if len(valor) >= 2 and valor[0] == valor[-1] and valor[0] in ("'", '"'):
+            valor = valor[1:-1].strip()
+        if valor:
+            encontradas[clave] = valor
+    return encontradas
+
+
+def _verificar_dotenv(*, ruta_env: Path | None = None) -> dict[str, Any]:
+    """Paso informativo `dotenv_archivo`: solo presencia de `.env`, sin inspeccionar valores."""
+    ruta = Path(ruta_env) if ruta_env is not None else ruta_dotenv()
+    if ruta.is_file():
+        return _paso("dotenv_archivo", True, f"archivo presente: {ruta.name} (valores no inspeccionados)")
+    return _paso(
+        "dotenv_archivo",
+        False,
+        f"falta {ruta.name} en {ruta.parent}; copia .env.example a .env y completa las claves locales",
+        informativo=True,
+    )
+
+
+def _verificar_rutas_externas(
+    *, ruta_env: Path | None = None, entorno: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """Paso informativo `rutas_externas`: estado booleano sin filtrar valores ni rutas privadas."""
+    ruta = Path(ruta_env) if ruta_env is not None else ruta_dotenv()
+    valores = _leer_claves_rutas_dotenv(ruta)
+    if entorno is not None:
+        for clave in CLAVES_RUTAS_EXTERNAS:
+            val_env = (entorno.get(clave) or "").strip()
+            if val_env:
+                valores[clave] = val_env
+    estados: list[str] = []
+    definidas = 0
+    inexistentes = 0
+    for clave in CLAVES_RUTAS_EXTERNAS:
+        valor = valores.get(clave)
+        if not valor:
+            estados.append(f"{clave}=no definida")
+            continue
+        definidas += 1
+        if Path(valor).exists():
+            estados.append(f"{clave}=definida (existe)")
+        else:
+            inexistentes += 1
+            estados.append(f"{clave}=definida (no existe)")
+    resumen = ", ".join(estados)
+    ok = definidas > 0 and inexistentes == 0
+    if ok:
+        return _paso("rutas_externas", True, resumen)
+    return _paso(
+        "rutas_externas",
+        False,
+        f"{resumen}; configuralas en .env (ver docs/runbooks/RUNBOOK_USUARIO.md seccion 6)",
+        informativo=True,
+    )
 
 
 # --- agy: ejecutable y PATH del usuario (solo lectura del registro; nunca del shell) ---
@@ -334,11 +416,22 @@ def _verificar_import() -> dict[str, Any]:
 
 
 def verificar(
-    ruta_config: Path | None = None, *, prefijo: str = "", comprobar_import: bool = True
+    ruta_config: Path | None = None,
+    *,
+    prefijo: str = "",
+    comprobar_import: bool = True,
+    ruta_env: Path | None = None,
+    entorno: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Chequeo completo (solo lectura): interprete, agy, config MCP e importacion del modulo."""
+    """Chequeo completo (solo lectura): interprete, agy, .env, rutas externas, MCP e importacion."""
     ruta = _resolver_ruta(ruta_config)
-    pasos = [_verificar_python(), _verificar_agy_exe(), _verificar_agy_en_path()]
+    pasos = [
+        _verificar_python(),
+        _verificar_agy_exe(),
+        _verificar_agy_en_path(),
+        _verificar_dotenv(ruta_env=ruta_env),
+        _verificar_rutas_externas(ruta_env=ruta_env, entorno=entorno),
+    ]
     try:
         entrada = _entrada_esperada()
     except Exception as exc:  # noqa: BLE001 - fail-closed con hallazgo nombrado

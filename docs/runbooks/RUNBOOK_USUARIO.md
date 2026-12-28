@@ -1,9 +1,9 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-27
+fecha: 2026-12-28
 tema: Runbook del usuario (desplegar, lanzar, vigilar y cerrar)
-resumen: Como desplegar el ambiente en una maquina nueva, lanzar un encargo a un rol, despachar y vigilar por MCP sin bloquear el shell, leer los codigos de salida y cerrar sin push a semana2.
+resumen: Guia canonica end-to-end para migrar o levantar el ecosistema en Windows, lanzar y vigilar encargos por MCP o CLI, leer codigos de salida y cerrar sin push a semana2.
 ---
 
 # Runbook del usuario: lanzar, vigilar y cerrar un encargo
@@ -212,46 +212,193 @@ La doctrina completa (worktree por sesión, merge `--no-ff`, transición) está 
 
 ## 6. Despliegue en un ambiente nuevo
 
-En una máquina nueva el bootstrap es **un comando**. El único paso manual previo es crear el
-entorno virtual del repo (`python -m venv .venv`) e instalar `requirements`, porque sin intérprete
-nada más se puede comprobar.
+Esta sección es el **único runbook canónico end-to-end** para migrar o levantar el ecosistema en
+una laptop o PC Windows nueva (por ejemplo, al cambiar de equipo). `shared/RUNBOOK_REDESPLIEGUE.md`
+apunta aquí para evitar deriva entre copias.
 
-```powershell
-# 1) diagnóstico: solo lectura, no escribe nada. rc 0 = verde
-& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --check
+### Checklist rápida de migración multi-proyecto
 
-# 2) instala/actualiza la entrada MCP `ecosistema-despacho` y revalida al final
-& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --aplicar
+```text
+[ ] Proyecto 1: Ecosistema_Multiagente clonado en la rama de trabajo (PER1)
+[ ] Python 3.14 recomendado (3.13+ aceptado), verificado con `py -0p`
+[ ] `.venv` creado e instalado con `pip install -r requirements.txt`
+[ ] `.env` creado a partir de `.env.example` (siempre fuera de Git)
+[ ] Identidad local de Git configurada (`user.name` y `user.email`)
+[ ] `agy` verificado/instalado (`agy_exe` y `agy_en_path`)
+[ ] MCP `ecosistema-despacho` registrado y validado (`despliegue_ambiente --check` / `--aplicar`)
+[ ] Verificación final: `candado_ssot --check`, `skillopt_gobierno --check` y `pytest`
+[ ] Servicio 2 (opcional): buzón de Telegram verificado en SOLO 1 PC a la vez
+[ ] Recurso 3: carpeta sincronizada de corpus/datos externos montada (`GENEALOGIA_ROOT` / `GENEALOGIA_DIR`)
+[ ] Proyecto 4: repo companion de herramientas/visor clonado (`GENEALOGIA_REPO_DIR`)
+[ ] Paso 5: autenticación local ejecutada (`agy login` y `cline auth`)
 ```
 
-`--check` recorre **nueve pasos** con nombre estable y, si alguno falla, cierra con
-`Resultado: N hallazgo(s) -> <pasos>` y `rc != 0`. Cada paso dice qué comprueba:
+### Proyecto 1 — `Ecosistema_Multiagente`
 
-| Paso | Qué valida |
-| :--- | :--- |
-| `python_venv` | Existe el intérprete del entorno virtual del repo (`.venv/Scripts/python.exe`). |
-| `mcp_entrada` | La config de servidores MCP existe, es JSON válido y contiene la entrada `ecosistema-despacho`. |
-| `mcp_command` | El `command` de la entrada apunta al intérprete de **este** repo (ruta resuelta). |
-| `mcp_args` | Los `args` son los del servidor de despacho (`-m src.core.mcp_despacho`). |
-| `mcp_cwd` | El `cwd` es la raíz del repo. |
-| `mcp_timeout` | El `timeout` es el esperado (1800 s). |
-| `mcp_disabled` | La entrada está **habilitada** (`disabled: false`). |
-| `mcp_auto_approve` | `autoApprove` incluye `despachar_y_esperar`: sin esto cada despacho pediría un clic. |
-| `import_modulo` | El módulo del servidor MCP importa con el intérprete del entorno virtual. |
+1. **Clonar el repositorio y posicionarse en la rama de trabajo:**
 
-- `--aplicar` **reutiliza** el instalador del MCP (con su copia de respaldo y su escritura atómica),
-  no reimplementa nada, y **revalida al final** con los mismos pasos prefijados `check_`.
-- **`rc != 0` significa «ambiente incompleto»**, no «despacho fallido»: no se gastó nada ni se lanzó
-  ningún hijo. El detalle nombra el paso y el valor encontrado, así que se corrige ese paso y se
-  repite el chequeo.
-- `--json` imprime `{"ok": bool, "pasos": [{"paso", "ok", "detalle"}]}` para automatizar: es la forma
-  de usarlo como compuerta en CI o antes de un push (se evalúa `ok`).
-- `--ruta-config` apunta a otra config de servidores MCP (para pruebas; nunca la real).
-- **Fail-closed:** sin el entorno virtual creado, `--aplicar` **no instala nada** (el paso
-  `instalar_mcp` queda omitido) y falla en `python_venv`; primero se crea el entorno y se instalan
-  `requirements`.
-- La vía de despacho que esta entrada habilita está en §3.1. La lógica del script **no se copia
-  aquí**: la fuente es `src/core/despliegue_ambiente.py`.
+   ```powershell
+   git clone <url-del-repo> Ecosistema_Multiagente
+   Set-Location 'C:\Proyectos\Ecosistema_Multiagente'
+   git checkout PER1
+   ```
+
+   No hagas push ni cambies la rama congelada `semana2` (ver `docs/POLITICA_RAMAS.md`).
+
+2. **Versión de Python:** se recomienda **Python 3.14** (alineado con CI y `ruff.toml`), y se
+   acepta **Python 3.13+** si 3.14 no está instalado en el equipo. Comprueba qué intérpretes
+   tienes instalados con:
+
+   ```powershell
+   py -0p
+   ```
+
+3. **Crear `.venv` e instalar dependencias:** el entorno virtual es local y desechable (no se
+   copia entre máquinas ni se versiona).
+
+   ```powershell
+   py -3.14 -m venv .venv   # o `py -3.13 -m venv .venv` si usas 3.13+
+   & .venv\Scripts\python.exe -m pip install --upgrade pip
+   & .venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+4. **Crear `.env` a partir de `.env.example`:**
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   Completa las claves locales en `.env` (fuera de Git; **nunca** commitees secretos ni imprimas
+   valores de `.env` en logs o chats). La política de llaves por propósito está en
+   `shared/RUNBOOK_LLAVES_POR_PROPOSITO.md`.
+
+5. **Configurar la identidad local de Git:**
+
+   ```powershell
+   git config user.name "<TU_NOMBRE>"
+   git config user.email "<TU_CORREO>"
+   ```
+
+6. **Verificar/instalar `agy` (`agy_exe` y `agy_en_path`):**
+
+   El bootstrap localiza `agy` en el `PATH` o en `%LOCALAPPDATA%\agy\bin\agy.exe` (`agy_exe`) y
+   comprueba si esa carpeta está en el `PATH` del **usuario** en `HKCU\Environment`
+   (`agy_en_path`). Con `--aplicar` agrega esa carpeta al final del `PATH` del usuario de forma
+   idempotente y notifica `WM_SETTINGCHANGE`.
+
+   > **Nota (`RUNBOOK-AGY-PATH`):** tener `agy` en el `PATH` por sí solo **no** habilita la
+   > ejecución de `command` en modo headless (la acción puede ser auto-denegada según el modo y
+   > los permisos del entorno). Valida el ejecutable y sus permisos reales antes de despachar
+   > tareas que requieran shell.
+
+   Para **revertir** el cambio de `PATH` si fuera necesario: elimina manualmente la entrada
+   `%LOCALAPPDATA%\agy\bin` en *Variables de entorno del usuario* (o desde `HKCU\Environment`,
+   clave `Path`) y abre una nueva terminal.
+
+7. **Registrar y validar el servidor MCP `ecosistema-despacho`:**
+
+   ```powershell
+   # 1) diagnóstico: solo lectura, no escribe nada. rc 0 = verde
+   & .venv\Scripts\python.exe -m src.core.despliegue_ambiente --check
+
+   # 2) instala/actualiza la entrada MCP `ecosistema-despacho`, agrega agy al PATH si falta y revalida
+   & .venv\Scripts\python.exe -m src.core.despliegue_ambiente --aplicar
+   ```
+
+   `--check` recorre pasos con nombre estable. Los pasos obligatorios determinan el código de
+   salida (`rc != 0` = ambiente incompleto, no se lanzó ningún hijo ni se gastó presupuesto); los
+   informativos muestran `AVISO` sin bloquear el veredicto:
+
+   | Paso | Tipo | Qué valida |
+   | :--- | :--- | :--- |
+   | `python_venv` | obligatorio | Existe el intérprete del entorno virtual del repo (`.venv/Scripts/python.exe`). |
+   | `agy_exe` | informativo | Localiza el ejecutable `agy` (`PATH` o `%LOCALAPPDATA%\agy\bin\agy.exe`). |
+   | `agy_en_path` | informativo | Comprueba si la carpeta de `agy` está en el `PATH` del usuario (`HKCU\Environment`). |
+   | `dotenv_archivo` | informativo | Comprueba si existe `.env` en la raíz (sin leer ni imprimir secretos). |
+   | `rutas_externas` | informativo | Indica si `GENEALOGIA_ROOT`, `GENEALOGIA_DIR` y `GENEALOGIA_REPO_DIR` están definidas y si las rutas existen (sin imprimir valores). |
+   | `mcp_entrada` | obligatorio | La config de servidores MCP existe, es JSON válido y contiene la entrada `ecosistema-despacho`. |
+   | `mcp_command` | obligatorio | El `command` de la entrada apunta al intérprete de **este** repo (ruta resuelta). |
+   | `mcp_args` | obligatorio | Los `args` son los del servidor de despacho (`-m src.core.mcp_despacho`). |
+   | `mcp_cwd` | obligatorio | El `cwd` es la raíz del repo. |
+   | `mcp_timeout` | obligatorio | El `timeout` es el esperado (1800 s). |
+   | `mcp_disabled` | obligatorio | La entrada está **habilitada** (`disabled: false`). |
+   | `mcp_auto_approve` | obligatorio | `autoApprove` incluye `despachar_y_esperar`: sin esto cada despacho pediría un clic. |
+   | `import_modulo` | obligatorio | El módulo del servidor MCP importa con el intérprete del entorno virtual. |
+
+   - `--aplicar` **reutiliza** el instalador del MCP (con respaldo y escritura atómica) y
+     **revalida al final** con los mismos pasos prefijados `check_`.
+   - `--json` imprime `{"ok": bool, "pasos": [{"paso", "ok", "detalle", "informativo"}]}` para
+     automatización o CI.
+   - `--ruta-config` apunta a otra config de servidores MCP (para pruebas; nunca la real).
+   - **Fail-closed:** sin el entorno virtual creado, `--aplicar` **no instala nada** (el paso
+     `instalar_mcp` queda omitido) y falla en `python_venv`.
+
+8. **Verificación final:**
+
+   ```powershell
+   & .venv\Scripts\python.exe -m src.core.candado_ssot --check
+   & .venv\Scripts\python.exe -m src.core.skillopt_gobierno --check
+   & .venv\Scripts\python.exe -m pytest -q
+   ```
+
+   Para el detalle de los módulos y el diseño, la fuente es `src/core/despliegue_ambiente.py`.
+
+### Servicio 2 — Buzón de Telegram (opcional)
+
+> **Advertencia importante:** mantén el buzón activo en **SOLO 1 PC a la vez**. Si dos equipos
+> corren long-polling con el mismo token simultáneamente, Telegram devuelve `409 Conflict` y ambos
+> pierden mensajes. Antes de activarlo en el equipo nuevo, detén o desregistra el buzón en el
+> equipo anterior.
+
+1. Completa `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en `.env`.
+2. Comprueba el estado actual:
+
+   ```powershell
+   & .venv\Scripts\python.exe -m src.core.buzon_ordenes estado
+   ```
+
+3. Registra el autoarranque en Windows (idempotente):
+
+   ```powershell
+   .\scripts\registrar_buzon_autoarranque.ps1 -Registrar
+   .\scripts\registrar_buzon_autoarranque.ps1 -Estado
+   ```
+
+   Si prefieres iniciarlo manualmente (sin autoarranque), sigue el procedimiento documentado en
+   `shared/RUNBOOK_BUZON_ORDENES.md`.
+
+### Proyecto/Recurso 3 — Carpeta sincronizada de corpus/datos externos
+
+1. Monta la unidad en la nube o carpeta local sincronizada que contiene los datos externos (por
+   ejemplo, `C:\Ruta\Al\Corpus` con el archivo `ejemplo.ged`).
+2. Configura `GENEALOGIA_ROOT` y `GENEALOGIA_DIR` en `.env` apuntando a esa carpeta (nunca
+   hardcodees rutas personales en código ni en documentos versionados).
+3. **Límite `MAX_PATH` de Windows:** mantén la ruta base corta para que ningún archivo anidado
+   supere los **260 caracteres**; evita anidar carpetas con nombres largos dentro de unidades
+   sincronizadas.
+
+### Proyecto 4 — Repo companion de herramientas/visor local
+
+1. Clona el repositorio privado companion de herramientas/visor en una ruta local corta (por
+   ejemplo, `C:\Ruta\Al\RepoCompanion`).
+2. Configura `GENEALOGIA_REPO_DIR` en `.env` apuntando a la raíz de ese clon.
+3. No copies datos familiares ni archivos `.ged` privados dentro de `Ecosistema_Multiagente`.
+
+### Paso 5 — Autenticación local de herramientas CLI/IDE
+
+Ejecuta la autenticación interactiva en el equipo nuevo (las credenciales quedan en el perfil del
+usuario, **fuera de Git**, y no deben copiarse desde el equipo anterior):
+
+```powershell
+# Autenticación de agy
+agy login
+
+# Autenticación interactiva de Cline (sin pasar la llave en la línea de comando)
+cline auth
+```
+
+Al dar de baja un equipo anterior, revoca las claves de API asociadas a ese equipo en tu
+proveedor.
 
 ## 7. Mantenimiento de este runbook
 
