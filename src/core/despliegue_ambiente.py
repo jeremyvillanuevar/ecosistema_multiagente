@@ -27,8 +27,11 @@ import argparse
 import contextlib
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +46,7 @@ _SUBLLAVE_ENTORNO = "Environment"
 _NOMBRE_PATH = "Path"
 _MARCA_LOCALAPPDATA = "%localappdata%"
 CLAVES_RUTAS_EXTERNAS = ("GENEALOGIA_ROOT", "GENEALOGIA_DIR", "GENEALOGIA_REPO_DIR")
+ENV_ORIGEN_VAR = "ECOSISTEMA_ENV_ORIGEN"
 
 
 def _paso(nombre: str, ok: bool, detalle: str, *, informativo: bool = False) -> dict[str, Any]:
@@ -74,6 +78,67 @@ def ruta_python_venv() -> Path:
 def ruta_dotenv() -> Path:
     """Ruta esperada del archivo `.env` en la raiz del repo (nunca se imprimen sus valores)."""
     return _ROOT / ".env"
+
+
+def _resolver_origen_env(
+    env_origen: str | Path | None = None, *, entorno: Mapping[str, str] | None = None
+) -> Path | None:
+    """Resuelve la ruta al `.env` de origen desde `--env-origen` o `ECOSISTEMA_ENV_ORIGEN`."""
+    crudo: str | None = None
+    if env_origen is not None:
+        crudo = str(env_origen).strip()
+    if not crudo:
+        fuente = entorno if entorno is not None else os.environ
+        crudo = (fuente.get(ENV_ORIGEN_VAR) or "").strip()
+    if not crudo:
+        return None
+    ruta = Path(crudo)
+    if ruta.is_dir():
+        return ruta / ".env"
+    return ruta
+
+
+def _verificar_env_origen(origen: Path) -> dict[str, Any]:
+    """Paso informativo `env_origen`: solo comprueba existencia, nunca contenido ni ruta."""
+    if origen.is_file():
+        return _paso("env_origen", True, "archivo .env de origen alcanzable (contenido no inspeccionado)")
+    return _paso(
+        "env_origen",
+        False,
+        "origen no encontrado: el archivo .env de origen no es alcanzable",
+        informativo=True,
+    )
+
+
+def aplicar_env_origen(
+    origen: Path, *, destino: Path | None = None, forzar: bool = False
+) -> dict[str, Any]:
+    """Copia `.env` desde `origen` hacia el repo sin imprimir contenido ni sobrescribir sin `forzar`."""
+    ruta_destino = Path(destino) if destino is not None else ruta_dotenv()
+    if not origen.is_file():
+        return _paso("env_copia", False, "origen no encontrado: no se copio .env", informativo=True)
+    existia = ruta_destino.exists()
+    if existia and not forzar:
+        return _paso(
+            "env_copia",
+            True,
+            "omitido: .env ya existe en el repo (usa --forzar-env para sobrescribir)",
+        )
+    try:
+        ruta_destino.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(origen, ruta_destino)
+    except shutil.SameFileError:
+        return _paso("env_copia", True, "omitido: el origen y el destino son el mismo archivo")
+    except OSError as exc:
+        return _paso(
+            "env_copia",
+            False,
+            f"error al copiar .env desde el origen ({type(exc).__name__})",
+            informativo=True,
+        )
+    if existia:
+        return _paso("env_copia", True, "copiado: .env sobrescrito desde el origen (--forzar-env)")
+    return _paso("env_copia", True, "copiado: .env creado desde el origen")
 
 
 def _leer_claves_rutas_dotenv(ruta_env: Path) -> dict[str, str]:
@@ -422,6 +487,7 @@ def verificar(
     comprobar_import: bool = True,
     ruta_env: Path | None = None,
     entorno: dict[str, str] | None = None,
+    env_origen: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Chequeo completo (solo lectura): interprete, agy, .env, rutas externas, MCP e importacion."""
     ruta = _resolver_ruta(ruta_config)
@@ -432,6 +498,9 @@ def verificar(
         _verificar_dotenv(ruta_env=ruta_env),
         _verificar_rutas_externas(ruta_env=ruta_env, entorno=entorno),
     ]
+    origen = _resolver_origen_env(env_origen, entorno=entorno)
+    if origen is not None:
+        pasos.append(_verificar_env_origen(origen))
     try:
         entrada = _entrada_esperada()
     except Exception as exc:  # noqa: BLE001 - fail-closed con hallazgo nombrado
@@ -445,10 +514,21 @@ def verificar(
     return pasos
 
 
-def aplicar(ruta_config: Path | None = None, *, comprobar_import: bool = True) -> list[dict[str, Any]]:
+def aplicar(
+    ruta_config: Path | None = None,
+    *,
+    comprobar_import: bool = True,
+    env_origen: str | Path | None = None,
+    forzar_env: bool = False,
+    ruta_env: Path | None = None,
+    entorno: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Pasos idempotentes de bootstrap; al final revalida con `verificar()`."""
     ruta = _resolver_ruta(ruta_config)
     pasos: list[dict[str, Any]] = [_verificar_python()]
+    origen = _resolver_origen_env(env_origen, entorno=entorno)
+    if origen is not None:
+        pasos.append(aplicar_env_origen(origen, destino=ruta_env, forzar=forzar_env))
     if not ruta_python_venv().is_file():
         pasos.append(_paso("instalar_mcp", False, "omitido (fail-closed): falta el interprete del .venv"))
     else:
@@ -464,7 +544,16 @@ def aplicar(ruta_config: Path | None = None, *, comprobar_import: bool = True) -
             detalle = " ".join(buffer.getvalue().split()) or f"instalar_en_cline devolvio rc {rc}"
             pasos.append(_paso("instalar_mcp", rc == 0, detalle))
     pasos.append(aplicar_agy_en_path())
-    pasos.extend(verificar(ruta, prefijo="check_", comprobar_import=comprobar_import))
+    pasos.extend(
+        verificar(
+            ruta,
+            prefijo="check_",
+            comprobar_import=comprobar_import,
+            ruta_env=ruta_env,
+            entorno=entorno,
+            env_origen=env_origen,
+        )
+    )
     return pasos
 
 
@@ -495,11 +584,24 @@ def _main(argv: list[str] | None = None) -> int:
     grupo.add_argument("--aplicar", action="store_true", help="Aplica los pasos idempotentes y revalida.")
     parser.add_argument("--json", action="store_true", help='Salida JSON: {"ok": bool, "pasos": [...]}.')
     parser.add_argument("--ruta-config", default=None, help="Ruta alternativa de la config MCP (pruebas).")
+    parser.add_argument(
+        "--env-origen",
+        default=None,
+        help=f"Ruta a un archivo .env o directorio que contiene .env (respaldo: {ENV_ORIGEN_VAR}).",
+    )
+    parser.add_argument(
+        "--forzar-env",
+        action="store_true",
+        help="Con --aplicar, sobrescribe el archivo .env del repo si ya existe.",
+    )
     args = parser.parse_args(argv)
 
     _configurar_stream_utf8(sys.stdout)
     ruta = Path(args.ruta_config) if args.ruta_config else None
-    pasos = aplicar(ruta) if args.aplicar else verificar(ruta)
+    if args.aplicar:
+        pasos = aplicar(ruta, env_origen=args.env_origen, forzar_env=args.forzar_env)
+    else:
+        pasos = verificar(ruta, env_origen=args.env_origen)
     ok = all(paso["ok"] for paso in pasos if not paso.get("informativo"))
     if args.json:
         print(json.dumps({"ok": ok, "pasos": pasos}, ensure_ascii=False, indent=2))

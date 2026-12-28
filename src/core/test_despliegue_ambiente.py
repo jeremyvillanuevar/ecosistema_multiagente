@@ -383,3 +383,142 @@ def test_check_incluye_dotenv_y_rutas_externas_sin_bloquear(tmp_path, capsys, py
     assert "Resultado: verde" in salida
 
 
+# --- Copia automatica de .env desde carpeta/archivo privado externo ---
+
+
+def test_aplicar_copia_env_desde_archivo(tmp_path, capsys, python_falso, monkeypatch):
+    destino = tmp_path / "repo" / ".env"
+    origen = tmp_path / "privado" / "mi.env"
+    origen.parent.mkdir(parents=True)
+    origen.write_text("DUMMY_KEY=1\nDUMMY_SECRET=valor-ficticio-no-imprimir\n", encoding="utf-8")
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
+
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(
+        ["--aplicar", "--ruta-config", str(config), "--env-origen", str(origen)]
+    )
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert destino.is_file()
+    assert destino.read_text(encoding="utf-8") == origen.read_text(encoding="utf-8")
+    assert "env_copia" in salida
+    assert "copiado" in salida
+    assert "valor-ficticio-no-imprimir" not in salida
+    assert "DUMMY_KEY=1" not in salida
+
+
+def test_aplicar_copia_env_desde_directorio(tmp_path, capsys, python_falso, monkeypatch):
+    destino = tmp_path / "repo" / ".env"
+    carpeta_origen = tmp_path / "carpeta_privada"
+    carpeta_origen.mkdir(parents=True)
+    archivo_origen = carpeta_origen / ".env"
+    archivo_origen.write_text("DUMMY_KEY=2\n", encoding="utf-8")
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
+
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(
+        ["--aplicar", "--ruta-config", str(config), "--env-origen", str(carpeta_origen)]
+    )
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert destino.is_file()
+    assert destino.read_text(encoding="utf-8") == "DUMMY_KEY=2\n"
+    assert "copiado" in salida
+    assert "DUMMY_KEY=2" not in salida
+
+
+def test_aplicar_omite_si_env_destino_ya_existe(tmp_path, capsys, python_falso, monkeypatch):
+    destino = tmp_path / "repo" / ".env"
+    destino.parent.mkdir(parents=True)
+    destino.write_text("DUMMY_EXISTENTE=original\n", encoding="utf-8")
+    origen = tmp_path / "origen.env"
+    origen.write_text("DUMMY_KEY=nuevo\n", encoding="utf-8")
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
+
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(
+        ["--aplicar", "--ruta-config", str(config), "--env-origen", str(origen)]
+    )
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert destino.read_text(encoding="utf-8") == "DUMMY_EXISTENTE=original\n"
+    assert "omitido" in salida
+    assert "original" not in salida
+    assert "nuevo" not in salida
+
+
+def test_aplicar_forzar_env_sobrescribe_destino(tmp_path, capsys, python_falso, monkeypatch):
+    destino = tmp_path / "repo" / ".env"
+    destino.parent.mkdir(parents=True)
+    destino.write_text("DUMMY_EXISTENTE=original\n", encoding="utf-8")
+    origen = tmp_path / "origen.env"
+    origen.write_text("DUMMY_KEY=reemplazo\n", encoding="utf-8")
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
+
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(
+        ["--aplicar", "--ruta-config", str(config), "--env-origen", str(origen), "--forzar-env"]
+    )
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert destino.read_text(encoding="utf-8") == "DUMMY_KEY=reemplazo\n"
+    assert "sobrescrito" in salida
+    assert "original" not in salida
+    assert "reemplazo" not in salida
+
+
+def test_env_origen_inexistente_manejado_limpiamente(tmp_path, capsys, python_falso, monkeypatch):
+    destino = tmp_path / "repo" / ".env"
+    inexistente = tmp_path / "no_existe" / ".env"
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
+
+    config = _config_coherente(tmp_path, capsys)
+    rc_check = despliegue_ambiente._main(
+        ["--check", "--ruta-config", str(config), "--env-origen", str(inexistente)]
+    )
+    salida_check = capsys.readouterr().out
+    assert rc_check == 0, salida_check
+    assert "env_origen" in salida_check
+    assert "no encontrado" in salida_check
+
+    rc_aplicar = despliegue_ambiente._main(
+        ["--aplicar", "--ruta-config", str(config), "--env-origen", str(inexistente)]
+    )
+    salida_aplicar = capsys.readouterr().out
+    assert rc_aplicar == 0, salida_aplicar
+    assert "env_copia" in salida_aplicar
+    assert "origen no encontrado" in salida_aplicar
+    assert not destino.exists()
+
+
+def test_env_origen_respaldo_variable_entorno(tmp_path, capsys, python_falso, monkeypatch):
+    destino = tmp_path / "repo" / ".env"
+    carpeta_origen = tmp_path / "drive_privado"
+    carpeta_origen.mkdir(parents=True)
+    (carpeta_origen / ".env").write_text("DUMMY_KEY=desde-env\n", encoding="utf-8")
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.setenv("ECOSISTEMA_ENV_ORIGEN", str(carpeta_origen))
+
+    config = _config_coherente(tmp_path, capsys)
+    rc_check = despliegue_ambiente._main(["--check", "--ruta-config", str(config)])
+    salida_check = capsys.readouterr().out
+    assert rc_check == 0, salida_check
+    assert "env_origen" in salida_check
+    assert "alcanzable" in salida_check
+    assert "desde-env" not in salida_check
+
+    rc_aplicar = despliegue_ambiente._main(["--aplicar", "--ruta-config", str(config)])
+    salida_aplicar = capsys.readouterr().out
+    assert rc_aplicar == 0, salida_aplicar
+    assert destino.read_text(encoding="utf-8") == "DUMMY_KEY=desde-env\n"
+    assert "copiado" in salida_aplicar
+    assert "desde-env" not in salida_aplicar
+    assert str(carpeta_origen) not in salida_aplicar
+
+
+

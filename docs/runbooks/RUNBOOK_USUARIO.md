@@ -262,7 +262,23 @@ apunta aquí para evitar deriva entre copias.
    & .venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 
-4. **Crear `.env` a partir de `.env.example`:**
+4. **Crear `.env` (copia automática o desde `.env.example`):**
+
+   Si guardas tu `.env` maestro en una carpeta privada externa (por ejemplo, una unidad en la
+   nube sin compartir), puedes copiarlo automáticamente al ejecutar `--aplicar`:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m src.core.despliegue_ambiente --aplicar --env-origen "<RUTA_CARPETA_PRIVADA_DRIVE>"
+   ```
+
+   También puedes omitir `--env-origen` definiendo la variable de entorno
+   `ECOSISTEMA_ENV_ORIGEN` con la ruta a la carpeta o al archivo `.env` de origen. Por defecto no
+   sobrescribe un `.env` ya existente salvo que agregues `--forzar-env`.
+
+   > **Seguridad:** mantén esa carpeta en la nube estrictamente privada (sin compartir) y nunca
+   > subas `.env` a Git.
+
+   Si prefieres crearlo manualmente:
 
    ```powershell
    Copy-Item .env.example .env
@@ -315,6 +331,7 @@ apunta aquí para evitar deriva entre copias.
    | `agy_exe` | informativo | Localiza el ejecutable `agy` (`PATH` o `%LOCALAPPDATA%\agy\bin\agy.exe`). |
    | `agy_en_path` | informativo | Comprueba si la carpeta de `agy` está en el `PATH` del usuario (`HKCU\Environment`). |
    | `dotenv_archivo` | informativo | Comprueba si existe `.env` en la raíz (sin leer ni imprimir secretos). |
+   | `env_origen` | informativo | Solo si se pasa `--env-origen` o `ECOSISTEMA_ENV_ORIGEN`: indica si el `.env` de origen es alcanzable (sin contenido ni ruta). |
    | `rutas_externas` | informativo | Indica si `GENEALOGIA_ROOT`, `GENEALOGIA_DIR` y `GENEALOGIA_REPO_DIR` están definidas y si las rutas existen (sin imprimir valores). |
    | `mcp_entrada` | obligatorio | La config de servidores MCP existe, es JSON válido y contiene la entrada `ecosistema-despacho`. |
    | `mcp_command` | obligatorio | El `command` de la entrada apunta al intérprete de **este** repo (ruta resuelta). |
@@ -330,6 +347,9 @@ apunta aquí para evitar deriva entre copias.
    - `--json` imprime `{"ok": bool, "pasos": [{"paso", "ok", "detalle", "informativo"}]}` para
      automatización o CI.
    - `--ruta-config` apunta a otra config de servidores MCP (para pruebas; nunca la real).
+   - `--env-origen` acepta una ruta a un archivo `.env` o a un directorio que contiene `.env`
+     (respaldo: `ECOSISTEMA_ENV_ORIGEN`); con `--aplicar` copia solo si no existe ya en el repo,
+     salvo que se pase `--forzar-env`.
    - **Fail-closed:** sin el entorno virtual creado, `--aplicar` **no instala nada** (el paso
      `instalar_mcp` queda omitido) y falla en `python_venv`.
 
