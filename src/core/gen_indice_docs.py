@@ -58,6 +58,7 @@ EXCLUSIONES: dict[str, str] = {
     "src/skills/despachador/SKILL.md": "system prompt del rol (src.core.delegacion)",
     "src/skills/documentador/SKILL.md": "system prompt del rol (src.core.delegacion)",
     "src/skills/investigador-ia/SKILL.md": "system prompt del rol (src.core.delegacion)",
+    "src/skills/investigador-genealogia/SKILL.md": "system prompt del rol (src.core.delegacion)",
     "src/skills/programador/SKILL.md": "system prompt del rol (src.core.delegacion)",
     # Documentos de genealogia leidos como texto por el candado de gobernanza.
     "src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md": "leido como texto por test_config_ssot (candado genealogico)",

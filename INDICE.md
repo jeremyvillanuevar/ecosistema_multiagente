@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 117 documentos con ficha, 32 excluidos de la ficha.
+Total: 117 documentos con ficha, 33 excluidos de la ficha.
 
 ## Vigente
 
@@ -196,6 +196,7 @@ Total: 117 documentos con ficha, 32 excluidos de la ficha.
 | `src/skills/control-costos/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/despachador/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/documentador/SKILL.md` | system prompt del rol (src.core.delegacion) |
+| `src/skills/investigador-genealogia/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/investigador-ia/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/programador/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/systems/genealogia/GUARDRAILS.md` | leido como texto por test_config_ssot (candado genealogico) |

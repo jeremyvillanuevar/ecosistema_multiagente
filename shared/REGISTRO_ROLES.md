@@ -14,6 +14,7 @@ Este archivo define los roles disponibles para la delegación de tareas.
 | `control-costos` | Monitoreo, seguridad y análisis de datos. | `./src/skills/control-costos/` |
 | `despachador` | Orquestación, QA y gestión de sistema. | `./src/skills/despachador/` |
 | `documentador` | Documentación y gestión de conocimiento. | `./src/skills/documentador/` |
+| `investigador-genealogia` | Motor generico de investigacion genealogica por perfil (--perfil); solo lectura sobre el arbol y backlog maestros, escribe borradores en su carpeta de perfil. | `./src/skills/investigador-genealogia/` |
 | `investigador-ia` | Evaluación de herramientas, investigación técnica. | `./src/skills/investigador-ia/` |
 | `programador` | Desarrollo de software, Python y aprendizaje. | `./src/skills/programador/` |
 
@@ -35,5 +36,6 @@ Este archivo define los roles disponibles para la delegación de tareas.
 | `control-costos` | `monitoreo` | no | `docs/auditorias/**`, `docs/bitacora_cline/**`, `shared/RADAR_TECNOLOGICO.md`, `src/systems/radar/reportes/**`, `logs/**` | `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `docs/memoria/**`, `shared/db/**` | — |
 | `despachador` | `orquestacion` | no | `docs/archivo_despachos.md`, `shared/ESTADO_PROYECTO.md`, `BACKLOG.md`, `logs/**` | `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `docs/memoria/**`, `shared/db/**` | — |
 | `documentador` | `documentacion` | no | `docs/**`, `shared/*.md`, `README.md`, `logs/**` | `docs/memoria/**`, `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `shared/db/**` | `shared/PROTOCOLOS_OPERATIVOS.md` |
+| `investigador-genealogia` | `genealogia-borradores` | no | `Bitacora_y_Pendientes/**`, `Por_confirmar/**`, `logs/**` | `*.ged`, `*.gedcom`, `BACKLOG_MAESTRO.csv`, `herramientas_datos/**`, `*.py`, `src/**`, `docs/memoria/**`, `shared/db/**` | — |
 | `investigador-ia` | `investigacion` | no | `docs/investigacion/**`, `docs/bitacora_cline/**`, `shared/RADAR_TECNOLOGICO.md`, `logs/**` | `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `docs/memoria/**`, `shared/db/**` | — |
 | `programador` | `codigo` | no | `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `tests/**`, `docs/bitacora_cline/**`, `logs/**` | `src/core/config_roles_modelos.json`, `src/core/ssot_gobernanza.json`, `.clinerules`, `.cline/rules/**`, `src/skills/*/SKILL.md`, `shared/ontologia_ecosistema.md`, `docs/memoria/**`, `*.ged`, `BACKLOG_MAESTRO.csv`, `shared/db/**` | — |

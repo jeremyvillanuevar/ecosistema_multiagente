@@ -8,7 +8,8 @@
     "investigador-ia": {"skills": ["openrouter", "cline-cli"]},
     "control-costos": {"skills": ["openrouter", "sqlite", "python-pytest-ruff"]},
     "consulta-genealogia": {"skills": ["sqlite"]},
-    "admin-genealogia": {"skills": ["sqlite", "python-pytest-ruff"]}
+    "admin-genealogia": {"skills": ["sqlite", "python-pytest-ruff"]},
+    "investigador-genealogia": {"skills": ["sqlite"]}
   },
   "alias_legados": {
     "rol-admin": "despachador",

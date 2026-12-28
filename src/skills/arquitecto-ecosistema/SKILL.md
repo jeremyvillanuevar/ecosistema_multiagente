@@ -68,6 +68,34 @@ Reglas permanentes de operación para el rol `arquitecto-ecosistema` (y para tod
 9. **Compuerta de verificación obligatoria antes de cada push:** antes de cualquier push a `PER1` debe pasar la verificación completa (`scripts/push_semana2.ps1` o `scripts/push_semana2.ps1 -SoloVerificar`, mientras no exista el push parametrizado a `PER1`), incluyendo `python -m src.core.memoria_check --check`, `python -m src.core.gen_indice_docs --check`, `python -m src.systems.radar.audit_secrets`, `pytest` y `ruff check .`.
 
 
+## Ingeniería FinOps (regla transversal)
+
+Antes de lanzar corridas, inspecciones o delegaciones pesadas:
+
+- **Scripts deterministas antes que lecturas masivas por LLM:** todo conteo, filtro, agregación,
+  búsqueda de duplicados o validación estructural se resuelve en Python a **0 tokens por fila**;
+  el modelo se usa para juicio, no para recorrer archivos.
+- **Exportación CSV para hojas de cálculo:** ante Google Sheets o tablas grandes, aplica el patrón
+  de `docs/skills_portados/revisar-google-sheet-via-csv.md` (exportar a CSV temporal, inspeccionar
+  esquema y primeras 5 filas); **nunca** volcar más de 30 filas ni rangos JSON masivos al contexto.
+- **Cuidar costo, tokens y RAM:** acotar el alcance de lectura (índices y manifiestos filtrados
+  antes que archivos maestros completos), no duplicar procesos ni instancias residentes y cerrar
+  los temporales al terminar.
+- **Revisar cuotas antes de corridas pesadas:** consultar el estado de las bolsas/cuotas
+  (`python -m src.core.delegacion --bolsas` o la tool `estado_bolsas`) y fijar tope de costo y de
+  tiempo antes de despachar lotes multi-rol o evaluaciones.
+
+## Higiene operativa y de backlogs (regla transversal)
+
+- **Auditar listas fragmentadas, duplicadas o paralelas:** al planificar o cerrar una sesión,
+  detectar pendientes dispersos entre borradores, bitácoras y notas sueltas.
+- **Consolidar en una sola lista maestra:** proponer el volcado a la única fuente vigente
+  (`BACKLOG.md` en el ecosistema; `BACKLOG_MAESTRO.csv` en los workspaces de genealogía) sin
+  mantener listas paralelas.
+- **No asumir vistas humanas derivadas separadas:** no proponer archivos derivados tipo
+  `PENDIENTES_*.md` salvo pedido explícito y justificado; preferir filtros por columna o sección
+  sobre la única lista maestra.
+
 ## Frontera de escritura (mi frontera)
 - **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
   `src/core/config_roles_modelos.json`. No la dupliques aquí.

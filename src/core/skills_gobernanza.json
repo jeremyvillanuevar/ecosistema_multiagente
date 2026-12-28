@@ -10,12 +10,12 @@
       "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
     },
     "arquitecto-ecosistema": {
-      "sha256": "4ca0127e1f410081a65a17c59f097942f7217f8b59f1be85ea57b3339386e56d",
-      "origen": "manual:revision-skills-500-26dic2026",
+      "sha256": "6ff085815f7839154db6c0d261fc48c70c667974cc28e685399841e8a881cf49",
+      "origen": "manual:encargo-alta-investigador-genealogia-finops-27dic2026",
       "aprobado_por": "Jeremy",
-      "fecha": "2026-12-26T22:23:17-05:00",
+      "fecha": "2026-12-28T11:37:36-05:00",
       "ref": null,
-      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+      "nota": "Encargo de Jeremy 27-dic-2026: alta del rol investigador-genealogia (SSOT 8->9) con SKILL.md generico alineado al playbook y a perfiles.example.json, e incorporacion de las reglas de Ingenieria FinOps e higiene operativa/de backlogs de docs/propuestas/skillopt_arquitecto_ecosistema_finops_higiene.md en arquitecto-ecosistema"
     },
     "consulta-genealogia": {
       "sha256": "e9687a469f5686101cd4512c257926a831d4f077853dd2833dc1c00bf25ce727",
@@ -48,6 +48,14 @@
       "fecha": "2026-12-26T22:23:17-05:00",
       "ref": null,
       "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+    },
+    "investigador-genealogia": {
+      "sha256": "26bc1913c861cf868ef2e1f98cc9835e1e3caef9f0f7a2fb8a139b76af1a22bc",
+      "origen": "manual:encargo-alta-investigador-genealogia-finops-27dic2026",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-28T11:37:36-05:00",
+      "ref": null,
+      "nota": "Encargo de Jeremy 27-dic-2026: alta del rol investigador-genealogia (SSOT 8->9) con SKILL.md generico alineado al playbook y a perfiles.example.json, e incorporacion de las reglas de Ingenieria FinOps e higiene operativa/de backlogs de docs/propuestas/skillopt_arquitecto_ecosistema_finops_higiene.md en arquitecto-ecosistema"
     },
     "investigador-ia": {
       "sha256": "e4bfd8b2c3c5a48525f2489b060de33ff4bac62a278327a335bbe9c10ea5942f",

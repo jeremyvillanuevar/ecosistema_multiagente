@@ -5,9 +5,25 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from src.core import bolsas_motores, runner
 
 _RUTA_CONFIG = Path(__file__).resolve().parent / "config_bolsas_motores.json"
+
+# Hermeticidad (27-dic-2026): `lanzar_agente_rol` consulta el CORTACIRCUITO de delegacion, que lee
+# `ECOSISTEMA_DELEGATION_DEPTH` del entorno. Si la suite se ejecuta DENTRO de un despacho (un hijo
+# a profundidad >= 1), la prueba se bloqueaba con `DelegacionBloqueadaError` y el resultado dependia
+# de quien lanzara pytest, no del codigo. La prueba mide la CASCADA, no el cortacircuito: se aisla.
+_ENV_PROFUNDIDAD = "ECOSISTEMA_DELEGATION_DEPTH"
+_ENV_ROL = "ECOSISTEMA_ROL_ACTUAL"
+
+
+@pytest.fixture(autouse=True)
+def _sin_profundidad_de_despacho(monkeypatch):
+    """La cascada se prueba como proceso RAIZ (profundidad 0), sin rol inyectado."""
+    monkeypatch.delenv(_ENV_PROFUNDIDAD, raising=False)
+    monkeypatch.delenv(_ENV_ROL, raising=False)
 
 
 def _cfg_pasos_6() -> list[str]:

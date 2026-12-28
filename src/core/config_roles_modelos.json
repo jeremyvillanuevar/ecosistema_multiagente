@@ -28,7 +28,7 @@
         }
     },
     "_enrutamiento_comentario": "SSOT del ENRUTAMIENTO DINAMICO intencion->rol (src/core/enrutador.py). Cada rol enrutable declara su 'descripcion' + 'ejemplos' (frases naturales de INTENCION, no palabras clave): el enrutador las vectoriza (TF-IDF) y asigna la consulta al rol mas parecido POR SIGNIFICADO. Para sumar un rol o ampliar cobertura se agregan FRASES de ejemplo aqui; jamas una tabla palabra->agente. 'enrutable': false excluye al rol (despachador es el propio orquestador). Fail-closed: sin senal suficiente => rol_fallback (nunca responde el orquestador). 'solo_lectura': true declara un rol que NO escribe (p.ej. consulta-genealogia) y 'dominio' agrupa los roles que compiten por los mismos datos: si el top-1 cae en un rol de solo lectura y otro rol ESCRIBIDOR DEL MISMO DOMINIO queda por encima del umbral, el enrutador NO despacha: pide validacion y propone el rol capaz (26-dic-2026, despacho 2b60d2dd). Candado: src/core/test_enrutador.py.",
-    "_fronteras_comentario": "MATRIZ DE COMPETENCIAS rol x puede/no puede ESCRIBIR (26-dic-2026). Es la UNICA fuente de verdad de las fronteras: `shared/REGISTRO_ROLES.md` la RENDERIZA (python -m src.core.gen_registro_roles) y cada SKILL.md declara solo su propia frontera apuntando aqui; no se duplica la tabla. Campos por rol: 'dominio' (agrupa roles que compiten por los mismos datos), 'solo_lectura' (no escribe en su dominio), 'escribe_en' (globs permitidos), 'no_escribe_en' (globs PROHIBIDOS: la prohibicion explicita gana siempre) y 'nivel_2_en' (subconjunto de 'escribe_en' cuya escritura exige aprobacion explicita de Jeremy en el encargo: normas, datos maestros y el SSOT; una lista vacia significa que todo lo suyo es Nivel 1). ADR-011 (26-dic-2026): el nivel es DATO del SSOT, no prosa de un SKILL.md, y los conteos derivados del .ged son Nivel 1 generado por script. Semantica de los globs: fnmatch sobre cualquier sufijo de la ruta normalizada con '/', asi `herramientas_datos/**` vale para una ruta absoluta de cualquier unidad. Consumo: `src/core/fronteras_roles.py` (unica implementacion) lo usan el ENRUTADOR (no despacha una orden de ESCRITURA a un rol que no escribe esa ruta: pide validacion y propone el rol capaz) y `barrera_comandos` (hook PreToolUse: BLOQUEA la edicion y nombra el rol correcto; el rol del proceso llega en `ECOSISTEMA_ROL_ACTUAL`, que inyecta `cortacircuito.entorno_hijo`). Limites inmutables: `shared/db/**` no lo escribe nadie; el SSOT y su sello solo los escribe `arquitecto-ecosistema`. Candado: src/core/test_fronteras_roles.py.",
+    "_fronteras_comentario": "MATRIZ DE COMPETENCIAS rol x puede/no puede ESCRIBIR (26-dic-2026). Es la UNICA fuente de verdad de las fronteras: `shared/REGISTRO_ROLES.md` la RENDERIZA (python -m src.core.gen_registro_roles) y cada SKILL.md declara solo su propia frontera apuntando aqui; no se duplica la tabla. Campos por rol: 'dominio' (agrupa roles que compiten por los mismos datos), 'solo_lectura' (no escribe en su dominio), 'escribe_en' (globs permitidos), 'no_escribe_en' (globs PROHIBIDOS: la prohibicion explicita gana siempre) y 'nivel_2_en' (subconjunto de 'escribe_en' cuya escritura exige aprobacion explicita de Jeremy en el encargo: normas, datos maestros y el SSOT; una lista vacia significa que todo lo suyo es Nivel 1). ADR-011 (26-dic-2026): el nivel es DATO del SSOT, no prosa de un SKILL.md, y los conteos derivados del .ged son Nivel 1 generado por script. Semantica de los globs: fnmatch sobre cualquier sufijo de la ruta normalizada con '/', asi `herramientas_datos/**` vale para una ruta absoluta de cualquier unidad. Consumo: `src/core/fronteras_roles.py` (unica implementacion) lo usan el ENRUTADOR (no despacha una orden de ESCRITURA a un rol que no escribe esa ruta: pide validacion y propone el rol capaz) y `barrera_comandos` (hook PreToolUse: BLOQUEA la edicion y nombra el rol correcto; el rol del proceso llega en `ECOSISTEMA_ROL_ACTUAL`, que inyecta `cortacircuito.entorno_hijo`). Limites inmutables: `shared/db/**` no lo escribe nadie; el SSOT y su sello solo los escribe `arquitecto-ecosistema`. Candado: src/core/test_fronteras_roles.py. DOMINIO DISTINTO DELIBERADO (27-dic-2026): `investigador-genealogia` declara `dominio: genealogia-borradores` y NO `genealogia`, porque solo escribe BORRADORES en su carpeta de perfil: con el dominio `genealogia` la regla de capacidad del enrutador lo propondria como 'escritor del mismo dominio' cuando el escritor real de los datos maestros es `admin-genealogia`, y ademas frenaria toda consulta de lectura genealogica pidiendo validacion.",
     "_enrutamiento": {
         "umbral_confianza": 0.12,
         "ratio_margen": 1.15,
@@ -344,6 +344,39 @@
                 "revisa que ninguna ruta del workspace de genealogía supere el límite de MAX_PATH",
                 "verifica la privacidad de las personas vivas antes de compartir el árbol",
                 "actúa como administrador de respaldo del workspace de genealogía"
+            ]
+        },
+        "investigador-genealogia": {
+            "provider": "openrouter",
+            "model": "@preset/ejecutor-cohere-fp8",
+            "prioridad": "mid",
+            "descripcion": "Motor generico de investigacion genealogica por perfil (--perfil); solo lectura sobre el arbol y backlog maestros, escribe borradores en su carpeta de perfil.",
+            "enrutable": true,
+            "dominio": "genealogia-borradores",
+            "escribe_en": [
+                "Bitacora_y_Pendientes/**",
+                "Por_confirmar/**",
+                "logs/**"
+            ],
+            "no_escribe_en": [
+                "*.ged",
+                "*.gedcom",
+                "BACKLOG_MAESTRO.csv",
+                "herramientas_datos/**",
+                "*.py",
+                "src/**",
+                "docs/memoria/**",
+                "shared/db/**"
+            ],
+            "nivel_2_en": [],
+            "ejemplos": [
+                "investiga el bloqueo genealogico del perfil rama_a aplicando el protocolo de brick walls",
+                "transcribe y autoaudita esta acta parroquial escaneada dejando el borrador en Por_confirmar",
+                "fecha e identifica esta foto antigua separando observacion, interpretacion y confianza",
+                "arma el Club FAN para el individuo I001 priorizando testigos y padrinos",
+                "consulta el backlog maestro filtrado por rama_csv del perfil activo",
+                "genera variantes foneticas justificadas para buscar un apellido en la parroquia historica",
+                "prepara un borrador de hallazgos confirmados para escalar a admin-genealogia"
             ]
         }
     }

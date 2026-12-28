@@ -1,9 +1,9 @@
 {
     "_comentario": "Sello de procedencia del SSOT (src/core/config_roles_modelos.json). ARTEFACTO DERIVADO: lo escribe solo la via de despacho autorizada (python -m src.core.delegacion --agent arquitecto-ecosistema --task ...). Candado: src/core/test_candado_ssot.py + python -m src.core.candado_ssot --check.",
-    "hash": "0a207b3cf00e040948d346f0ccb48909340260d9cac29a1b2153f48bf02dcc92",
+    "hash": "ca5afc4e3d21dd83dff1190481ca48549888d31301cf510f2392c9a736e9c1ab",
     "procedencia": {
         "rol": "arquitecto-ecosistema",
-        "task": "Encargo aplicar_gob_y_PER1 26-dic-2026: ADR-011 - campo nivel_2_en por rol en el SSOT (Nivel 2 como dato) y conteos derivados como Nivel 1",
-        "ts": "2026-12-27T01:43:32.427567+00:00"
+        "task": "Alta investigador-genealogia y FinOps/higiene en arquitecto-ecosistema",
+        "ts": "2026-12-28T16:37:32.182022+00:00"
     }
 }

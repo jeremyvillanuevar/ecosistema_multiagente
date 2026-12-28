@@ -14,6 +14,7 @@
         "control-costos": {"tope_usd": 0.08, "max_iteraciones": 150, "max_minutos": 10},
         "consulta-genealogia": {"tope_usd": 0.08, "max_iteraciones": 150, "max_minutos": 10},
         "admin-genealogia": {"tope_usd": 0.08, "max_iteraciones": 150, "max_minutos": 10},
+        "investigador-genealogia": {"tope_usd": 0.08, "max_iteraciones": 150, "max_minutos": 10},
         "_otros": {"tope_usd": 0.08, "max_iteraciones": 150, "max_minutos": 10}
     }
 }

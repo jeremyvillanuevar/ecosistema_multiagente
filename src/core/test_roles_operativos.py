@@ -17,7 +17,8 @@ SKILLS_ROL = RAIZ / "src" / "skills"
 SKILLS_ESPECIALISTA = RAIZ / ".cline" / "skills"
 
 # Mapa aprobado por Jeremy el 9-dic-2026 (aplicado el 12-dic; asistente-escritorio retirado en S2.40;
-# admin-genealogia dado de alta en el SSOT por la via autorizada de arquitecto-ecosistema).
+# admin-genealogia dado de alta en el SSOT por la via autorizada de arquitecto-ecosistema;
+# investigador-genealogia dado de alta el 27-dic-2026 por la misma via: 8 -> 9 roles).
 NOMBRES = [
     "despachador",
     "arquitecto-ecosistema",
@@ -27,10 +28,11 @@ NOMBRES = [
     "control-costos",
     "consulta-genealogia",
     "admin-genealogia",
+    "investigador-genealogia",
 ]
 
 PRESET = "@preset/ejecutor-cohere-fp8"
-# Los ocho roles del mapa declaran el preset (ADR-001: el preset es el modelo de ejecucion
+# Los nueve roles del mapa declaran el preset (ADR-001: el preset es el modelo de ejecucion
 # unico del ecosistema; la excepcion de genealogia se cerro el 26-dic-2026).
 ROLES_PRESET = [
     "despachador",
@@ -41,6 +43,7 @@ ROLES_PRESET = [
     "control-costos",
     "consulta-genealogia",
     "admin-genealogia",
+    "investigador-genealogia",
 ]
 
 
@@ -56,7 +59,7 @@ def _roles_ssot() -> dict:
     return json.loads(CONFIG_ROLES.read_text(encoding="utf-8"))["roles"]
 
 
-def test_hay_exactamente_los_ocho_roles_definitivos():
+def test_hay_exactamente_los_nueve_roles_definitivos():
     assert list(_roles()) == NOMBRES
 
 
