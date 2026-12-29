@@ -62,6 +62,8 @@ _SUBLLAVE_ENTORNO = "Environment"
 _NOMBRE_PATH = "Path"
 _MARCA_LOCALAPPDATA = "%localappdata%"
 CLAVES_RUTAS_EXTERNAS = ("GENEALOGIA_ROOT", "GENEALOGIA_DIR", "GENEALOGIA_REPO_DIR")
+CLAVES_TELEGRAM: tuple[str, ...] = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+NOMBRE_TAREA_BUZON = "EcosistemaBuzonOrdenes"
 ENV_ORIGEN_VAR = "ECOSISTEMA_ENV_ORIGEN"
 
 
@@ -114,15 +116,87 @@ def _resolver_origen_env(
     return ruta
 
 
-def _verificar_env_origen(origen: Path) -> dict[str, Any]:
-    """Paso informativo `env_origen`: solo comprueba existencia, nunca contenido ni ruta."""
-    if origen.is_file():
+def _extraer_lineas_env(contenido: str) -> list[tuple[str, str, str]]:
+    """Devuelve lista de (clave, valor_sin_comillas, linea_cruda) para lineas validas de `.env`."""
+    resultado: list[tuple[str, str, str]] = []
+    for linea in contenido.splitlines():
+        coincidencia = _RE_LINEA_ENV.match(linea)
+        if not coincidencia:
+            continue
+        clave, resto = coincidencia.group(1), coincidencia.group(2)
+        resultado.append((clave, _valor_env_sin_comillas(resto), linea))
+    return resultado
+
+
+def _calcular_claves_faltantes_env(
+    contenido_origen: str, contenido_destino: str
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Calcula las claves presentes en `origen` que faltan en `destino`.
+
+    Reglas:
+    - Si una clave ya existe en `destino` (incluso vacia), NO se toca ni se incluye.
+    - Las rutas por PC (`CLAVES_RUTAS_EXTERNAS`) NO se copian desde el origen en esta fusion;
+      se devuelven aparte en `rutas_omitidas` si faltan en destino.
+    - Devuelve `(lineas_a_agregar, rutas_omitidas)` donde `lineas_a_agregar` son tuplas
+      `(clave, linea_cruda)`.
+    """
+    claves_destino = {clave for clave, _val, _linea in _extraer_lineas_env(contenido_destino)}
+    rutas_locales = set(CLAVES_RUTAS_EXTERNAS)
+    lineas_a_agregar: list[tuple[str, str]] = []
+    rutas_omitidas: list[str] = []
+    vistas_origen: set[str] = set()
+    for clave, valor, linea_cruda in _extraer_lineas_env(contenido_origen):
+        if clave in vistas_origen:
+            continue
+        vistas_origen.add(clave)
+        if clave in claves_destino:
+            continue
+        if clave in rutas_locales:
+            if valor:
+                rutas_omitidas.append(clave)
+            continue
+        lineas_a_agregar.append((clave, linea_cruda))
+    return lineas_a_agregar, rutas_omitidas
+
+
+def _verificar_env_origen(origen: Path, *, destino: Path | None = None) -> dict[str, Any]:
+    """Paso informativo `env_origen`: solo lectura, nunca imprime valores ni rutas."""
+    if not origen.is_file():
+        return _paso(
+            "env_origen",
+            False,
+            "origen no encontrado: el archivo .env de origen no es alcanzable",
+            informativo=True,
+        )
+    ruta_destino = Path(destino) if destino is not None else ruta_dotenv()
+    if not ruta_destino.is_file():
         return _paso("env_origen", True, "archivo .env de origen alcanzable (contenido no inspeccionado)")
+    try:
+        contenido_origen = origen.read_text(encoding="utf-8", errors="replace")
+        contenido_destino = ruta_destino.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return _paso(
+            "env_origen",
+            True,
+            "archivo .env de origen alcanzable; .env ya existe (no se pudieron comparar claves)",
+        )
+    faltantes, rutas_omitidas = _calcular_claves_faltantes_env(contenido_origen, contenido_destino)
+    if faltantes:
+        nombres = ", ".join(clave for clave, _linea in faltantes)
+        extra = f"; rutas por PC no copiables: {', '.join(rutas_omitidas)}" if rutas_omitidas else ""
+        return _paso(
+            "env_origen",
+            False,
+            f"archivo .env de origen alcanzable; .env ya existe; faltan {len(faltantes)} clave(s): "
+            f"{nombres}{extra} (sin valores)",
+            informativo=True,
+        )
+    extra = f"; rutas por PC no copiables: {', '.join(rutas_omitidas)}" if rutas_omitidas else ""
     return _paso(
         "env_origen",
-        False,
-        "origen no encontrado: el archivo .env de origen no es alcanzable",
-        informativo=True,
+        True,
+        f"archivo .env de origen alcanzable; .env ya existe; sin claves faltantes{extra} "
+        "(valores no inspeccionados)",
     )
 
 
@@ -181,26 +255,68 @@ def _fusionar_rutas_locales_en_env(contenido_origen: str, rutas_locales: Mapping
 def aplicar_env_origen(
     origen: Path, *, destino: Path | None = None, forzar: bool = False
 ) -> dict[str, Any]:
-    """Copia `.env` desde `origen` hacia el repo sin imprimir contenido ni sobrescribir sin `forzar`.
+    """Copia o fusiona claves faltantes desde `origen` hacia `.env` sin imprimir valores.
 
-    Con `forzar=True` sobre un `.env` ya existente, preserva las rutas locales
-    (`CLAVES_RUTAS_EXTERNAS`) que el origen traiga vacias o no incluya.
+    - Si `.env` NO existe: copia completa desde `origen`.
+    - Si `.env` ya existe y `forzar=False`: agrega UNICAMENTE las claves que faltan en `.env`
+      tomandolas del origen, sin modificar ninguna linea ni valor existente (incluso si el valor
+      existente esta vacio). Si no hay claves faltantes, no reescribe el archivo. Las rutas por PC
+      (`CLAVES_RUTAS_EXTERNAS`) no se copian en esta fusion para no mezclar rutas entre PCs.
+    - Si `.env` ya existe y `forzar=True`: sobrescribe con el contenido del origen, preservando
+      las rutas locales (`CLAVES_RUTAS_EXTERNAS`) que el origen traiga vacias o ausentes.
     """
     ruta_destino = Path(destino) if destino is not None else ruta_dotenv()
     if not origen.is_file():
         return _paso("env_copia", False, "origen no encontrado: no se copio .env", informativo=True)
-    existia = ruta_destino.exists()
-    if existia and not forzar:
-        return _paso(
-            "env_copia",
-            True,
-            "omitido: .env ya existe en el repo (usa --forzar-env para sobrescribir)",
-        )
     try:
         if origen.resolve() == ruta_destino.resolve():
             return _paso("env_copia", True, "omitido: el origen y el destino son el mismo archivo")
     except OSError:
         pass
+    existia = ruta_destino.exists()
+    if existia and not forzar:
+        try:
+            with ruta_destino.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+                contenido_destino = fh.read()
+            contenido_origen = origen.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            return _paso(
+                "env_copia",
+                False,
+                f"error al leer .env para fusionar claves ({type(exc).__name__})",
+                informativo=True,
+            )
+        faltantes, rutas_omitidas = _calcular_claves_faltantes_env(contenido_origen, contenido_destino)
+        if not faltantes:
+            extra = f"; rutas por PC no copiadas: {', '.join(rutas_omitidas)}" if rutas_omitidas else ""
+            return _paso(
+                "env_copia",
+                True,
+                f"omitido: .env ya existe; sin claves faltantes (no se modifico){extra}",
+            )
+        salto = "\r\n" if "\r\n" in contenido_destino else "\n"
+        prefijo_sep = ""
+        if contenido_destino and not contenido_destino.endswith(("\r\n", "\n")):
+            prefijo_sep = salto
+        bloque = salto.join(linea for _clave, linea in faltantes) + salto
+        nuevo_contenido = f"{contenido_destino}{prefijo_sep}{bloque}"
+        try:
+            with ruta_destino.open("w", encoding="utf-8", newline="") as fh:
+                fh.write(nuevo_contenido)
+        except OSError as exc:
+            return _paso(
+                "env_copia",
+                False,
+                f"error al actualizar .env con claves faltantes ({type(exc).__name__})",
+                informativo=True,
+            )
+        nombres = ", ".join(clave for clave, _linea in faltantes)
+        extra = f"; rutas por PC no copiadas: {', '.join(rutas_omitidas)}" if rutas_omitidas else ""
+        return _paso(
+            "env_copia",
+            True,
+            f".env ya existe: se agregaron {len(faltantes)} clave(s) faltante(s): {nombres}{extra}",
+        )
     rutas_locales = _leer_claves_rutas_dotenv(ruta_destino) if existia else {}
     preservadas: list[str] = []
     try:
@@ -259,12 +375,230 @@ def _verificar_dotenv(*, ruta_env: Path | None = None) -> dict[str, Any]:
     """Paso informativo `dotenv_archivo`: solo presencia de `.env`, sin inspeccionar valores."""
     ruta = Path(ruta_env) if ruta_env is not None else ruta_dotenv()
     if ruta.is_file():
-        return _paso("dotenv_archivo", True, f"archivo presente: {ruta.name} (valores no inspeccionados)")
+        return _paso("dotenv_archivo", True, f".env ya existe: {ruta.name} (valores no inspeccionados)")
     return _paso(
         "dotenv_archivo",
         False,
         f"falta {ruta.name} en {ruta.parent}; copia .env.example a .env y completa las claves locales",
         informativo=True,
+    )
+
+
+def _leer_estado_claves_dotenv(
+    ruta_env: Path, claves: tuple[str, ...], *, entorno: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Devuelve para cada clave su estado: `'definida'`, `'vacia'` o `'no definida'`.
+
+    Nunca devuelve ni expone valores reales.
+    """
+    estados: dict[str, str] = {clave: "no definida" for clave in claves}
+    if ruta_env.is_file():
+        try:
+            contenido = ruta_env.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            contenido = ""
+        objetivo = set(claves)
+        for clave, valor, _linea in _extraer_lineas_env(contenido):
+            if clave in objetivo:
+                estados[clave] = "definida" if valor else "vacia"
+    if entorno is not None:
+        for clave in claves:
+            if clave in entorno:
+                estados[clave] = "definida" if (entorno.get(clave) or "").strip() else "vacia"
+    return estados
+
+
+def _verificar_telegram_env(
+    *, ruta_env: Path | None = None, entorno: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """Paso informativo `telegram_env`: reporta si las claves de Telegram estan definidas o vacias."""
+    ruta = Path(ruta_env) if ruta_env is not None else ruta_dotenv()
+    estados = _leer_estado_claves_dotenv(ruta, CLAVES_TELEGRAM, entorno=entorno)
+    detalle = ", ".join(f"{clave}={estado}" for clave, estado in estados.items())
+    ok = all(estado == "definida" for estado in estados.values())
+    return _paso("telegram_env", ok, detalle, informativo=True)
+
+
+def _es_windows() -> bool:
+    """Indica si el proceso corre en Windows (separado para facilitar mocks en tests)."""
+    return os.name == "nt"
+
+
+def _escapar_ps_simple(valor: str) -> str:
+    """Escapa comillas simples para incrustar una ruta en un literal single-quoted de PowerShell."""
+    return valor.replace("'", "''")
+
+
+def _comando_consulta_tarea_buzon(nombre: str = NOMBRE_TAREA_BUZON) -> list[str]:
+    nombre_esc = _escapar_ps_simple(nombre)
+    script = (
+        f"$t = Get-ScheduledTask -TaskName '{nombre_esc}' -ErrorAction SilentlyContinue; "
+        "if ($null -eq $t) { Write-Output 'NO_EXISTE' } "
+        "else { Write-Output ('ESTADO:' + $t.State) }"
+    )
+    return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
+
+
+def _comando_registro_tarea_buzon(
+    repo: Path, python_exe: Path, nombre: str = NOMBRE_TAREA_BUZON
+) -> list[str]:
+    """Construye el comando PowerShell idempotente para crear/actualizar `EcosistemaBuzonOrdenes`."""
+    nombre_esc = _escapar_ps_simple(nombre)
+    repo_esc = _escapar_ps_simple(str(repo))
+    py_esc = _escapar_ps_simple(str(python_exe))
+    # Accion identica a la existente en YOSI y scripts/registrar_buzon_autoarranque.ps1:
+    # powershell.exe -NoProfile -WindowStyle Hidden -Command "& '<repo>\.venv\Scripts\python.exe' -m src.core.buzon_ordenes iniciar"
+    script = (
+        f"$nombre = '{nombre_esc}'; "
+        f"$repo = '{repo_esc}'; "
+        f"$py = '{py_esc}'; "
+        "$previa = Get-ScheduledTask -TaskName $nombre -ErrorAction SilentlyContinue; "
+        "$existia = $null -ne $previa; "
+        "if ($existia) { Stop-ScheduledTask -TaskName $nombre -ErrorAction SilentlyContinue }; "
+        "$arg = \"-NoProfile -WindowStyle Hidden -Command `\"& '$py' -m src.core.buzon_ordenes iniciar`\"\"; "
+        "$accion = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $repo; "
+        "$disparador = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
+        "$ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; "
+        "$principal = New-ScheduledTaskPrincipal -UserId \"$env:USERDOMAIN\\$env:USERNAME\" -LogonType Interactive -RunLevel Limited; "
+        "Register-ScheduledTask -TaskName $nombre -Action $accion -Trigger $disparador -Settings $ajustes "
+        "-Principal $principal -Description 'Buzon de ordenes del Ecosistema Multiagente (Telegram + cola local)' -Force | Out-Null; "
+        "if ($existia) { Start-ScheduledTask -TaskName $nombre; Write-Output 'ACTUALIZADA' } "
+        "else { Write-Output 'CREADA' }"
+    )
+    return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
+
+
+def _verificar_tarea_buzon(*, runner=None, es_windows=None) -> dict[str, Any]:
+    """Paso informativo `tarea_buzon_telegram`: consulta estado sin crear ni modificar tareas."""
+    en_windows = _es_windows() if es_windows is None else bool(es_windows)
+    if not en_windows:
+        return _paso(
+            "tarea_buzon_telegram",
+            True,
+            "no aplica fuera de Windows (tarea programada solo soportada en Windows)",
+            informativo=True,
+        )
+    ejecutar = runner or subprocess.run
+    try:
+        proc = ejecutar(
+            _comando_consulta_tarea_buzon(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return _paso(
+            "tarea_buzon_telegram",
+            False,
+            f"no se pudo consultar la tarea {NOMBRE_TAREA_BUZON}: {type(exc).__name__}",
+            informativo=True,
+        )
+    if proc.returncode != 0:
+        return _paso(
+            "tarea_buzon_telegram",
+            False,
+            f"error al consultar la tarea {NOMBRE_TAREA_BUZON} (rc {proc.returncode})",
+            informativo=True,
+        )
+    salida = (proc.stdout or "").strip()
+    if "NO_EXISTE" in salida:
+        return _paso(
+            "tarea_buzon_telegram",
+            False,
+            f"tarea {NOMBRE_TAREA_BUZON} no existe (opcional; usa --aplicar --con-bot-telegram)",
+            informativo=True,
+        )
+    for linea in salida.splitlines():
+        limpia = linea.strip()
+        if limpia.startswith("ESTADO:"):
+            estado = limpia.split(":", 1)[1].strip()
+            if estado.lower() == "running":
+                return _paso(
+                    "tarea_buzon_telegram",
+                    True,
+                    f"tarea {NOMBRE_TAREA_BUZON} existe y esta corriendo ({estado})",
+                    informativo=True,
+                )
+            if estado.lower() == "disabled":
+                return _paso(
+                    "tarea_buzon_telegram",
+                    False,
+                    f"tarea {NOMBRE_TAREA_BUZON} existe pero esta deshabilitada ({estado})",
+                    informativo=True,
+                )
+            return _paso(
+                "tarea_buzon_telegram",
+                True,
+                f"tarea {NOMBRE_TAREA_BUZON} existe y esta detenida ({estado})",
+                informativo=True,
+            )
+    return _paso(
+        "tarea_buzon_telegram",
+        False,
+        f"estado no reconocido para la tarea {NOMBRE_TAREA_BUZON}",
+        informativo=True,
+    )
+
+
+def aplicar_tarea_buzon(
+    *, raiz: Path | None = None, ruta_python: Path | None = None, runner=None, es_windows=None
+) -> dict[str, Any]:
+    """Registra o actualiza (y reinicia) la tarea programada `EcosistemaBuzonOrdenes` (opt-in)."""
+    en_windows = _es_windows() if es_windows is None else bool(es_windows)
+    if not en_windows:
+        return _paso(
+            "tarea_buzon_telegram",
+            False,
+            "omitido: la tarea programada solo aplica en Windows",
+            informativo=True,
+        )
+    repo = Path(raiz) if raiz is not None else _ROOT
+    python_exe = Path(ruta_python) if ruta_python is not None else ruta_python_venv()
+    if not python_exe.is_file():
+        return _paso(
+            "tarea_buzon_telegram",
+            False,
+            "omitido (fail-closed): falta el interprete del .venv",
+        )
+    ejecutar = runner or subprocess.run
+    try:
+        proc = ejecutar(
+            _comando_registro_tarea_buzon(repo, python_exe),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return _paso(
+            "tarea_buzon_telegram",
+            False,
+            f"no se pudo registrar/actualizar la tarea {NOMBRE_TAREA_BUZON}: {type(exc).__name__}",
+        )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip().splitlines()
+        detalle_err = err[-1] if err else "sin detalle"
+        return _paso(
+            "tarea_buzon_telegram",
+            False,
+            f"fallo al registrar/actualizar la tarea {NOMBRE_TAREA_BUZON} (rc {proc.returncode}): {detalle_err}",
+        )
+    salida = (proc.stdout or "").strip()
+    if "ACTUALIZADA" in salida:
+        return _paso(
+            "tarea_buzon_telegram",
+            True,
+            f"tarea {NOMBRE_TAREA_BUZON} actualizada y reiniciada (trigger al iniciar sesion)",
+        )
+    return _paso(
+        "tarea_buzon_telegram",
+        True,
+        f"tarea {NOMBRE_TAREA_BUZON} registrada (trigger al iniciar sesion, interactivo)",
     )
 
 
@@ -656,7 +990,7 @@ def verificar(
     env_origen: str | Path | None = None,
     raiz: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Chequeo completo (solo lectura): interprete, Cline, agy, .env, rutas externas, MCP e importacion."""
+    """Chequeo completo (solo lectura): interprete, Cline, agy, .env, rutas, Telegram, MCP e importacion."""
     ruta = _resolver_ruta(ruta_config)
     pasos = [
         _verificar_python(),
@@ -665,10 +999,12 @@ def verificar(
         _verificar_agy_en_path(),
         _verificar_dotenv(ruta_env=ruta_env),
         _verificar_rutas_externas(ruta_env=ruta_env, entorno=entorno),
+        _verificar_telegram_env(ruta_env=ruta_env, entorno=entorno),
+        _verificar_tarea_buzon(),
     ]
     origen = _resolver_origen_env(env_origen, entorno=entorno)
     if origen is not None:
-        pasos.append(_verificar_env_origen(origen))
+        pasos.append(_verificar_env_origen(origen, destino=ruta_env))
     try:
         entrada = _entrada_esperada()
     except Exception as exc:  # noqa: BLE001 - fail-closed con hallazgo nombrado
@@ -688,6 +1024,7 @@ def aplicar(
     comprobar_import: bool = True,
     env_origen: str | Path | None = None,
     forzar_env: bool = False,
+    con_bot_telegram: bool = False,
     ruta_env: Path | None = None,
     entorno: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -722,6 +1059,8 @@ def aplicar(
                 detalle = " ".join(buffer.getvalue().split()) or f"instalar_en_cline devolvio rc {rc}"
                 pasos.append(_paso("instalar_mcp", rc == 0, detalle))
     pasos.append(aplicar_agy_en_path())
+    if con_bot_telegram:
+        pasos.append(aplicar_tarea_buzon())
     pasos.extend(
         verificar(
             ruta,
@@ -772,12 +1111,27 @@ def _main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Con --aplicar, sobrescribe el archivo .env del repo si ya existe.",
     )
+    parser.add_argument(
+        "--con-bot-telegram",
+        action="store_true",
+        help=(
+            f"Con --aplicar (opt-in), registra o actualiza la tarea programada de Windows "
+            f"{NOMBRE_TAREA_BUZON} (ejecutar en solo una PC a la vez)."
+        ),
+    )
     args = parser.parse_args(argv)
+    if args.con_bot_telegram and not args.aplicar:
+        parser.error("--con-bot-telegram solo es valido junto con --aplicar")
 
     _configurar_stream_utf8(sys.stdout)
     ruta = Path(args.ruta_config) if args.ruta_config else None
     if args.aplicar:
-        pasos = aplicar(ruta, env_origen=args.env_origen, forzar_env=args.forzar_env)
+        pasos = aplicar(
+            ruta,
+            env_origen=args.env_origen,
+            forzar_env=args.forzar_env,
+            con_bot_telegram=args.con_bot_telegram,
+        )
     else:
         pasos = verificar(ruta, env_origen=args.env_origen)
     ok = all(paso["ok"] for paso in pasos if not paso.get("informativo"))

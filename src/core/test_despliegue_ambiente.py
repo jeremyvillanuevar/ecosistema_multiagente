@@ -15,6 +15,7 @@ import pytest
 from src.core import despliegue_ambiente, mcp_despacho
 
 NOMBRE = "ecosistema-despacho"
+_REAL_VERIFICAR_TAREA_BUZON = despliegue_ambiente._verificar_tarea_buzon
 
 
 @pytest.fixture
@@ -58,6 +59,13 @@ def registro_falso(monkeypatch):
     monkeypatch.setattr(despliegue_ambiente, "_leer_path_usuario", lambda: estado["path"])
     monkeypatch.setattr(despliegue_ambiente, "_escribir_path_usuario", _escribir)
     monkeypatch.setattr(despliegue_ambiente, "localizar_agy", lambda: None)
+    monkeypatch.setattr(
+        despliegue_ambiente,
+        "_verificar_tarea_buzon",
+        lambda **_kw: despliegue_ambiente._paso(
+            "tarea_buzon_telegram", True, "stub de prueba (no consulta tareas reales)", informativo=True
+        ),
+    )
     return estado
 
 
@@ -328,6 +336,7 @@ def test_dotenv_ausente_y_presente_sin_filtrar_valores(tmp_path):
     presente = despliegue_ambiente._verificar_dotenv(ruta_env=ruta_env)
     assert presente["paso"] == "dotenv_archivo"
     assert presente["ok"] is True
+    assert ".env ya existe" in presente["detalle"]
     assert secreto not in presente["detalle"]
 
 
@@ -432,12 +441,20 @@ def test_aplicar_copia_env_desde_directorio(tmp_path, capsys, python_falso, monk
     assert "DUMMY_KEY=2" not in salida
 
 
-def test_aplicar_omite_si_env_destino_ya_existe(tmp_path, capsys, python_falso, monkeypatch):
+def test_aplicar_fusiona_solo_claves_faltantes_si_env_ya_existe(tmp_path, capsys, python_falso, monkeypatch):
     destino = tmp_path / "repo" / ".env"
     destino.parent.mkdir(parents=True)
-    destino.write_text("DUMMY_EXISTENTE=original\n", encoding="utf-8")
+    linea_existente = "# Comentario local\nDUMMY_EXISTENTE=original\nDUMMY_VACIA=\n"
+    destino.write_text(linea_existente, encoding="utf-8")
     origen = tmp_path / "origen.env"
-    origen.write_text("DUMMY_KEY=nuevo\n", encoding="utf-8")
+    origen.write_text(
+        "DUMMY_EXISTENTE=valor_origen_ignorar\n"
+        "DUMMY_VACIA=valor_origen_no_llenar\n"
+        "DUMMY_KEY=nuevo_secreto\n"
+        "GENEALOGIA_ROOT=D:\\OtroPC\\Root\n"
+        "GENEALOGIA_DIR=\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
     monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
 
@@ -447,10 +464,76 @@ def test_aplicar_omite_si_env_destino_ya_existe(tmp_path, capsys, python_falso, 
     )
     salida = capsys.readouterr().out
     assert rc == 0, salida
-    assert destino.read_text(encoding="utf-8") == "DUMMY_EXISTENTE=original\n"
-    assert "omitido" in salida
+    contenido = destino.read_text(encoding="utf-8")
+    assert contenido.startswith(linea_existente)
+    assert "DUMMY_EXISTENTE=original" in contenido
+    assert "DUMMY_VACIA=\n" in contenido
+    assert "DUMMY_KEY=nuevo_secreto\n" in contenido
+    assert "GENEALOGIA_ROOT" not in contenido
+    assert "GENEALOGIA_DIR" not in contenido
+    assert ".env ya existe" in salida
+    assert "DUMMY_KEY" in salida
+    assert "GENEALOGIA_ROOT" in salida
+    # Nunca imprime valores ni rutas ajenas
+    for prohibido in ("original", "valor_origen_ignorar", "valor_origen_no_llenar", "nuevo_secreto", "D:\\OtroPC"):
+        assert prohibido not in salida
+
+
+def test_aplicar_sin_claves_faltantes_no_reescribe_env(tmp_path, capsys, python_falso, monkeypatch):
+    import os
+
+    destino = tmp_path / "repo" / ".env"
+    destino.parent.mkdir(parents=True)
+    destino.write_text("DUMMY_EXISTENTE=original\nDUMMY_VACIA=\n", encoding="utf-8")
+    os.utime(destino, (1700000000, 1700000000))
+    mtime_antes = destino.stat().st_mtime_ns
+    origen = tmp_path / "origen.env"
+    origen.write_text("DUMMY_EXISTENTE=otro\nDUMMY_VACIA=lleno\n", encoding="utf-8")
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
+
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(
+        ["--aplicar", "--ruta-config", str(config), "--env-origen", str(origen)]
+    )
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert destino.stat().st_mtime_ns == mtime_antes
+    assert destino.read_text(encoding="utf-8") == "DUMMY_EXISTENTE=original\nDUMMY_VACIA=\n"
+    assert ".env ya existe" in salida
+    assert "sin claves faltantes" in salida
     assert "original" not in salida
-    assert "nuevo" not in salida
+    assert "otro" not in salida
+    assert "lleno" not in salida
+
+
+def test_check_env_origen_con_env_existente_reporta_faltantes_sin_valores(
+    tmp_path, capsys, python_falso, monkeypatch
+):
+    destino = tmp_path / "repo" / ".env"
+    destino.parent.mkdir(parents=True)
+    destino.write_text("DUMMY_A=local_val\nDUMMY_VACIA=\n", encoding="utf-8")
+    origen = tmp_path / "origen.env"
+    origen.write_text(
+        "DUMMY_A=origen_val\nDUMMY_VACIA=no_copiar\nDUMMY_FALTANTE=secreto_999\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
+
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(
+        ["--check", "--ruta-config", str(config), "--env-origen", str(origen)]
+    )
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert ".env ya existe" in salida
+    assert "DUMMY_FALTANTE" in salida
+    assert "secreto_999" not in salida
+    assert "local_val" not in salida
+    assert "origen_val" not in salida
+    # Solo lectura: el archivo no se modifico
+    assert destino.read_text(encoding="utf-8") == "DUMMY_A=local_val\nDUMMY_VACIA=\n"
 
 
 def test_aplicar_forzar_env_sobrescribe_destino(tmp_path, capsys, python_falso, monkeypatch):
@@ -626,6 +709,154 @@ def test_aplicar_env_forzar_preserva_rutas_locales_vacias_en_origen(tmp_path):
     assert "GENEALOGIA_DIR=C:\\Origen\\Dir" in contenido
     assert "GENEALOGIA_REPO_DIR=C:\\Local\\Repo" in contenido
     assert "GDRIVEAPIJSON=dummy_json_val" in contenido
+
+
+# --- Bot de Telegram: claves en .env y tarea programada EcosistemaBuzonOrdenes (mockeada) ---
+
+
+def test_telegram_env_reporta_estados_sin_filtrar_valores(tmp_path):
+    ruta_env = tmp_path / ".env"
+    secreto_token = "123456:ABC-secreto-telegram-no-filtrar"
+    secreto_chat = "987654321"
+    ruta_env.write_text(
+        f"TELEGRAM_BOT_TOKEN={secreto_token}\nTELEGRAM_CHAT_ID=\n",
+        encoding="utf-8",
+    )
+    paso = despliegue_ambiente._verificar_telegram_env(ruta_env=ruta_env, entorno={})
+    assert paso["paso"] == "telegram_env"
+    assert paso["ok"] is False
+    assert paso["informativo"] is True
+    assert "TELEGRAM_BOT_TOKEN=definida" in paso["detalle"]
+    assert "TELEGRAM_CHAT_ID=vacia" in paso["detalle"]
+    assert secreto_token not in paso["detalle"]
+
+    ruta_env.write_text(
+        f"TELEGRAM_BOT_TOKEN={secreto_token}\nTELEGRAM_CHAT_ID={secreto_chat}\n",
+        encoding="utf-8",
+    )
+    paso_ok = despliegue_ambiente._verificar_telegram_env(ruta_env=ruta_env, entorno={})
+    assert paso_ok["ok"] is True
+    assert "TELEGRAM_BOT_TOKEN=definida" in paso_ok["detalle"]
+    assert "TELEGRAM_CHAT_ID=definida" in paso_ok["detalle"]
+    assert secreto_token not in paso_ok["detalle"]
+    assert secreto_chat not in paso_ok["detalle"]
+
+    paso_ausente = despliegue_ambiente._verificar_telegram_env(
+        ruta_env=tmp_path / "no_existe.env", entorno={}
+    )
+    assert paso_ausente["ok"] is False
+    assert "TELEGRAM_BOT_TOKEN=no definida" in paso_ausente["detalle"]
+    assert "TELEGRAM_CHAT_ID=no definida" in paso_ausente["detalle"]
+
+
+def test_verificar_tarea_buzon_estados_mockeados():
+    class _Proc:
+        def __init__(self, rc: int, stdout: str = "", stderr: str = ""):
+            self.returncode = rc
+            self.stdout = stdout
+            self.stderr = stderr
+
+    real_verificar = _REAL_VERIFICAR_TAREA_BUZON
+
+    p_no_win = real_verificar(es_windows=False)
+    assert p_no_win["paso"] == "tarea_buzon_telegram"
+    assert p_no_win["ok"] is True
+    assert p_no_win["informativo"] is True
+    assert "fuera de Windows" in p_no_win["detalle"]
+
+    p_no_existe = real_verificar(es_windows=True, runner=lambda *a, **kw: _Proc(0, "NO_EXISTE\n"))
+    assert p_no_existe["ok"] is False
+    assert "no existe" in p_no_existe["detalle"]
+
+    p_running = real_verificar(es_windows=True, runner=lambda *a, **kw: _Proc(0, "ESTADO:Running\n"))
+    assert p_running["ok"] is True
+    assert "corriendo" in p_running["detalle"]
+
+    p_ready = real_verificar(es_windows=True, runner=lambda *a, **kw: _Proc(0, "ESTADO:Ready\n"))
+    assert p_ready["ok"] is True
+    assert "detenida" in p_ready["detalle"]
+
+    p_disabled = real_verificar(es_windows=True, runner=lambda *a, **kw: _Proc(0, "ESTADO:Disabled\n"))
+    assert p_disabled["ok"] is False
+    assert "deshabilitada" in p_disabled["detalle"]
+
+
+def test_aplicar_tarea_buzon_crear_actualizar_y_fuera_de_windows(tmp_path):
+    class _Proc:
+        def __init__(self, rc: int, stdout: str = "", stderr: str = ""):
+            self.returncode = rc
+            self.stdout = stdout
+            self.stderr = stderr
+
+    py_falso = tmp_path / ".venv" / "Scripts" / "python.exe"
+    py_falso.parent.mkdir(parents=True)
+    py_falso.write_text("", encoding="utf-8")
+
+    # Fuera de Windows: informativo
+    p_no_win = despliegue_ambiente.aplicar_tarea_buzon(
+        raiz=tmp_path, ruta_python=py_falso, es_windows=False
+    )
+    assert p_no_win["ok"] is False
+    assert p_no_win["informativo"] is True
+    assert "Windows" in p_no_win["detalle"]
+
+    # Sin interprete venv: fail-closed
+    p_sin_py = despliegue_ambiente.aplicar_tarea_buzon(
+        raiz=tmp_path, ruta_python=tmp_path / "no_existe.exe", es_windows=True
+    )
+    assert p_sin_py["ok"] is False
+    assert "fail-closed" in p_sin_py["detalle"]
+
+    comandos_recibidos: list[list[str]] = []
+
+    def _runner_crear(cmd, **kw):
+        comandos_recibidos.append(cmd)
+        return _Proc(0, "CREADA\n")
+
+    p_creada = despliegue_ambiente.aplicar_tarea_buzon(
+        raiz=tmp_path, ruta_python=py_falso, es_windows=True, runner=_runner_crear
+    )
+    assert p_creada["ok"] is True
+    assert "registrada" in p_creada["detalle"]
+    assert len(comandos_recibidos) == 1
+    script_ps = comandos_recibidos[0][-1]
+    assert "EcosistemaBuzonOrdenes" in script_ps
+    assert "-NoProfile -WindowStyle Hidden -Command" in script_ps
+    assert "src.core.buzon_ordenes iniciar" in script_ps
+    assert "-AtLogOn" in script_ps
+    assert "-LogonType Interactive" in script_ps
+    assert "-WorkingDirectory $repo" in script_ps
+
+    p_actualizada = despliegue_ambiente.aplicar_tarea_buzon(
+        raiz=tmp_path,
+        ruta_python=py_falso,
+        es_windows=True,
+        runner=lambda *a, **kw: _Proc(0, "ACTUALIZADA\n"),
+    )
+    assert p_actualizada["ok"] is True
+    assert "actualizada y reiniciada" in p_actualizada["detalle"]
+
+
+def test_con_bot_telegram_requiere_aplicar_y_es_opt_in(tmp_path, capsys, python_falso, monkeypatch):
+    with pytest.raises(SystemExit) as exc:
+        despliegue_ambiente._main(["--check", "--con-bot-telegram"])
+    assert exc.value.code == 2
+
+    llamadas: list[int] = []
+    monkeypatch.setattr(
+        despliegue_ambiente,
+        "aplicar_tarea_buzon",
+        lambda **_kw: (llamadas.append(1) or despliegue_ambiente._paso("tarea_buzon_telegram", True, "stub")),
+    )
+
+    config = _config_coherente(tmp_path, capsys)
+    rc_sin = despliegue_ambiente._main(["--aplicar", "--ruta-config", str(config)])
+    assert rc_sin == 0
+    assert llamadas == []
+
+    rc_con = despliegue_ambiente._main(["--aplicar", "--con-bot-telegram", "--ruta-config", str(config)])
+    assert rc_con == 0
+    assert llamadas == [1]
 
 
 

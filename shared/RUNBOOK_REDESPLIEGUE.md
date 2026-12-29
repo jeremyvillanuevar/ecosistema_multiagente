@@ -82,14 +82,23 @@ Ejecuta el bootstrap indicando la carpeta (o archivo) donde reside ese `.env`:
 ```
 
 - También puedes definir `ECOSISTEMA_ENV_ORIGEN` con la ruta a la carpeta o al archivo `.env`.
-- Por defecto, si `.env` ya existe en la raíz del repo, **no** se sobrescribe.
-- Con `--forzar-env` sí se sobrescribe con los secretos del origen, **preservando** los valores
-  locales de las rutas específicas por PC si el `.env` de origen las trae vacías:
-  - `GENEALOGIA_ROOT`
-  - `GENEALOGIA_DIR`
-  - `GENEALOGIA_REPO_DIR`
-- Configura esas tres rutas **por PC** (rutas cortas, límite Windows `MAX_PATH < 260`) para no
-  mezclar letras de unidad entre equipos.
+- **Si el `.env` del repo ya existe, NO se recrea ni se sobrescribe** (tanto `--check` como
+  `--aplicar` informan explícitamente `.env ya existe`).
+- **Sin `--forzar-env` (fusión aditiva de claves faltantes):** si `.env` ya existe y pasas
+  `--env-origen` (o `ECOSISTEMA_ENV_ORIGEN`), `--aplicar`:
+  - agrega **solamente** las claves que faltan en el `.env` del repo tomándolas del origen;
+  - **no modifica** ningún valor ni línea existente, **incluso si el valor existente está vacío**;
+  - si no hay claves faltantes, **no reescribe** el archivo;
+  - informa **solo los nombres** de las claves agregadas, nunca sus valores;
+  - **no copia** las rutas locales por PC (`GENEALOGIA_ROOT`, `GENEALOGIA_DIR`,
+    `GENEALOGIA_REPO_DIR`) desde el origen, para evitar copiar rutas ajenas de otra PC.
+- **Con `--forzar-env`:** sí se sobrescribe `.env` con el contenido del origen, **preservando** los
+  valores locales de `GENEALOGIA_ROOT`, `GENEALOGIA_DIR` y `GENEALOGIA_REPO_DIR` si el `.env` de
+  origen las trae vacías o ausentes.
+- En modo solo lectura, `--check --env-origen "<RUTA_CARPETA_PRIVADA_ENV>"` informa si `.env` ya
+  existe y lista los nombres de las claves faltantes (sin valores ni modificaciones).
+- Configura las tres rutas `GENEALOGIA_*` **por PC** (rutas cortas, límite Windows
+  `MAX_PATH < 260`) para no mezclar letras de unidad entre equipos.
 - Si prefieres crearlo manualmente, copia `.env.example` a `.env` y completa las claves locales
   (incluyendo la sección opcional `GDRIVEAPIJSON`, `GDRIVEAPICLIENTID`, `GDRIVEAPISECRET`).
 - **Seguridad:** nunca commitees `.env`, nunca compartas la carpeta privada y nunca imprimas
@@ -138,45 +147,65 @@ Referencia sin rutas personales: [`docs/runbooks/cline_mcp_settings.example.json
 
 ## f) Tarea programada opcional `EcosistemaBuzonOrdenes` (buzón Telegram)
 
-> **Advertencia crítica:** activa el buzón de Telegram en **SOLO 1 PC a la vez**. Si dos equipos
+> **Advertencia crítica:** ejecuta el bot de Telegram en **SOLO UNA PC a la vez**. Si dos equipos
 > corren long-polling con el mismo token, Telegram devuelve `409 Conflict` y ambos pierden
-> mensajes. **No se crea automáticamente** durante `despliegue_ambiente --aplicar`.
+> mensajes. **No se crea automáticamente** durante `despliegue_ambiente --aplicar` sin el flag
+> opt-in `--con-bot-telegram`.
 
-Si decides activar el buzón en **esta** PC (con `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`
-configurados en `.env`), puedes usar el script helper o registrar la tarea manualmente:
+### Opción integrada en el despliegue (recomendada)
+
+En **la única PC** que ejecutará el buzón (con `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`
+definidos en `.env`), añade `--con-bot-telegram` a `--aplicar`:
 
 ```powershell
-# Opción recomendada (idempotente, desde la raíz del repo):
+& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --aplicar --con-bot-telegram
+```
+
+- Es **idempotente**: registra la tarea de Windows `EcosistemaBuzonOrdenes` con trigger al iniciar
+  sesión del usuario actual (`Interactive`, `RunLevel Limited`), directorio de trabajo = raíz del
+  repo y acción idéntica a la existente:
+  `powershell.exe -NoProfile -WindowStyle Hidden -Command "& '<RUTA_REPO>\.venv\Scripts\python.exe' -m src.core.buzon_ordenes iniciar"`.
+- Si la tarea **ya existe**, `--con-bot-telegram` la **actualiza y reinicia** para que cargue el
+  código nuevo.
+- `--con-bot-telegram` solo es válido junto con `--aplicar`. Fuera de Windows se reporta de forma
+  informativa sin modificar nada.
+
+### Desactivar en la PC antigua (antes de migrar)
+
+```powershell
+Stop-ScheduledTask -TaskName EcosistemaBuzonOrdenes
+Disable-ScheduledTask -TaskName EcosistemaBuzonOrdenes
+# Opcional, si quieres eliminarla por completo:
+# Unregister-ScheduledTask -TaskName EcosistemaBuzonOrdenes -Confirm:$false
+```
+
+### Reiniciar y verificar
+
+```powershell
+# Reiniciar manualmente para cargar código nuevo:
+Stop-ScheduledTask -TaskName EcosistemaBuzonOrdenes
+Start-ScheduledTask -TaskName EcosistemaBuzonOrdenes
+
+# Verificar estado en Windows:
+Get-ScheduledTask -TaskName EcosistemaBuzonOrdenes | Select-Object TaskName, State
+Get-ScheduledTaskInfo -TaskName EcosistemaBuzonOrdenes | Select-Object LastRunTime, LastTaskResult
+
+# Verificar desde el bootstrap (solo lectura; muestra si existe, corriendo/detenida,
+# y si TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID están definidas o vacías, nunca sus valores):
+& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --check
+```
+
+### Alternativa manual (helper existente)
+
+Si prefieres gestionar la tarea sin `despliegue_ambiente`:
+
+```powershell
 .\scripts\registrar_buzon_autoarranque.ps1 -Registrar
 .\scripts\registrar_buzon_autoarranque.ps1 -Estado
+.\scripts\registrar_buzon_autoarranque.ps1 -Quitar
 ```
 
-Comando equivalente directo en PowerShell (`Register-ScheduledTask` al iniciar sesión, sin
-elevación de privilegios):
-
-```powershell
-$RutaRepo = "<RUTA_REPO>"
-$PythonVenv = Join-Path $RutaRepo ".venv\Scripts\python.exe"
-$Accion = New-ScheduledTaskAction `
-    -Execute $PythonVenv `
-    -Argument "-m src.core.buzon_ordenes iniciar" `
-    -WorkingDirectory $RutaRepo
-$Disparador = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$Ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-$Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
-
-Register-ScheduledTask `
-    -TaskName "EcosistemaBuzonOrdenes" `
-    -Action $Accion `
-    -Trigger $Disparador `
-    -Settings $Ajustes `
-    -Principal $Principal `
-    -Description "Buzon de ordenes del Ecosistema Multiagente (Telegram + cola local)" `
-    -Force
-```
-
-Antes de migrar el buzón a otra PC, desregístralo en la anterior con
-`.\scripts\registrar_buzon_autoarranque.ps1 -Quitar` (ver `shared/RUNBOOK_BUZON_ORDENES.md`).
+Más detalle operativo en `shared/RUNBOOK_BUZON_ORDENES.md`.
 
 ---
 
