@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 96 documentos con ficha, 32 excluidos de la ficha.
+Total: 118 documentos con ficha, 36 excluidos de la ficha.
 
 ## Vigente
 
@@ -13,14 +13,18 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
 | [.cline/rules/00-memoria.md](.cline/rules/00-memoria.md) | Protocolo de memoria persistente (Modo Nexo) | Regla de carga al inicio, consolidacion bajo demanda al cierre con memoria_consolidador, tope de 150 lineas y enforcement en barrera y CI. |
-| [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md) | Bucle autonomo de Cline (encargo, pruebas, push) | Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a semana2. |
+| [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md) | Bucle autonomo de Cline (encargo, pruebas, push) | Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a PER1 (semana2 congelada). |
 | [docs/CONVENCION_DOCUMENTOS.md](docs/CONVENCION_DOCUMENTOS.md) | Convencion de fichas e indice de documentos | Todo .md rastreado lleva ficha YAML; INDICE.md se genera con gen_indice_docs; exclusiones con motivo. |
+| [docs/GOBIERNO_SKILLS.md](docs/GOBIERNO_SKILLS.md) | Gobierno de SKILL.md via SkillOpt (flujo y compuerta) | Un SKILL.md solo cambia por propuesta evaluada y aprobada; el sello de procedencia y la compuerta de CI cierran la edicion manual. |
+| [docs/POLITICA_RAMAS.md](docs/POLITICA_RAMAS.md) | Politica de ramas (una rama por sesion) | main es la principal; PER1 la linea de esta PC; semana2 congelada; una rama por sesion en su worktree y cierre con arbol limpio. |
 | [docs/memoria/archivo/README.md](docs/memoria/archivo/README.md) | Politica de archivo historico de memoria | Criterios y procedimiento para compactar decisiones historicas cuando INDICE.md se acerque a 150 lineas sin perder invariantes. |
 | [docs/memoria/preferencias_globales.md](docs/memoria/preferencias_globales.md) | Preferencias globales de Jeremy (Modo Nexo) | Preferencias duraderas de comunicacion, autonomia, delegacion, FinOps y limites operativos locales aplicables en todas las sesiones. |
 | [shared/PROTOCOLOS_OPERATIVOS.md](shared/PROTOCOLOS_OPERATIVOS.md) | Protocolos operativos del ecosistema | Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bitacora y QA, y cierre con push guardado a semana2. |
 | [shared/guardrails/GENEALOGIA.md](shared/guardrails/GENEALOGIA.md) | Guardrails de genealogia | Reglas inquebrantables del proyecto genealogico: sin FamilySearch, sin gen.py, backup y privacidad. |
 | [src/skills/consulta-genealogia/GUARDRAILS.md](src/skills/consulta-genealogia/GUARDRAILS.md) | Guardrails del agente genealogista | Reglas de seguridad del rol genealogia: sin FamilySearch, sin gen.py y verificacion manual. |
 | [src/skills/despachador/PROTOCOLOS.md](src/skills/despachador/PROTOCOLOS.md) | Protocolos del rol Admin | Reglas de despacho y operativa del rol despachador (identidad, arranque y desafio). |
+| [src/systems/genealogia/roles/admin-genealogia.md](src/systems/genealogia/roles/admin-genealogia.md) | Playbook del rol admin-genealogia (escritor unico) | System prompt generico del administrador de respaldo y escritor unico de un workspace de genealogia, para Cline o agy; registrado en el SSOT sellado. |
+| [src/systems/genealogia/roles/investigador-genealogia.md](src/systems/genealogia/roles/investigador-genealogia.md) | Playbook del rol investigador-genealogia | Playbook generico del motor investigador-genealogia con perfiles en ejecucion (--perfil), solo lectura sobre el arbol maestro y escalamiento a admin-genealogia. |
 
 ### referencia
 
@@ -29,9 +33,12 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | [AGENTS.md](AGENTS.md) | Indice de arranque Modo Nexo para Cline y agy | Punto de entrada compacto que enlaza preferencias globales, memoria del proyecto, decisiones, reglas de workspace y compuerta de verificacion. |
 | [BACKLOG.md](BACKLOG.md) | Backlog vivo del ecosistema (pendientes y bloques) | Backlog vivo unico: estado real de los bloques A-E de la auditoria, pendientes abiertos con su hallazgo y brechas conocidas del circuito. |
 | [docs/archivo_despachos.md](docs/archivo_despachos.md) | Archivo de despachos por version | Una seccion por version del changelog, con una linea por despacho cerrado (fecha de Lima, rol, modelo, costo/tokens y respuesta redactada). |
-| [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice manual de las bitacoras de encargos en docs/bitacora_cline (se mantiene a mano). |
+| [docs/bitacora_cline/INDICE.md](docs/bitacora_cline/INDICE.md) | Indice de bitacoras de Cline | Indice GENERADO de las bitacoras de encargos en docs/bitacora_cline; se regenera con `python -m src.core.gen_indice_bitacora`. |
+| [docs/investigacion/API_FAMILYSEARCH_EVALUACION.md](docs/investigacion/API_FAMILYSEARCH_EVALUACION.md) | API oficial de FamilySearch - expediente tecnico | Hechos verificados de la FamilySearch Developer Platform (OAuth 2.0/PKCE, User Tree vs Records, throttling), patron recomendado (§8) y puntos que solo el usuario puede verificar en el portal. |
 | [docs/memoria/INDICE.md](docs/memoria/INDICE.md) | Indice de memoria persistente del proyecto | Indice compacto (<= 150 lineas) que separa preferencias globales de Jeremy, memoria del proyecto (ADR, rechazadas, correcciones) y archivo historico. |
 | [docs/memoria/decisiones.md](docs/memoria/decisiones.md) | Registro de decisiones ADR, rechazadas y correcciones | Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CORRECCION], incluyendo criterio de promocion a skill. |
+| [docs/runbooks/RUNBOOK_USUARIO.md](docs/runbooks/RUNBOOK_USUARIO.md) | Runbook del usuario (desplegar, lanzar, vigilar y cerrar) | Guia canonica end-to-end para migrar o levantar el ecosistema en Windows, lanzar y vigilar encargos por MCP o CLI, leer codigos de salida y cerrar sin push a semana2. |
+| [docs/skills_portados/revisar-google-sheet-via-csv.md](docs/skills_portados/revisar-google-sheet-via-csv.md) | Skill: revisar Google Sheets via CSV local | Patron FinOps para auditar Google Sheets exportando a CSV temporal, inspeccion ligera y calculos deterministas en Python, y lectura puntual de formulas. |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
 | [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 20-dic-2026: MVP en main, roadmap S2.11-S2.45 (F3 cerrado con la compuerta del paso 0 positiva: el alias del preset se resuelve contra la API de OpenRouter) y bloques A-E cerrados. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
@@ -39,7 +46,7 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
 | [shared/RUNBOOK_MODELO_SESION_RAIZ.md](shared/RUNBOOK_MODELO_SESION_RAIZ.md) | Modelo de la sesion raiz de Cline Desktop (preset fp8) | Como dejar la sesion raiz de Cline Desktop en @preset/ejecutor-cohere-fp8: donde vive el modelo, los pasos de la UI, la via sancionada que lo fuerza y como verificarlo sin tocar ~/.cline. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
-| [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno | Reconstruir el entorno en una maquina nueva sin versionar el venv (SSOT de entorno y dependencias). |
+| [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno (puntero canonico) | Puntero a la unica fuente canonica de despliegue y migracion de ambiente en docs/runbooks/RUNBOOK_USUARIO.md seccion 6. |
 | [shared/RUNBOOK_SKILLOPT.md](shared/RUNBOOK_SKILLOPT.md) | Runbook SkillOpt y juez agy seleccionable | Como importar y revisar lecciones, generar propuestas de SKILL.md evaluadas en clones, aplicarlas con aprobacion humana y usar el juez agy con calibracion Haiku. |
 | [shared/ontologia_ecosistema.md](shared/ontologia_ecosistema.md) | Ontologia del ecosistema (registro de activos) | Registro de activos con rutas relativas y mapa de navegacion del ecosistema multiagente. |
 | [src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md](src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md) | Arquitectura del circuito de delegacion | Enrutamiento mas cortacircuito anti-spawn: como se despacha un rol con su modelo forzado y sin re-entrada. |
@@ -50,11 +57,16 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | [src/systems/genealogia/ONTOLOGIA.md](src/systems/genealogia/ONTOLOGIA.md) | Ontologia y esquemas de genealogia | Taxonomia y esquemas tecnicos del sistema de genealogia (personas, certeza, ramas). |
 | [src/systems/genealogia/OPERACIONES.md](src/systems/genealogia/OPERACIONES.md) | Operaciones del sistema de genealogia | Flujo de trabajo del agente genealogista y del sistema de genealogia (SSOT por GENEALOGIA_ROOT). |
 | [src/systems/genealogia/docs/ARQUITECTURA_GRAFO.md](src/systems/genealogia/docs/ARQUITECTURA_GRAFO.md) | Arquitectura del grafo de genealogia | Circuito de pensamiento en LangGraph (StateGraph) del sistema de genealogia. |
+| [src/systems/genealogia/skills/gobierno-genealogia-drive.md](src/systems/genealogia/skills/gobierno-genealogia-drive.md) | Skill: gobierno del workspace de genealogia | Reglas de entrada unica, lectura barata, escritor unico, niveles 1/2, conteos vivos en INDICE.md, MAX_PATH y privacidad para workspaces de genealogia. |
+| [src/systems/genealogia/skills/identificacion-fotos-antiguas.md](src/systems/genealogia/skills/identificacion-fotos-antiguas.md) | Skill: identificacion de fotos antiguas | Protocolo de 5 pasos para fechar e identificar fotografias historicas con rigor visual, candidatos multi-rama, descartes justificados y privacidad. |
+| [src/systems/genealogia/skills/investigacion-genealogia-brick-walls.md](src/systems/genealogia/skills/investigacion-genealogia-brick-walls.md) | Skill: resolucion de bloqueos genealogicos | Protocolo de 6 pasos ante bloqueos genealogicos (cosecha previa, linea de tiempo, variantes foneticas, jurisdicciones, Club FAN y evidencia negativa). |
+| [src/systems/genealogia/skills/transcripcion-actas-autoauditoria.md](src/systems/genealogia/skills/transcripcion-actas-autoauditoria.md) | Skill: transcripcion literal y autoauditoria | Protocolo de 5 pasos para transcribir actas escaneadas con calibracion few-shot, notacion literal, segunda pasada de autoauditoria y separacion de hechos. |
 
 ### bitacora
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
+| [docs/bitacora_cline/144_b144_parche_sin_rclone_y_reporte_local.md](docs/bitacora_cline/144_b144_parche_sin_rclone_y_reporte_local.md) | B-144 (parche sin rclone) y reporte de diferencias local | El paso de gobierno del parche deja de depender de rclone (modo montaje) y el reporte de diferencias se escribe fuera de Drive cuando la raiz esta dentro del montaje. |
 | [docs/bitacora_cline/33_higiene_estructural.md](docs/bitacora_cline/33_higiene_estructural.md) | "S2.28: higiene estructural (E4/H-16, H-15 y H-14)" | "Encargo 33 (S2.28): convención única de pruebas en src/**/test_*.py (E4/H-16), H-15 nombres que no mienten (llamar_llm_seguro con alias) y H-14 código muerto borrado." |
 | [docs/bitacora_cline/34_c3_finops_y_purga.md](docs/bitacora_cline/34_c3_finops_y_purga.md) | C3 finops de agentes y purga de despachos sin cierre | El cierre espeja el costo real del despacho en finops_log (sistema agentes, idempotente, fail-soft) sin doble conteo, y la retencion purga grupos sin cierre viejos y sin proceso vivo. |
 | [docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md](docs/bitacora_cline/35_ci_guardia_y_archivo_despachos.md) | Encargo 35b (S2.29b): CI en verde y archivo de despachos | Guardia de la base real determinista en CI y archivo automatico de despachos por version (docs/archivo_despachos.md, celda Corridas y backfill unico de 8 grupos del 6-dic). |
@@ -79,6 +91,9 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/40_f1_us0_procedencia_declarativa_vs_verificada.md](docs/bitacora_cline/40_f1_us0_procedencia_declarativa_vs_verificada.md) | F1 US0 procedencia declarativa vs verificada | Reporte de procedencia por rol que separa evidencia declarativa (origen forzado) de verificada (run_result/agent_event), campo evidencia en Procedencia y salud con la separacion. |
 | [docs/bitacora_cline/41_f2_procedencia_sesion.md](docs/bitacora_cline/41_f2_procedencia_sesion.md) | F2 procedencia de la sesion de escritorio | Compuerta del paso 0 NEGATIVA medida: el payload del hook PreToolUse de Cline no trae el modelo ni el provider, asi que no se implemento el hook ni procedencia_sesion.py y F2 salta a F3. |
 | [docs/bitacora_cline/42_f3_procedencia_openrouter.md](docs/bitacora_cline/42_f3_procedencia_openrouter.md) | F3 procedencia del modelo del lado de OpenRouter | Compuerta del paso 0 positiva medida en vivo: el alias @preset/ejecutor-cohere-fp8 resuelve a deepseek/deepseek-v4.1-flash-1017 (Cohere, fp8); cliente inyectable, fail-closed y pruebas sin red. |
+| [docs/bitacora_cline/43_matriz_roles.md](docs/bitacora_cline/43_matriz_roles.md) | Matriz de competencias entre roles y su cumplimiento duro | Decide quién escribe qué por rol en el SSOT, lo hace cumplir en el hook PreToolUse y en el enrutador, con pruebas positivas y negativas. |
+| [docs/bitacora_cline/45_eventos_arbol_candado_api.md](docs/bitacora_cline/45_eventos_arbol_candado_api.md) | Eventos del arbol, candado por endpoint y API | Confirma con evidencia que el conversor legado esta roto y sin llamadores, propone el contrato de eventos con privacidad y disena el candado fail-closed por endpoint con topes duros. Nada de red. |
+| [docs/bitacora_cline/46_skillopt_gobierno_ramas.md](docs/bitacora_cline/46_skillopt_gobierno_ramas.md) | Gobierno de SKILL.md (SkillOpt) y politica de ramas | SkillOpt se salta con ediciones manuales; se anade sello de procedencia y compuerta en CI, y se decide una rama por sesion con main como principal. |
 
 ### auditoria
 
@@ -91,9 +106,11 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
+| [docs/memoria/adr-010_propuesto_habilitacion_api_familysearch.md](docs/memoria/adr-010_propuesto_habilitacion_api_familysearch.md) | Borrador de ADR-010: API FamilySearch acotada | Borrador (estado propuesto) del ADR que habilitaria la API oficial de FamilySearch solo para el User Tree privado, con C1-C10 mapeadas, 13 artefactos y 8 pasos. No es decision tomada. |
 | [docs/propuesta_canal_whatsapp.md](docs/propuesta_canal_whatsapp.md) | Plan de publicacion en un Canal de WhatsApp propio | Solo plan, sin codigo: post de texto y/o imagen a un Canal de WhatsApp; veredicto Canal-vs-API, decisiones Cloud API, tareas por fases, riesgos Meta y criterios de aceptacion. |
 | [docs/propuesta_f3_modelos_por_rol.md](docs/propuesta_f3_modelos_por_rol.md) | Propuesta F3 modelos por rol según evals | Comparación F3 de 9 casos de tarea con el preset actual, deepseek-v4.1-flash y claude-haiku-5.5; recomendación de mantener el preset en los 5 roles evaluados. Pendiente de decisión de Jeremy. |
 | [docs/propuesta_menores.md](docs/propuesta_menores.md) | Diagnostico y propuesta MENORES de auditoria y radar | Estado real comprobado de asistente-escritorio, _tiers, perfil cline-free/nemotron-3.5-super-vl y pendientes menores abiertos de la auditoria del 16-dic y del radar. Solo diagnostico y propuesta. |
+| [docs/propuestas/skillopt_arquitecto_ecosistema_finops_higiene.md](docs/propuestas/skillopt_arquitecto_ecosistema_finops_higiene.md) | Propuesta SkillOpt: FinOps e higiene operativa | Propuesta para incorporar reglas de ingenieria FinOps e higiene de backlogs en arquitecto-ecosistema cuando se abra ventana de sellado del SSOT. |
 | [docs/propuestas_skills/36q_arquitecto_esperas.md](docs/propuestas_skills/36q_arquitecto_esperas.md) | Propuesta skill arquitecto-ecosistema (esperas y lectura) | Propuesta (NO aplicada) para SKILL.md de arquitecto-ecosistema: monitor desacoplado/--estado, evitar relecturas, pytest con Start-Process y anotar avance antes de esperar. |
 | [shared/skillopt/propuestas/20261216_0034_programador/resumen.md](shared/skillopt/propuestas/20261216_0034_programador/resumen.md) | Propuesta SkillOpt programador (20261216_0034) | SkillOpt programador: antes 9.0 -> despues 8.5 (US$ 0.0029). Pendiente. |
 | [shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/resumen.md](shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/resumen.md) | Propuesta SkillOpt arquitecto-ecosistema (20261223_1740) | Propuesta manual dirigida (NO aplicada) para SKILL.md de arquitecto-ecosistema: proporcionalidad y anti-deriva (amenaza real, cruce con BACKLOG.md, deseado vs observado). Pendiente. |
@@ -115,6 +132,7 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/11_skills_especialista.md](docs/bitacora_cline/11_skills_especialista.md) | Encargo 11 (S2.7): skills de especialista | Seis skills cortos (uno por tecnologia) en .cline/skills con hechos verificados del repo. |
 | [docs/bitacora_cline/12_roles_skills_delegacion.md](docs/bitacora_cline/12_roles_skills_delegacion.md) | Encargo 12 (S2.8): roles, skills y delegacion | Nombres de rol aprobados, varias skills por rol, delegacion como camino normal y guarda de push. |
 | [docs/bitacora_cline/13_humo_delegacion.md](docs/bitacora_cline/13_humo_delegacion.md) | Encargo 13 (S2.9): indice y humo de delegacion | Indice de bitacoras y prueba de humo del camino de delegacion. |
+| [docs/bitacora_cline/145_mcp_evidencia_y_agy_path.md](docs/bitacora_cline/145_mcp_evidencia_y_agy_path.md) | Evidencia del despacho MCP y PATH de agy | El despacho sincrono (MCP) deja su evidencia en `logs/` como `--detach` y el resumen recupera `respuesta` y `ruta_cierre`; agy se resuelve igual en el script y en el despliegue, con PATH idempotente. |
 | [docs/bitacora_cline/14_renombre_ssot_preset.md](docs/bitacora_cline/14_renombre_ssot_preset.md) | Encargo 14 (S2.10): renombre SSOT y preset | Renombre de roles en el SSOT, fusion del auditor y paso al preset de modelos. |
 | [docs/bitacora_cline/15_aislamiento_hijo_gitignore_textos.md](docs/bitacora_cline/15_aislamiento_hijo_gitignore_textos.md) | Encargo 15 (S2.11): aislamiento del hijo | Directorio de trabajo explicito del hijo, .gitignore de radar_* y textos del sello. |
 | [docs/bitacora_cline/16_radar_etapa1_deepseek.md](docs/bitacora_cline/16_radar_etapa1_deepseek.md) | Encargo 16 (S2.12): etapa 1 a DeepSeek | La etapa 1 del radar pasa de Bionic a DeepSeek V4.1 Flash (OpenRouter), con tope compartido. |
@@ -137,6 +155,10 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | [docs/bitacora_cline/30_bloque_e1_delegacion.md](docs/bitacora_cline/30_bloque_e1_delegacion.md) | "E1: partir delegacion.py en modulos con fachada CLI" | "S2.25 (encargos 30b, 30c y 30d): refactor puro de delegacion.py (1747 -> 466 lineas) en siete modulos con fachada CLI; 604 -> 608 pruebas; revision del arquitecto y cierre en 30d." |
 | [docs/bitacora_cline/31_bloque_e2_registro_modelos.md](docs/bitacora_cline/31_bloque_e2_registro_modelos.md) | "E2: el SSOT es el unico registro de modelos" | "S2.26 (encargos 31b y 31c): fuera _prioridades y config_modelos.json; el guardrail deriva los tiers del SSOT (_tiers) y la paridad de allowlist/precios queda como candado." |
 | [docs/bitacora_cline/32_compacto_respuesta_y_banco.md](docs/bitacora_cline/32_compacto_respuesta_y_banco.md) | "S2.27: texto final en el monitor compacto y banco ampliado" | "Encargo 32 (S2.27): el monitor compacto devuelve `respuesta` (texto final del hijo, truncado y redactado) cuando el hijo ya cerró, y el banco suma R24-R28 + T09-T10 con los candados en 28/28." |
+| [docs/bitacora_cline/44_p1_p2_p3_lock_git_bin_finops.md](docs/bitacora_cline/44_p1_p2_p3_lock_git_bin_finops.md) | Cierre de P1, P2 (git por ruta) y P3 (FinOps degradado) | Cierra P1 (limite de 500 lineas), P2 (git por ruta) y P3 (FinOps degradado) con pruebas en tmp_path; sin commit por la politica de ramas en revision. |
+| [docs/bitacora_cline/47_skills_500_runbook.md](docs/bitacora_cline/47_skills_500_runbook.md) | Revisión de los 8 SKILL.md, sello y límite de 500 líneas | Dictamen rol por rol de los 8 SKILL.md con correcciones aplicadas y selladas, reparto de autoridad SkillOpt/Jeremy, ubicación del runbook de usuario y arreglo del límite de 500 líneas del despacho. |
+| [docs/bitacora_cline/48_despliegue_ambiente.md](docs/bitacora_cline/48_despliegue_ambiente.md) | Bootstrap de ambiente nuevo y autoApprove del MCP | Se añade `src/core/despliegue_ambiente.py` (check/aplicar idempotente del intérprete y de la entrada MCP `ecosistema-despacho`) y `autoApprove` con `despachar_y_esperar`; pruebas en tmp_path. |
+| [docs/bitacora_cline/49_runbook_despliegue_mcp.md](docs/bitacora_cline/49_runbook_despliegue_mcp.md) | Runbook del usuario: despliegue y despacho por MCP | Se añade la sección de despliegue en un ambiente nuevo (nueve pasos y fail-closed) y se deja la tool MCP como vía preferida de despacho, con la CLI como respaldo. |
 
 ### auditoria
 
@@ -163,11 +185,14 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | `.cline/skills/python-pytest-ruff/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
 | `.cline/skills/sqlite/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
 | `INDICE.md` | generado por src.core.gen_indice_docs; no se edita a mano |
+| `INDICE.md` | generado por src.core.gen_indice_docs; no se edita a mano |
+| `INDICE.md` | generado por src.core.gen_indice_docs; no se edita a mano |
 | `README.md` | punto de entrada del repositorio; la tarea 20 indica no tocarlo |
 | `shared/RADAR_TECNOLOGICO.md` | tabla editada y leida por la etapa 4 del radar (artefacto derivado) |
 | `shared/REGISTRO_ROLES.md` | generado por src.core.gen_registro_roles (paridad exacta en test_paridad_roles_modelos) |
 | `shared/skillopt/propuestas/20261216_0034_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
 | `shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
+| `src/skills/admin-genealogia/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/arquitecto-ecosistema/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md` | leido como texto por test_config_ssot (candado genealogico) |
 | `src/skills/consulta-genealogia/OPERACIONES.md` | leido como texto por test_config_ssot (candado genealogico) |
@@ -175,6 +200,7 @@ Total: 96 documentos con ficha, 32 excluidos de la ficha.
 | `src/skills/control-costos/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/despachador/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/documentador/SKILL.md` | system prompt del rol (src.core.delegacion) |
+| `src/skills/investigador-genealogia/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/investigador-ia/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/programador/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/systems/genealogia/GUARDRAILS.md` | leido como texto por test_config_ssot (candado genealogico) |

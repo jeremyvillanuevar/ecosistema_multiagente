@@ -414,8 +414,13 @@ def _respuesta_orden(rol, texto, config) -> str:
 
 
 def _respuesta_detenido(rol, estado_monitor, monitor, config) -> str:
-    """Respuesta legible para despachos detenidos por iteraciones o tope, sin texto de genealogia."""
-    motivo = "iteraciones" if estado_monitor == "detenido_por_iteraciones" else "tope"
+    """Respuesta legible para despachos detenidos por tiempo, iteraciones o tope, sin texto de genealogia."""
+    if estado_monitor == "detenido_por_tiempo":
+        motivo = "tiempo"
+    elif estado_monitor == "detenido_por_iteraciones":
+        motivo = "iteraciones"
+    else:
+        motivo = "tope"
     parcial = monitor.get("parcial")
     if rol == ROL_SIN_CONTENIDO:
         iters = parcial.get("iteraciones") if isinstance(parcial, dict) else None
@@ -677,7 +682,7 @@ def _procesar_orden(
             ahora=ahora,
         )
     estado_monitor = str(monitor.get("estado") or "")
-    if estado_monitor in ("detenido_por_tope", "detenido_por_iteraciones"):
+    if estado_monitor in ("detenido_por_tope", "detenido_por_iteraciones", "detenido_por_tiempo"):
         return buzon_cola.cerrar(
             orden_id,
             buzon_cola.ERROR,

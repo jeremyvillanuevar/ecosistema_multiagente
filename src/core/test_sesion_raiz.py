@@ -155,8 +155,9 @@ def test_dry_run_devuelve_el_comando_sin_lanzar_nada(monkeypatch):
     resultado = lanzar_sesion_raiz("arquitecto-ecosistema", "tarea", dry_run=True)
     assert resultado["dry_run"] is True
     assert resultado["sesion"] == "raiz"
-    assert resultado["tope_usd"] == pytest.approx(0.08)
-    assert resultado["max_iteraciones"] == 100
+    assert resultado["tope_usd"] == pytest.approx(0.12)
+    assert resultado["max_iteraciones"] == 220
+    assert resultado["max_minutos"] == pytest.approx(15.0)
     assert resultado["comando"][resultado["comando"].index("--model") + 1] == _MODELO_ARQUITECTO
 
 
@@ -204,8 +205,9 @@ def test_lanzar_escribe_meta_con_sesion_raiz_y_los_topes_del_rol(monkeypatch, tm
 
     assert resultado["sesion"] == "raiz"
     assert resultado["pid"] == 4242
-    assert resultado["tope_usd"] == pytest.approx(0.08)  # por_rol.arquitecto-ecosistema
-    assert resultado["max_iteraciones"] == 100
+    assert resultado["tope_usd"] == pytest.approx(0.12)  # por_rol.arquitecto-ecosistema
+    assert resultado["max_iteraciones"] == 220
+    assert resultado["max_minutos"] == pytest.approx(15.0)
     assert resultado["completado"] is True
     salida = Path(resultado["salida"])
     meta = json.loads(
@@ -213,8 +215,9 @@ def test_lanzar_escribe_meta_con_sesion_raiz_y_los_topes_del_rol(monkeypatch, tm
     )
     assert meta["sesion"] == "raiz"
     assert meta["agent_id"] == "arquitecto-ecosistema"
-    assert meta["tope_usd"] == pytest.approx(0.08)
-    assert meta["max_iteraciones"] == 100
+    assert meta["tope_usd"] == pytest.approx(0.12)
+    assert meta["max_iteraciones"] == 220
+    assert meta["max_minutos"] == pytest.approx(15.0)
 
     # El entorno del hijo NO lleva el cortacircuito (aunque el padre lo tuviera puesto).
     env_hijo = llamadas[0]["kwargs"]["env"]
@@ -225,8 +228,10 @@ def test_lanzar_escribe_meta_con_sesion_raiz_y_los_topes_del_rol(monkeypatch, tm
     assert vigilante[0] == sys.executable
     assert any("src.core.presupuesto" == parte for parte in vigilante)
     assert "vigilar" in vigilante
-    assert vigilante[vigilante.index("--tope") + 1] == "0.08"
-    assert vigilante[vigilante.index("--max-iteraciones") + 1] == "100"
+    assert vigilante[vigilante.index("--tope") + 1] == "0.12"
+    assert vigilante[vigilante.index("--max-iteraciones") + 1] == "220"
+    # El freno primario (tiempo) viaja al vigilante como --max-minutos.
+    assert vigilante[vigilante.index("--max-minutos") + 1] == "15.0"
 
     # El cierre anota en el ledger el costo, la procedencia, el estado y `sesion`.
     cierre = resultado["cierre"]
@@ -269,7 +274,7 @@ def test_la_raiz_informa_el_limite_y_el_tope_por_parametro(monkeypatch):
 def test_flujo_agotado_bloquea_la_raiz_sin_lanzar_nada(monkeypatch, tmp_path):
     panel = tmp_path / "ledger.jsonl"
     panel.write_text(
-        json.dumps({"clave": "previa", "flujo": "f", "estado": "completado", "totalCost": 0.20}) + "\n",
+        json.dumps({"clave": "previa", "flujo": "f", "estado": "completado", "totalCost": 0.35}) + "\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -330,8 +335,8 @@ def test_arquitecto_raiz_recibe_bloque_iter_raiz_con_n_efectivo_y_conserva_tarea
 
     assert rc == 0
     assert prompt_tarea.startswith(tarea_orig)
-    assert "[S2.35 ITER-RAIZ] Tienes un maximo de 100 iteraciones." in prompt_tarea
-    assert "Si te acercas a 90 iteraciones" in prompt_tarea
+    assert "[S2.35 ITER-RAIZ] Tienes un maximo de 220 iteraciones." in prompt_tarea
+    assert "Si te acercas a 210 iteraciones" in prompt_tarea
     assert "--desacoplado" in prompt_tarea
     assert "--estado" in prompt_tarea
     assert prompt_tarea.endswith(delegacion.RESTRICCION_ENV_TAREA)

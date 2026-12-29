@@ -1,0 +1,20 @@
+{
+  "_nota": "Plantilla sanitizada de ejemplo (datos 100% ficticios). El archivo real vive en $GENEALOGIA_DIR/config_perfiles.json, fuera de Git.",
+  "version": 1,
+  "perfiles": {
+    "rama_a": {
+      "alias": "Rama A Ejemplo",
+      "rama_csv": "RAMA_A",
+      "parejas": ["P01", "P02", "P03"],
+      "guia_localidades": "Guias_Localidades/rama_a.md",
+      "notas": "Perfil ficticio de ejemplo. Reemplazar en $GENEALOGIA_DIR/config_perfiles.json con datos reales fuera del repositorio."
+    },
+    "rama_b": {
+      "alias": "Rama B Ejemplo",
+      "rama_csv": "RAMA_B",
+      "parejas": ["P10", "P11", "P12"],
+      "guia_localidades": "Guias_Localidades/rama_b.md",
+      "notas": "Segundo perfil ficticio para ilustrar ejecucion parametrizada con --perfil rama_b."
+    }
+  }
+}

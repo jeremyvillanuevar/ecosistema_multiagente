@@ -53,7 +53,7 @@ def test_protocolo_basico_initialize_ping_notificaciones_y_errores():
     }
     tools = mcp_despacho.procesar_mensaje({"jsonrpc": "2.0", "id": 4, "method": "tools/list"})["result"]["tools"]
     nombres = {t["name"] for t in tools}
-    assert nombres == {"despachar_y_esperar", "estado_bolsas"}
+    assert nombres == {"despachar_y_esperar", "estado_bolsas", "despachar_async", "estado_despacho"}
 
     # Batch -> -32600, metodo desconocido -> -32601, tool desconocida -> -32602
     assert mcp_despacho.procesar_mensaje([{"jsonrpc": "2.0", "id": 1, "method": "ping"}])["error"]["code"] == -32600
@@ -270,6 +270,36 @@ def test_despachar_y_esperar_ruteo_auto_y_fallback(tmp_path, monkeypatch, capsys
     assert resumen["enrutamiento"]["metodo"] == "fallback"
 
 
+def test_despachar_y_esperar_empate_pide_validacion_sin_lanzar(monkeypatch):
+    """26-dic-2026: la via MCP no puede ser un atajo que evite la validacion del usuario."""
+    decision_empate = enrutador.Decision(
+        rol="arquitecto-ecosistema",
+        metodo=enrutador.METODO_FALLBACK,
+        confianza=0.2659,
+        motivo="empate sin margen; fail-closed a rol_fallback",
+        requiere_validacion_usuario=True,
+        ranking=[("admin-genealogia", 0.2659), ("consulta-genealogia", 0.2592)],
+    )
+    monkeypatch.setattr(enrutador, "enrutar", lambda consulta: decision_empate)
+    llamado = {"n": 0}
+
+    def _fake_lanzar(*args, **kwargs):
+        llamado["n"] += 1
+        return {"completado": True, "returncode": 0}
+
+    monkeypatch.setattr(runner, "lanzar_agente_rol", _fake_lanzar)
+
+    res = _llamar_tool("despachar_y_esperar", {"task": "consulta genealogica ambigua"})["result"]
+    assert llamado["n"] == 0, "un empate no debe lanzar ningun despacho"
+    assert res["isError"] is False
+    cuerpo = json.loads(res["content"][0]["text"])
+    assert cuerpo["estado"] == "requiere_validacion_usuario"
+    assert cuerpo["requiere_validacion_usuario"] is True
+    assert cuerpo["despacho"] == "omitido_por_validacion"
+    assert cuerpo["propuesta"] == "admin-genealogia"
+    assert "consulta-genealogia" in cuerpo["pregunta"]
+
+
 def test_despachar_y_esperar_fallos_excepciones_y_validacion(monkeypatch):
     # task faltante
     r_no_task = _llamar_tool("despachar_y_esperar", {})["result"]
@@ -327,6 +357,111 @@ def test_despachar_y_esperar_fallos_excepciones_y_validacion(monkeypatch):
     assert "profundidad excedida" in json.loads(r_exc["content"][0]["text"])["motivo_fallo"]
 
 
+class _PopenEscribe:
+    """Hijo simulado: escribe su salida en el handle recibido y termina (sin cline-cli real)."""
+
+    def __init__(self, rc: int = 0, pid: int = 4242):
+        self.pid = pid
+        self.returncode = None
+        self._rc = rc
+
+    def wait(self, timeout=None):
+        self.returncode = self._rc
+        return self._rc
+
+    def poll(self):
+        return self._rc
+
+
+def _popen_que_escribe(jsonl: bytes, rc: int = 0):
+    def popen(cmd, **kwargs):
+        handle = kwargs.get("stdout")
+        if handle is not None and jsonl:
+            handle.write(jsonl)
+            handle.flush()
+        return _PopenEscribe(rc=rc)
+
+    return popen
+
+
+def _jsonl_hijo(texto: str, modelo: str = "@preset/ejecutor-cohere-fp8") -> bytes:
+    """Salida JSONL de un hijo `cline-cli`: `done` + `run_result` con modelo verificable."""
+    done = {"type": "agent_event", "event": {"type": "done", "reason": "completed", "text": texto}}
+    run_result = {
+        "type": "run_result",
+        "finishReason": "completed",
+        "text": texto,
+        "model": {"id": modelo, "provider": "openrouter"},
+        "usage": {"inputTokens": 10, "outputTokens": 5, "totalCost": 0.0},
+    }
+    return (json.dumps(done) + "\n" + json.dumps(run_result) + "\n").encode("utf-8")
+
+
+def _aislar_despacho(tmp_path, monkeypatch) -> None:
+    """Ledger, logs de delegacion y procedencia en `tmp_path`: nada toca `logs/` real."""
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "registrar_procedencia", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "GRACIA_CIERRE_VENTANA", 0.05)
+
+
+def test_extraer_texto_stdout_entiende_eventos_de_contenido_de_agy():
+    """agy no emite `run_result`/`done`: el dictamen llega en `content_*` (`accumulated`)."""
+    lineas = [
+        {"type": "agent_event", "event": {"type": "content_start", "contentType": "reasoning", "accumulated": "pienso"}},
+        {"type": "agent_event", "event": {"type": "content_start", "contentType": "text", "accumulated": "primer trozo", "agentId": "a1"}},
+        {"type": "agent_event", "event": {"type": "content_end", "contentType": "text", "accumulated": "dictamen final del hijo", "agentId": "a1"}},
+        {"type": "agent_event", "event": {"type": "usage", "outputTokens": 3059}},
+    ]
+    salida = "\n".join(json.dumps(linea) for linea in lineas)
+    assert mcp_despacho._extraer_texto_stdout(salida) == "dictamen final del hijo"
+
+
+def test_despacho_sincrono_deja_evidencia_en_logs_y_respuesta(tmp_path, monkeypatch):
+    """(a) el camino sincrono escribe en `logs/`; (b) el resumen trae respuesta y ruta_cierre."""
+    _aislar_despacho(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner.subprocess, "Popen", _popen_que_escribe(_jsonl_hijo("dictamen final del hijo")))
+
+    res = _llamar_tool(
+        "despachar_y_esperar",
+        {"task": "revisa el diff", "agent": "programador", "politica": "openrouter"},
+    )["result"]
+    resumen = json.loads(res["content"][0]["text"])
+
+    tag = resumen["clave"][:12]
+    out = tmp_path / f"deleg_{tag}.out.json"
+    cierre = tmp_path / f"deleg_{tag}.cierre.json"
+    meta = tmp_path / f"deleg_{tag}.meta.json"
+    # (a) evidencia auditable en el directorio de logs, con el mismo nombre que --detach
+    assert out.is_file(), sorted(p.name for p in tmp_path.iterdir())
+    assert cierre.is_file(), sorted(p.name for p in tmp_path.iterdir())
+    assert meta.is_file()
+    assert "dictamen final del hijo" in out.read_text(encoding="utf-8")
+    # (b) el resumen de la tool no pierde ni la respuesta ni la ruta del cierre
+    assert resumen["respuesta"] and "dictamen final del hijo" in resumen["respuesta"]
+    assert resumen["ruta_cierre"] and Path(resumen["ruta_cierre"]).is_file()
+
+
+def test_resumen_conserva_respuesta_y_cierre_cuando_no_completa(tmp_path, monkeypatch):
+    """Aunque `completado` sea false, si el hijo cerro se devuelven `respuesta` y `ruta_cierre`."""
+    _aislar_despacho(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        runner.subprocess, "Popen", _popen_que_escribe(_jsonl_hijo("analisis parcial del hijo"), rc=1)
+    )
+
+    res = _llamar_tool(
+        "despachar_y_esperar",
+        {"task": "revisa el diff", "agent": "programador", "politica": "openrouter"},
+    )["result"]
+    resumen = json.loads(res["content"][0]["text"])
+
+    assert resumen["completado"] is False
+    assert resumen["respuesta"] and "analisis parcial del hijo" in resumen["respuesta"]
+    assert resumen["ruta_cierre"] and Path(resumen["ruta_cierre"]).is_file()
+
+
 def test_instalar_cline_nuevo_merge_backup_e_invalido(tmp_path, capsys):
     # 1) Archivo nuevo (crea carpetas)
     destino_nuevo = tmp_path / "sub" / "cline_mcp_settings.json"
@@ -337,7 +472,7 @@ def test_instalar_cline_nuevo_merge_backup_e_invalido(tmp_path, capsys):
     datos1 = json.loads(destino_nuevo.read_text(encoding="utf-8"))
     assert "ecosistema-despacho" in datos1["mcpServers"]
     assert datos1["mcpServers"]["ecosistema-despacho"]["timeout"] == 1800
-    assert datos1["mcpServers"]["ecosistema-despacho"]["autoApprove"] == ["estado_bolsas"]
+    assert datos1["mcpServers"]["ecosistema-despacho"]["autoApprove"] == ["estado_bolsas", "despachar_y_esperar"]
 
     # 2) Merge sobre archivo existente conservando otras claves y otros servidores + backup
     destino_merge = tmp_path / "cline_mcp_settings.json"
@@ -383,7 +518,7 @@ def test_imprimir_config_cline(capsys):
     assert Path(srv["cwd"]) == _ROOT.resolve()
     assert srv["timeout"] == 1800
     assert srv["disabled"] is False
-    assert srv["autoApprove"] == ["estado_bolsas"]
+    assert srv["autoApprove"] == ["estado_bolsas", "despachar_y_esperar"]
 
 
 def test_e2e_subprocess_stdio(tmp_path):
@@ -393,7 +528,7 @@ def test_e2e_subprocess_stdio(tmp_path):
         json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
         json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
     ]
-    env = {**os.environ, "ECOSISTEMA_LOG_DIR": str(tmp_path)}
+    env = {**os.environ, "ECOSISTEMA_LOG_DIR": str(tmp_path), mcp_despacho.ENV_LOCK_MCP: str(tmp_path / "mcp.lock.json")}
     proc = subprocess.run(
         [sys.executable, "-m", "src.core.mcp_despacho"],
         input="\n".join(mensajes) + "\n",
@@ -415,4 +550,9 @@ def test_e2e_subprocess_stdio(tmp_path):
     assert [r["id"] for r in respuestas] == [1, 2, 3]
     assert respuestas[0]["result"]["serverInfo"]["name"] == "ecosistema-despacho"
     assert respuestas[1]["result"] == {}
-    assert {t["name"] for t in respuestas[2]["result"]["tools"]} == {"despachar_y_esperar", "estado_bolsas"}
+    assert {t["name"] for t in respuestas[2]["result"]["tools"]} == {
+        "despachar_y_esperar",
+        "estado_bolsas",
+        "despachar_async",
+        "estado_despacho",
+    }

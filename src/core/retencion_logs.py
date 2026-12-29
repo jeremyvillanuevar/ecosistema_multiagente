@@ -63,8 +63,12 @@ _NOMBRES_PROTEGIDOS = frozenset(
 _DIRECTORIOS_PROTEGIDOS = frozenset({"evals"})
 
 # Allowlist de artefactos purgables: nada fuera de aqui se puede borrar.
+# 26-dic-2026: se agregaron `iteraciones.json`, `tiempo.json` y `monitor.json`, que hasta ahora NO
+# se purgaban nunca (los marcadores de los frenos y la linea compacta del monitor desacoplado se
+# acumulaban en `logs/` para siempre).
 _PATRON_DELEG = re.compile(
-    r"^deleg_(?P<tag>[A-Za-z0-9_-]+)\.(?P<resto>out\.json|err\.txt|meta\.json|cierre\.json|tope\.json)$"
+    r"^deleg_(?P<tag>[A-Za-z0-9_-]+)\."
+    r"(?P<resto>out\.json|err\.txt|meta\.json|cierre\.json|tope\.json|iteraciones\.json|tiempo\.json|monitor\.json)$"
 )
 _PATRON_LOG_ROTADO = re.compile(r"^(?P<base>[A-Za-z0-9_.-]+\.log)\.(?P<indice>\d+)$")
 

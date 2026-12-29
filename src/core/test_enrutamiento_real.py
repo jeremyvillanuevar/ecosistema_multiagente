@@ -184,8 +184,8 @@ def test_generaliza_a_parafrasis_no_vistas(consulta, esperado):
     assert d.metodo == METODO_SEMANTICO
 
 
-def test_genealogia_conserva_su_modelo():
-    """El Bloque B toca SOLO ejemplos: el modelo propio de genealogia no cambia."""
+def test_genealogia_usa_el_preset():
+    """El Bloque B toca SOLO ejemplos: el modelo de genealogia sigue el SSOT (el preset, ADR-001)."""
     meta = cargar_registro()["roles"]["consulta-genealogia"]
     assert meta["provider"] == "openrouter"
-    assert meta["model"] == "deepseek/deepseek-v4.1-flash"
+    assert meta["model"] == "@preset/ejecutor-cohere-fp8"

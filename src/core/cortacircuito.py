@@ -21,6 +21,9 @@ import os
 # incrementada en su entorno. Si un agente intenta despachar mas alla de
 # MAX_DEPTH, se BLOQUEA (fail-closed): el arbol de despacho no crece sin cota.
 _ENV_PROFUNDIDAD = "ECOSISTEMA_DELEGATION_DEPTH"
+# Rol que corre en el proceso hijo: lo consume `fronteras_roles` (matriz de escritura por rol)
+# para que el hook PreToolUse sepa QUIEN esta editando y pueda bloquear fuera de su frontera.
+_ENV_ROL = "ECOSISTEMA_ROL_ACTUAL"
 MAX_DEPTH = 1
 
 
@@ -36,16 +39,24 @@ def profundidad_actual() -> int:
         return 0
 
 
-def entorno_hijo(profundidad: int | None = None) -> dict:
+def entorno_hijo(profundidad: int | None = None, rol: str | None = None) -> dict:
     """Entorno para el hijo con la profundidad incrementada (cortacircuito).
 
     Fuerza E/S UTF-8 en el hijo (`PYTHONUTF8`/`PYTHONIOENCODING`): el hijo y sus nietos no
     deben repetir el `UnicodeEncodeError` cp1252 de Windows.
+
+    Si se conoce el `rol` del hijo se publica en `ECOSISTEMA_ROL_ACTUAL`: es la unica forma de
+    que el hook `PreToolUse` (proceso aparte) sepa que rol esta editando y aplique la matriz de
+    fronteras (`src/core/fronteras_roles.py`). Sin rol (p.ej. el vigilante de presupuesto) la
+    variable no se publica y no hay frontera que aplicar.
     """
     base = profundidad_actual() if profundidad is None else profundidad
-    return {
+    entorno = {
         **os.environ,
         _ENV_PROFUNDIDAD: str(base + 1),
         "PYTHONUTF8": "1",
         "PYTHONIOENCODING": "utf-8",
     }
+    if rol:
+        entorno[_ENV_ROL] = str(rol).strip().lower()
+    return entorno

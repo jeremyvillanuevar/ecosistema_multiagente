@@ -18,7 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-from src.core import llaves_proposito
+from src.core import cli_opciones, frenos_cli, llaves_proposito
 from src.core.cierre import (
     _cerrar_por_iteraciones,
     _cerrar_por_tope,
@@ -135,6 +135,7 @@ __all__ = [
     "MAX_ESPERA_MONITOR",
     "RC_CONCURRENCIA",
     "RC_PROCEDENCIA_RECHAZADA",
+    "RC_REQUIERE_VALIDACION",
     "RESTRICCION_ENV_TAREA",
     "_CONFIG_ROLES",
     "_ENV_LEDGER",
@@ -217,6 +218,10 @@ logger = get_logger("Delegacion")
 _ROOT = Path(__file__).resolve().parents[2]
 # rc propio de un fallo de llave/proposito (S2.31): 5 ya es `procedencia_rechazada`.
 RC_LLAVE_PROPOSITO = 6
+# rc propio (26-dic-2026): el ruteo automatico quedo EMPATADO y hay que preguntar el rol al
+# usuario antes de gastar un despacho. 3=omitido, 4=presupuesto, 5=procedencia, 6=llave,
+# 7=concurrencia; este es el siguiente libre y NO es un fallo del hijo (no se lanzo nada).
+RC_REQUIERE_VALIDACION = 8
 
 
 def _main(argv=None):
@@ -307,27 +312,9 @@ def _main(argv=None):
     parser.add_argument("--monitor-trabajador", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--tope-usd", type=float, default=None, metavar="USD", help="Tope de costo de ESTE despacho")
     parser.add_argument("--flujo", default=None, metavar="ID", help="Flujo al que pertenece el despacho")
-    parser.add_argument(
-        "--max-iteraciones", type=int, default=None, metavar="N",
-        help="Iteraciones maximas del arbol (<= 0 desactiva el freno)",
-    )
-    parser.add_argument("--tope-flujo-usd", type=float, default=None, metavar="USD", help="Tope acumulado del flujo")
-    parser.add_argument(
-        "--proposito",
-        default=None,
-        metavar="NOMBRE",
-        help=(
-            "Proposito de llave de OpenRouter (config_llaves.json): 'diario' (perfil por defecto, "
-            f"sin cambios) o 'pruebas-juez' (llave de evals/juez). Default: ${llaves_proposito.ENV_PROPOSITO} "
-            "heredada o 'diario'"
-        ),
-    )
-    parser.add_argument("--bolsa", default=None, metavar="ID", help="Bolsa de motor/cuota a usar (override).")
-    parser.add_argument("--modelo", default=None, metavar="SLUG", help="Slug de modelo dentro de la bolsa.")
-    parser.add_argument(
-        "--politica", default=None, choices=("cascada", "solo-bolsa", "openrouter"),
-        help="Politica de seleccion de bolsa/motor.",
-    )
+    frenos_cli.agregar_args_frenos(parser)
+    cli_opciones.agregar_args_flujo_costo(parser)
+    cli_opciones.agregar_args_motor(parser)
     args = parser.parse_args(argv)
 
     if (args.desacoplado or args.estado or args.monitor_trabajador) and not args.monitor:
@@ -368,6 +355,7 @@ def _main(argv=None):
     agent_id = args.agent
     decision = None
     aviso_fallback = False
+    requiere_validacion = False
     if args.auto:
         # Enrutamiento por significado (no por palabra clave). Fail-closed: el enrutador
         # solo devuelve roles registrados y enrutables (o su rol_fallback); el despacho
@@ -380,7 +368,20 @@ def _main(argv=None):
         # B3 (H-3): un fallback NO es un ruteo por intencion. Se hace VISIBLE al usuario:
         # aviso en stderr + `"aviso_fallback": true` en el JSON, sin cambiar el despacho.
         aviso_fallback = decision.metodo == METODO_FALLBACK
-        if aviso_fallback:
+        # Empate sin margen (26-dic-2026, despacho 2b60d2dd): `aviso_fallback` era un aviso
+        # POSTERIOR (el rol de respaldo ya corria en un dominio ajeno). Ahora se detiene ANTES
+        # de lanzar nada y se devuelve la pregunta; la politica vive en `validacion_ruteo`.
+        requiere_validacion = bool(decision.requiere_validacion_usuario)
+        if requiere_validacion:
+            from src.core.validacion_ruteo import anunciar
+
+            aviso_fallback = False
+            logger.warning(
+                f"Enrutamiento EMPATADO, se pide validacion: rol={decision.rol} "
+                f"conf={decision.confianza:.2f} motivo={decision.motivo}"
+            )
+            anunciar(decision)
+        elif aviso_fallback:
             logger.warning(
                 f"Enrutamiento por fallback: rol={decision.rol} "
                 f"conf={decision.confianza:.2f} motivo={decision.motivo}"
@@ -392,6 +393,16 @@ def _main(argv=None):
                 f"motivo: {decision.motivo}; top-3: {top3})",
                 file=sys.stderr,
             )
+
+    if requiere_validacion:
+        from src.core.validacion_ruteo import imprimir_pausa
+
+        imprimir_pausa(decision)
+        return RC_REQUIERE_VALIDACION
+
+    # Un override que se aparta del valor del rol NO puede volver a pasar en silencio (incidente
+    # de `--max-iteraciones 90/110/45`): el aviso vive en `frenos_cli`, la fachada solo lo invoca.
+    frenos_cli.avisar_override_minutos(agent_id, args.max_minutos, normalizar_rol)
 
     try:
         resultado = lanzar_agente_rol(
@@ -407,6 +418,7 @@ def _main(argv=None):
             tope_usd=args.tope_usd,
             flujo=args.flujo,
             max_iteraciones=args.max_iteraciones,
+            max_minutos=args.max_minutos,
             tope_flujo_usd=args.tope_flujo_usd,
             proposito=args.proposito,
             bolsa=args.bolsa,

@@ -38,6 +38,10 @@ def logs_limpios(tmp_path: Path) -> Path:
     """Directorio de logs sin evidencia degradante (todo cerrado y verificado)."""
     directorio = tmp_path / "logs"
     directorio.mkdir()
+    # P3: la base FinOps se crea (vacia) en el escenario "sano"; su AUSENCIA tiene su propia
+    # prueba (`test_base_finops_ausente_deja_hallazgo_degradado_no_critico`). El chequeo solo
+    # mira si el archivo existe: nunca lo abre ni lo crea.
+    (tmp_path / "ecosistema.db").write_text("", encoding="utf-8")
     _jsonl(directorio / "model_provenance.jsonl", [{"veredicto": "MATCH"}, {"veredicto": "MATCH"}])
     _jsonl(directorio / "alertas_despachos.jsonl", [])
     _jsonl(
@@ -51,6 +55,9 @@ def _evaluar(logs: Path, **kwargs) -> salud.Veredicto:
     kwargs.setdefault("ejecutar", _ejecutor())
     kwargs.setdefault("pid_vivo", lambda _pid: True)
     kwargs.setdefault("ahora", 1_000.0)
+    # Base FinOps PRESENTE por defecto: `logs_limpios` la deja junto a `logs/`. Asi el hallazgo
+    # FINOPS-DB-AUSENTE no contamina las pruebas que hablan de otra cosa.
+    kwargs.setdefault("ruta_db", logs.parent / "ecosistema.db")
     return salud.evaluar(directorio_logs=logs, **kwargs)
 
 
@@ -193,6 +200,8 @@ def test_bytes_no_utf8_en_logs_o_config_no_abortan(tmp_path: Path) -> None:
     (logs / "model_provenance.jsonl").write_bytes(b"\xff\xfe{\"veredicto\": \"MATCH\"}\n")
     (tmp_path / "src" / "core").mkdir(parents=True)
     (tmp_path / "src" / "core" / "config_roles_modelos.json").write_bytes(b"\xff\xfe{}")
+    # Base FinOps presente: aqui se prueba que un log ilegible no rompe, no el chequeo de FinOps.
+    (tmp_path / "ecosistema.db").write_text("", encoding="utf-8")
 
     veredicto = _evaluar(logs)
     rc, detalle = salud.verificar_paridad_modelos(tmp_path)
@@ -282,6 +291,8 @@ def test_cli_json_es_una_sola_linea_parseable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(salud, "ejecutar_chequeo", _ejecutor())
+    # `main` resuelve la base por ENTORNO: se apunta a la que `logs_limpios` dejo presente.
+    monkeypatch.setenv("ECOSISTEMA_DB_FINOPS", str(tmp_path / "ecosistema.db"))
 
     codigo = salud.main(["--json", "--raiz", str(tmp_path), "--logs", str(logs_limpios)])
     salida = capsys.readouterr().out.strip()
@@ -302,6 +313,7 @@ def test_cli_check_devuelve_1_si_no_esta_ok(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(salud, "ejecutar_chequeo", _ejecutor())
+    monkeypatch.setenv("ECOSISTEMA_DB_FINOPS", str(tmp_path / "ecosistema.db"))
     assert salud.main(["--check", "--raiz", str(tmp_path), "--logs", str(logs_limpios)]) == 0
 
     monkeypatch.setattr(
@@ -309,6 +321,47 @@ def test_cli_check_devuelve_1_si_no_esta_ok(
     )
     assert salud.main(["--check", "--raiz", str(tmp_path), "--logs", str(logs_limpios)]) == 1
     assert "ESTADO GLOBAL: CRITICO" in capsys.readouterr().out
+
+
+def test_base_finops_ausente_deja_hallazgo_degradado_no_critico(
+    logs_limpios: Path, tmp_path: Path
+) -> None:
+    """P3: sin base FinOps el veredicto es `degradado` con aviso, nunca `critico` ni fail-closed.
+
+    Decision aprobada (26-dic-2026): la ausencia de `shared/db/ecosistema.db` solo pierde el
+    espejo `finops_log` (los totales por flujo no se degradan), asi que se reporta como
+    hallazgo visible. El chequeo es de SOLO LECTURA: jamas crea ni migra la base.
+    """
+    ausente = tmp_path / "sin_base" / "ecosistema.db"
+
+    veredicto = _evaluar(logs_limpios, ruta_db=ausente)
+
+    assert veredicto.estado == salud.ESTADO_DEGRADADO
+    assert [hallazgo.id for hallazgo in veredicto.hallazgos] == ["FINOPS-DB-AUSENTE"]
+    assert veredicto.hallazgos[0].severidad == salud.ESTADO_DEGRADADO
+    assert "init_db" in veredicto.hallazgos[0].detalle
+    assert veredicto.metricas["finops_db"]["existe"] is False
+    assert not ausente.exists(), "el chequeo de salud no debe crear la base"
+    assert not ausente.parent.exists()
+
+
+def test_base_finops_presente_no_deja_hallazgo(logs_limpios: Path, tmp_path: Path) -> None:
+    """P3, caso complementario: con la base FinOps PRESENTE no hay hallazgo ni se abre la base.
+
+    `_evaluar` apunta por defecto a `tmp_path/ecosistema.db`, que la fixture deja creada. El
+    chequeo solo mira la EXISTENCIA del archivo: no lo abre, no lo migra y no lo modifica.
+    """
+    base = tmp_path / "ecosistema.db"
+    assert base.is_file()
+
+    veredicto = _evaluar(logs_limpios)
+
+    assert veredicto.estado == salud.ESTADO_OK
+    assert [hallazgo.id for hallazgo in veredicto.hallazgos] == []
+    assert veredicto.metricas["finops_db"]["existe"] is True
+    assert veredicto.metricas["finops_db"]["motivo"] is None
+    assert veredicto.metricas["finops_db"]["ruta"] == str(base)
+    assert base.read_text(encoding="utf-8") == "", "el chequeo no debe escribir en la base"
 
 
 def test_evaluar_no_escribe_ningun_archivo(logs_limpios: Path, tmp_path: Path) -> None:

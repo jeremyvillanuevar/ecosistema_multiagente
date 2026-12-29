@@ -8,6 +8,7 @@ Reglas bloqueadas (fail-closed en el hook ante errores internos):
   - reescritura_historia
   - secretos
   - genealogia (fuera de append-only)
+  - frontera_roles (un rol edita fuera de su `escribe_en`/`no_escribe_en` del SSOT)
 
 Uso CLI (autoprueba del hook real):
     python -m src.core.barrera_comandos --autoprueba
@@ -20,6 +21,8 @@ import os
 import re
 import sys
 from pathlib import Path
+
+from src.core.fronteras_roles import evaluar_rutas, rol_actual
 
 REGLA_BORRADO = "borrado_masivo"
 REGLA_HISTORIA = "reescritura_historia"
@@ -73,6 +76,16 @@ _VERBOS_MOVER_RENOMBRAR = {
 }
 
 _VERBOS_COPIA = {"cp", "copy", "copy-item"}
+
+# Verbos de shell que ESCRIBEN un archivo (la frontera de roles tambien aplica ahi: un rol no
+# debe poder saltarse su `no_escribe_en` con `Set-Content` en vez del editor).
+_VERBOS_ESCRITURA_ARCHIVO = {
+    "set-content", "sc", "add-content", "ac", "out-file", "tee-object",
+    "new-item", "ni", "clear-content", "clc",
+}
+_VERBOS_ESCRITURA_DESTINO = {
+    "copy-item", "cp", "copy", "move-item", "mv", "move", "ren", "rename", "rename-item",
+}
 
 _GIT_GLOBAL_CON_VALOR = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"}
 _WRAPPERS_SHELL = {"cmd", "powershell", "pwsh", "bash", "sh"}
@@ -754,6 +767,50 @@ def _extraer_rutas_pwsh_args(args: list[str]) -> tuple[list[str], list[str], set
     return rutas_entrada + posicionales, rutas_destino, flags
 
 
+def _evaluar_frontera_rol(
+    rutas: list[str],
+    raiz_repo: Path,
+) -> tuple[bool, str | None, str | None]:
+    """Aplica la matriz de fronteras del SSOT al rol que esta editando (fail-closed).
+
+    Sin rol identificado (la sesion de Jeremy, sin `ECOSISTEMA_ROL_ACTUAL`) no hay frontera que
+    aplicar: el guard no inventa un rol. Con rol, cada ruta se resuelve contra la raiz del repo
+    (asi `herramientas_datos/x.py` y su ruta absoluta se evaluan igual) y el mensaje NOMBRA el rol
+    correcto, que es lo unico accionable para el agente bloqueado.
+    """
+    rol = rol_actual()
+    if not rol:
+        return False, None, None
+    resueltas: list[str] = []
+    for ruta in rutas:
+        limpia = _quitar_comillas(str(ruta)).strip()
+        if not limpia or limpia.startswith("-") or "://" in limpia:
+            continue
+        resuelta = _resolver_ruta(limpia, raiz_repo)
+        resueltas.append(str(resuelta) if resuelta is not None else limpia)
+    return evaluar_rutas(rol, resueltas)
+
+
+def _rutas_escritura_segmento(
+    verbo: str,
+    args: list[str],
+    sobrescrituras: list[str],
+    appends: list[str],
+) -> list[str]:
+    """Rutas que ESCRIBE un segmento de shell (`>`, `Set-Content`, `Copy-Item`, ...)."""
+    rutas = list(sobrescrituras) + list(appends)
+    if verbo in _VERBOS_ESCRITURA_ARCHIVO:
+        entradas, destinos, _flags = _extraer_rutas_pwsh_args(args)
+        rutas.extend(destinos or entradas)
+    elif verbo in _VERBOS_ESCRITURA_DESTINO:
+        entradas, destinos, _flags = _extraer_rutas_pwsh_args(args)
+        if destinos:
+            rutas.extend(destinos)
+        elif len(entradas) >= 2:
+            rutas.append(entradas[-1])
+    return rutas
+
+
 def _evaluar_segmento_comando(
     segmento: str,
     raiz_repo: Path,
@@ -763,7 +820,7 @@ def _evaluar_segmento_comando(
     if not tokens:
         return False, None, None
 
-    sobrescrituras, _, lecturas_redir = _argumentos_redireccion(tokens)
+    sobrescrituras, appends, lecturas_redir = _argumentos_redireccion(tokens)
     for r in lecturas_redir:
         if _es_ruta_secreta(r):
             return True, REGLA_SECRETOS, f"redireccion desde secreto ({r})"
@@ -910,6 +967,15 @@ def _evaluar_segmento_comando(
             for r in rutas_in:
                 if _es_ruta_genealogia(r, raiz_repo, genealogia_root):
                     return True, REGLA_GENEALOGIA, f"{cmd_tokens[0]} sin -Append sobre genealogia ({r})"
+
+    # 4) Frontera de roles (matriz del SSOT): un rol no escribe fuera de su `escribe_en` ni en su
+    # `no_escribe_en`. Se revisa al final para no cambiar el orden de las reglas anteriores y se
+    # aplica a los verbos que escriben archivos (no a `git`/`python`, que son procesos, no edits).
+    rutas_escritura = _rutas_escritura_segmento(verbo, args, sobrescrituras, appends)
+    if rutas_escritura:
+        bloq, reg, mot = _evaluar_frontera_rol(rutas_escritura, raiz_repo)
+        if bloq:
+            return bloq, reg, mot
 
     return False, None, None
 
@@ -1062,11 +1128,16 @@ def evaluar(
                 resuelta = _resolver_ruta(ruta, raiz)
                 if resuelta is not None and resuelta.exists():
                     return True, REGLA_GENEALOGIA, f"editor create sobre archivo existente en genealogia ({ruta})"
+        if ruta:
+            bloq, reg, mot = _evaluar_frontera_rol([ruta], raiz)
+            if bloq:
+                return bloq, reg, mot
         return False, None, None
 
     if nombre in _HERRAMIENTAS_PARCHE:
         parche = _extraer_texto_parche(params)
-        for ruta, accion, tiene_borradas in _parsear_secciones_parche(parche):
+        secciones = _parsear_secciones_parche(parche)
+        for ruta, accion, tiene_borradas in secciones:
             if _es_ruta_secreta(ruta):
                 return True, REGLA_SECRETOS, f"apply_patch sobre ruta de secreto ({ruta})"
             if _es_ruta_genealogia(ruta, raiz, gen_root):
@@ -1080,6 +1151,9 @@ def evaluar(
                         return True, REGLA_GENEALOGIA, f"apply_patch Add File sobre existente en genealogia ({ruta})"
                 if accion == "update" and tiene_borradas:
                     return True, REGLA_GENEALOGIA, f"apply_patch con lineas eliminadas en genealogia ({ruta})"
+        bloq, reg, mot = _evaluar_frontera_rol([ruta for ruta, _a, _b in secciones], raiz)
+        if bloq:
+            return bloq, reg, mot
         return False, None, None
 
     return False, None, None

@@ -20,6 +20,7 @@ from src.core import (
     gate_modelos,
     ledger,
     memoria_consolidador,
+    monitor,
     roles_repo,
     runner,
 )
@@ -149,6 +150,10 @@ class _PopenFalso:
             raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
         self.returncode = self._rc
         return self._rc
+
+    def poll(self):
+        """Como un `Popen` real: `None` mientras el hijo sigue vivo (`expira`)."""
+        return None if self._expira else self._rc
 
 
 # --- (a) Cascada de 3 bolsas y extensibilidad a 4+ bolsas ---
@@ -962,3 +967,123 @@ def test_runner_fallback_headless_agy_avanza_sin_bucle_ni_breaker(tmp_path, monk
         == "fallback_agy:acciones_denegadas_headless; fallback_agy:respuesta_vacia_agy"
     )
     assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+
+
+# --- (f) Carrera al vencer la ventana del `--detach` (27-dic-2026) ---
+
+
+class _PopenFalsoQueCierraTrasLaVentana(_PopenFalso):
+    """Hijo simulado que sigue vivo durante `--espera` y cierra JUSTO despues de la ventana.
+
+    `wait()` siempre expira (como un hijo que aun corre) y `poll()` informa `None` hasta la
+    tercera consulta: la primera es el re-chequeo de `monitor._esperar_hijo` al vencer la ventana
+    y la segunda la de `monitor._esperar_cierre_en_gracia`. Reproduce, sin `agy` real, la carrera
+    del 27-dic-2026 (el hijo cerro a los 18,5 s con `--espera 18`).
+    """
+
+    def __init__(self, *, returncode=0, stdout="", stderr="", consultas_antes_de_cerrar=3):
+        super().__init__(returncode=returncode, stdout=stdout, stderr=stderr)
+        self._consultas = 0
+        self._consultas_antes_de_cerrar = consultas_antes_de_cerrar
+
+    def wait(self, timeout=None):
+        raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
+
+    def poll(self):
+        self._consultas += 1
+        if self._consultas >= self._consultas_antes_de_cerrar:
+            self.returncode = self._rc
+        return self.returncode
+
+
+def test_cascada_continua_si_la_bolsa_falla_al_vencer_la_ventana(tmp_path, monkeypatch):
+    """Regresion: hijo que falla JUSTO despues de `--detach --espera N`.
+
+    Evidencia del defecto: `logs/desp_arq2.out.txt` (un solo `Spawn agy-gemini`, luego «sigue en
+    segundo plano» y cierre `fallido` con costo 0) frente a `logs/desp_prog2.out.txt` (3 spawns
+    hasta openrouter). Con `--detach --espera N`, si el hijo de la bolsa falla justo despues de
+    vencer la espera, la cascada debe intentar la bolsa siguiente en vez de quedarse `fallido`.
+    """
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+    # Sin vigilante real: el despacho es simulado y el pid falso no debe tocarse.
+    monkeypatch.setattr(runner, "_lanzar_vigilante", lambda *a, **k: None)
+
+    comandos_lanzados: list[list[str]] = []
+
+    def fake_popen(cmd, stdout=None, stderr=None, **kwargs):
+        comandos_lanzados.append(list(cmd))
+        if len(comandos_lanzados) == 1:
+            # 1) agy-gemini falla por entorno headless y CIERRA al vencer la ventana.
+            proc = _PopenFalsoQueCierraTrasLaVentana(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "status": "SUCCESS",
+                        "model": "gemini-helium-low",
+                        "response": "",
+                        "denied_actions": [{"action": "command", "display_name": "Bash"}],
+                    }
+                ),
+            )
+        else:
+            # 2) agy-claude responde bien: la cascada se detiene aqui.
+            proc = _PopenFalsoQueCierraTrasLaVentana(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "status": "SUCCESS",
+                        "model": "claude-sonnet-5-5-low",
+                        "response": "listo",
+                    }
+                ),
+            )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
+
+    res = lanzar_agente_rol(
+        "programador", "carrera al vencer la ventana", detach=True, espera=0.3, dry_run=False, forzar=True
+    )
+
+    # La bolsa siguiente SI se intento (antes: un unico spawn y resultado `fallido` con costo 0).
+    assert len(comandos_lanzados) == 2
+    assert res["bolsa_id"] == "agy-claude"
+    assert res["fallback_desde"] == "agy-gemini"
+    assert res["returncode"] == 0
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+
+
+def test_sin_cierre_en_la_gracia_el_despacho_sigue_en_segundo_plano(tmp_path, monkeypatch):
+    """Contraprueba: si el hijo NO cierra ni en la gracia, no se salta de bolsa (lock)."""
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+    monkeypatch.setattr(runner, "_lanzar_vigilante", lambda *a, **k: None)
+    # `monitor._esperar_hijo` resuelve la gracia por el global del modulo: se parchea ahi.
+    monkeypatch.setattr(monitor, "_esperar_cierre_en_gracia", lambda *a, **k: monitor._SIGUE_CORRIENDO)
+
+    comandos_lanzados: list[list[str]] = []
+
+    def fake_popen(cmd, stdout=None, stderr=None, **kwargs):
+        comandos_lanzados.append(list(cmd))
+        proc = _PopenFalsoQueCierraTrasLaVentana(returncode=0, consultas_antes_de_cerrar=10**6)
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
+
+    res = lanzar_agente_rol(
+        "programador", "hijo que no cierra", detach=True, espera=0.2, dry_run=False, forzar=True
+    )
+
+    assert len(comandos_lanzados) == 1
+    assert res["detached"] is True
+    assert res["completado"] is False
+    assert res["bolsa_id"] == "agy-gemini"
+    assert "returncode" not in res or res["returncode"] is None
+

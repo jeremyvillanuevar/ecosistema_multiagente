@@ -22,7 +22,7 @@ from src.core.gate_modelos import (
 def test_modelo_declarado_rol_registrado():
     provider, model, prioridad = modelo_declarado("consulta-genealogia")
     assert provider == "openrouter"
-    assert model == "deepseek/deepseek-v4.1-flash"
+    assert model == "@preset/ejecutor-cohere-fp8"
     assert prioridad == "mid"
 
 
@@ -38,7 +38,7 @@ def test_modelo_declarado_rol_desconocido_es_none():
 
 
 def test_verificar_procedencia_match():
-    proc = verificar_procedencia("consulta-genealogia", "deepseek/deepseek-v4.1-flash")
+    proc = verificar_procedencia("consulta-genealogia", "@preset/ejecutor-cohere-fp8")
     assert proc.ok is True
     assert proc.veredicto == "MATCH"
 
@@ -47,7 +47,7 @@ def test_verificar_procedencia_mismatch():
     proc = verificar_procedencia("consulta-genealogia", "google/gemini-3.5-flash-lite")
     assert proc.ok is False
     assert proc.veredicto == "MISMATCH"
-    assert proc.modelo_declarado == "deepseek/deepseek-v4.1-flash"
+    assert proc.modelo_declarado == "@preset/ejecutor-cohere-fp8"
     assert proc.modelo_real == "google/gemini-3.5-flash-lite"
 
 
@@ -87,7 +87,7 @@ def test_exigir_procedencia_registra_aunque_bloquee(tmp_path):
 
 
 def test_registrar_procedencia_escribe_jsonl(tmp_path):
-    proc = verificar_procedencia("consulta-genealogia", "deepseek/deepseek-v4.1-flash")
+    proc = verificar_procedencia("consulta-genealogia", "@preset/ejecutor-cohere-fp8")
     destino = registrar_procedencia(proc, tmp_path / "prov.jsonl")
     lineas = destino.read_text(encoding="utf-8").strip().splitlines()
     assert len(lineas) == 1
@@ -148,7 +148,7 @@ def test_h4_ignora_eventos_que_no_son_agent_event_y_modelos_sin_id():
 def test_h4_procedencia_match_si_id_y_provider_coinciden_con_el_ssot():
     from src.core.gate_modelos import verificar_procedencia_evento
 
-    proc = verificar_procedencia_evento("consulta-genealogia", ("deepseek/deepseek-v4.1-flash", "openrouter"))
+    proc = verificar_procedencia_evento("consulta-genealogia", ("@preset/ejecutor-cohere-fp8", "openrouter"))
     assert (proc.ok, proc.veredicto, proc.origen) == (True, "MATCH", "agent_event")
 
 
@@ -156,7 +156,8 @@ def test_h4_procedencia_match_si_id_y_provider_coinciden_con_el_ssot():
     "modelo_evento",
     [
         ("anthropic/claude-haiku-5.5", "openrouter"),  # otro modelo
-        ("deepseek/deepseek-v4.1-flash", "deepseek"),  # mismo modelo, otro provider
+        ("deepseek/deepseek-v4.1-flash", "openrouter"),  # modelo heredado/ajeno (ya no es el declarado)
+        ("@preset/ejecutor-cohere-fp8", "deepseek"),  # el modelo declarado, otro provider
     ],
 )
 def test_h4_procedencia_mismatch_si_id_o_provider_difieren(modelo_evento):
@@ -229,7 +230,7 @@ def test_s220_procedencia_desde_run_result_guarda_el_origen():
     from src.core.gate_modelos import verificar_procedencia_evento
 
     proc = verificar_procedencia_evento(
-        "consulta-genealogia", ("deepseek/deepseek-v4.1-flash", "openrouter"), origen="run_result"
+        "consulta-genealogia", ("@preset/ejecutor-cohere-fp8", "openrouter"), origen="run_result"
     )
     assert (proc.ok, proc.veredicto, proc.origen) == (True, "MATCH", "run_result")
     # El veredicto por defecto sigue siendo el de las salidas antiguas.
@@ -248,7 +249,7 @@ def test_f1_la_verificacion_tautologica_es_evidencia_declarativa():
         verificar_procedencia,
     )
 
-    proc = verificar_procedencia("consulta-genealogia", "deepseek/deepseek-v4.1-flash")
+    proc = verificar_procedencia("consulta-genealogia", "@preset/ejecutor-cohere-fp8")
 
     assert (proc.veredicto, proc.evidencia) == ("MATCH", EVIDENCIA_DECLARATIVA)
     assert proc.origen == "forzado"
@@ -263,11 +264,11 @@ def test_f1_la_evidencia_es_verificada_cuando_el_modelo_lo_informa_cline():
 
     actual = verificar_procedencia_evento(
         "consulta-genealogia",
-        ("deepseek/deepseek-v4.1-flash", "openrouter"),
+        ("@preset/ejecutor-cohere-fp8", "openrouter"),
         origen="run_result",
     )
     antiguo = verificar_procedencia_evento(
-        "consulta-genealogia", ("deepseek/deepseek-v4.1-flash", "openrouter")
+        "consulta-genealogia", ("@preset/ejecutor-cohere-fp8", "openrouter")
     )
     desvio = verificar_procedencia_evento(
         "consulta-genealogia", ("anthropic/claude-haiku-5.5", "openrouter"), origen="run_result"
@@ -306,7 +307,7 @@ def test_f1_la_evidencia_se_persiste_y_el_campo_es_aditivo(tmp_path):
     destino = registrar_procedencia(
         verificar_procedencia_evento(
             "consulta-genealogia",
-            ("deepseek/deepseek-v4.1-flash", "openrouter"),
+            ("@preset/ejecutor-cohere-fp8", "openrouter"),
             origen="run_result",
         ),
         tmp_path / "prov.jsonl",

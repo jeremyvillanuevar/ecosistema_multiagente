@@ -21,9 +21,13 @@
 .PARAMETER EnSegundoPlano  Lanza la revision en un proceso corto aparte y vuelve de inmediato; luego usa -Estado.
 .PARAMETER Estado          Espera hasta ~25 s y muestra el estado. Sale con 10 si sigue corriendo; si no, con el codigo final.
 
-  Codigos de salida: 0 listo | 2 agy no instalado | 3 sin sesion | 4 sin cuota | 5 posible secreto en el diff |
-                     6 diff vacio | 7 agy fallo o respuesta vacia | 8 error de parametros/git/script | 9 diff demasiado grande |
-                     10 (solo -Estado) sigue corriendo
+  Codigos de salida: 0 listo | 2 agy no instalado (ni en el PATH ni en %LOCALAPPDATA%\agy\bin) | 3 sin sesion | 4 sin cuota |
+                     5 posible secreto en el diff | 6 diff vacio | 7 agy fallo o respuesta vacia |
+                     8 error de parametros/git/script | 9 diff demasiado grande | 10 (solo -Estado) sigue corriendo
+
+  El ejecutable de agy se resuelve con la MISMA logica que el despacho (`roles_repo.encontrar_agy`):
+  PATH del usuario o %LOCALAPPDATA%\agy\bin\agy.exe. Un agy instalado fuera del PATH ya no se
+  reporta como ausente (27-dic-2026: agy 1.6.4 instalado, PATH sin su carpeta).
 #>
 [CmdletBinding()]
 param(
@@ -69,12 +73,61 @@ function Cuota-Agotada([string]$texto) {
     return $false
 }
 
+function Resolver-Agy {
+    # Ejecutable de agy con la MISMA resolucion que el despacho (`roles_repo.encontrar_agy`):
+    # PATH o %LOCALAPPDATA%\agy\bin\agy.exe. Antes, un agy instalado pero fuera del PATH se
+    # reportaba como si no existiera (27-dic-2026: agy 1.6.4 en LOCALAPPDATA, PATH sin el).
+    $py = Join-Path $Raiz '.venv\Scripts\python.exe'
+    $ruta = ''
+    if (Test-Path $py) {
+        Push-Location $Raiz
+        try {
+            # Sin comillas dentro del codigo Python: PowerShell 5.1 las destroza al pasar el
+            # argumento a un ejecutable nativo (el `-c` llegaba roto y agy parecia ausente).
+            $ruta = ((& $py -c 'from src.core.roles_repo import encontrar_agy; print(encontrar_agy())' 2>$null) | Out-String).Trim()
+        }
+        catch { $ruta = '' }
+        finally { Pop-Location }
+    }
+    if ($ruta -eq 'None') { $ruta = '' }
+    if (-not $ruta -or -not (Test-Path $ruta)) {
+        $cmd = Get-Command agy -ErrorAction SilentlyContinue
+        if ($cmd) { $ruta = $cmd.Source }
+    }
+    if (-not $ruta -or -not (Test-Path $ruta)) {
+        $local = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
+        if (Test-Path $local) { $ruta = $local }
+    }
+    if (-not $ruta -or -not (Test-Path $ruta)) { return '' }
+    return $ruta
+}
+
+function Resolver-Git {
+    # git por RUTA (`src/core/git_bin.py`): el shell del orquestador no siempre lo tiene en PATH.
+    $py = Join-Path $Raiz '.venv\Scripts\python.exe'
+    if (Test-Path $py) {
+        Push-Location $Raiz
+        try {
+            $ruta = ((& $py -c 'from src.core.git_bin import ruta_git; print(ruta_git())' 2>$null) | Out-String).Trim()
+        }
+        catch { $ruta = '' }
+        finally { Pop-Location }
+        if ($ruta -eq 'None') { $ruta = '' }
+        if ($ruta -and (Test-Path $ruta)) { return $ruta }
+    }
+    $cmd = Get-Command git -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return ''
+}
+
 function Invoke-Revision {
     $script:Codigo = 8
     New-Item -ItemType Directory -Force $Dir | Out-Null
     Push-Location $Raiz
     try {
-        $dentro = (& git rev-parse --is-inside-work-tree 2>$null)
+        $git = Resolver-Git
+        if (-not $git) { Write-Host "ERROR: git no esta disponible (ni en el PATH ni en Program Files); revisa src/core/git_bin.py."; return }
+        $dentro = (& $git rev-parse --is-inside-work-tree 2>$null)
         if ($LASTEXITCODE -ne 0 -or $dentro -ne 'true') { Write-Host "ERROR: $Raiz no es un repositorio git."; return }
         if ($Commit -and $Rango) { Write-Host 'ERROR: usa -Commit o -Rango, no ambos.'; return }
 
@@ -98,23 +151,23 @@ function Invoke-Revision {
         $modo = ''
         if ($Commit) {
             $modo = "commit $Commit"
-            $partes = @(& git show --no-color --format='commit %h%n%s%n%n%b' $Commit -- . @excl 2>$null)
+            $partes = @(& $git show --no-color --format='commit %h%n%s%n%n%b' $Commit -- . @excl 2>$null)
             if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: git no pudo mostrar el commit '$Commit'."; return }
         } elseif ($Rango) {
             $modo = "rango $Rango"
-            $partes = @(& git diff --no-color $Rango -- . @excl 2>$null)
+            $partes = @(& $git diff --no-color $Rango -- . @excl 2>$null)
             if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: git no pudo calcular el rango '$Rango'."; return }
         } else {
-            & git rev-parse --verify --quiet origin/semana2 2>$null | Out-Null
+            & $git rev-parse --verify --quiet origin/semana2 2>$null | Out-Null
             $base = if ($LASTEXITCODE -eq 0) { 'origin/semana2' } else { 'HEAD' }
             $modo = "cambios contra $base (incluye lo no commiteado y archivos nuevos)"
-            $partes = @(& git diff --no-color $base -- . @excl 2>$null)
+            $partes = @(& $git diff --no-color $base -- . @excl 2>$null)
             if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: git diff contra $base fallo."; return }
-            $nuevos = @(& git ls-files --others --exclude-standard -- . @excl 2>$null)
+            $nuevos = @(& $git ls-files --others --exclude-standard -- . @excl 2>$null)
             foreach ($f in $nuevos) {
                 $info = Get-Item -LiteralPath (Join-Path $Raiz $f) -ErrorAction SilentlyContinue
                 if (-not $info -or $info.Length -gt 200000) { continue }
-                $partes += @(& git diff --no-color --no-index -- NUL $f 2>$null)
+                $partes += @(& $git diff --no-color --no-index -- NUL $f 2>$null)
             }
         }
         $texto = ($partes -join $nl)
@@ -135,15 +188,13 @@ function Invoke-Revision {
         Write-Host "Diff listo: $modo, $($texto.Length) caracteres. Auditoria: $aud"
         if ($SinAgy) { $script:Codigo = 0; return }
 
-        # --- agy: instalado, con sesion y con cuota ---
-        $agy = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
-        if (-not (Test-Path $agy)) {
-            $cmd = Get-Command agy -ErrorAction SilentlyContinue
-            if ($cmd) { $agy = $cmd.Source } else {
-                Write-Host 'agy no esta instalado. Instalacion oficial: irm https://antigravity.google/cli/install.ps1 | iex'
-                $script:Codigo = 2; return
-            }
+        # --- agy: instalado (PATH o LOCALAPPDATA), con sesion y con cuota ---
+        $agy = Resolver-Agy
+        if (-not $agy) {
+            Write-Host "agy no esta instalado (ni en el PATH ni en $env:LOCALAPPDATA\agy\bin\agy.exe). Instalacion oficial: irm https://antigravity.google/cli/install.ps1 | iex"
+            $script:Codigo = 2; return
         }
+        Write-Host "agy: $agy"
         & $agy login --status 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { Write-Host "agy no tiene sesion. Jeremy debe correr: & '$agy' login"; $script:Codigo = 3; return }
         $cuotaAntes = Leer-Cuota $agy
@@ -194,7 +245,15 @@ if ($Estado) {
     $t0 = Get-Date
     while ($true) {
         $e = if (Test-Path $EstadoFile) { (Get-Content -LiteralPath $EstadoFile -Raw).Trim() } else { 'SIN_EJECUCION' }
-        if ($e -eq 'SIN_EJECUCION') { Write-Host $e; exit 8 }
+        if ($e -eq 'SIN_EJECUCION') {
+            # Antes de declarar SIN_EJECUCION se comprueba que agy exista de verdad: si no,
+            # el motivo es la instalacion (codigo 2), no el estado del proceso.
+            if (-not (Resolver-Agy)) {
+                Write-Host "SIN_EJECUCION: agy no esta instalado (ni en el PATH ni en $env:LOCALAPPDATA\agy\bin\agy.exe)"
+                exit 2
+            }
+            Write-Host $e; exit 8
+        }
         if ($e -like 'LISTO*') {
             Write-Host $e
             if (Test-Path $Salida) { Write-Host "Hallazgos en: $Salida" }

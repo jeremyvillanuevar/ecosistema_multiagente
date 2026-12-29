@@ -9,6 +9,7 @@ env/
 venv/
 .env
 .env.*
+!.env.example
 
 # Tests & Cache
 .pytest_cache/

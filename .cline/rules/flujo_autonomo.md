@@ -3,7 +3,7 @@ tipo: norma
 estado: vigente
 fecha: 2026-12-14
 tema: Bucle autonomo de Cline (encargo, pruebas, push)
-resumen: Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a semana2.
+resumen: Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a PER1 (semana2 congelada).
 ---
 
 # Flujo autónomo de Cline: tarea → pruebas → revisión con agy → filtro → commit → push (Etapa 1)
@@ -21,9 +21,35 @@ cortacircuito lo bloquea fail-closed). `MAX_DEPTH` no cambia: sigue valiendo 1.
 - **Si eres la sesión raíz** (no tienes el bloque «CORTACIRCUITO DE DELEGACION» en tu system prompt y
   `$env:ECOSISTEMA_DELEGATION_DEPTH` está vacío), eres el **despachador liviano**:
   1. **no explores el repo**: lee solo el encargo;
-  2. despacha **un** salto: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 18`;
-  3. lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (variando `--intervalo 2`, `3`, `2.5`... entre consultas) hasta `"completado": true`
-     (prohibido `--monitor` bloqueante sin `--desacoplado`/`--estado`, con o sin `--compacto`; las llamadas de monitor no cuentan para el tope de iteraciones; tope de la raíz: US$ 0.08);
+  2. despacha **un** salto con la tool **MCP `despachar_y_esperar`** (servidor `ecosistema-despacho`,
+     autoaprobada en Cline): `task` = el encargo, `agent` = `programador`, `timeout_s` <= 1500.
+     La espera ocurre **dentro de la llamada a la tool** (en Python, `detach=False`), sin sondeo ni
+     keep-alive, y devuelve el veredicto con `completado`, `estado`, `respuesta` y el cierre.
+     - El MCP **no acepta `--task-file`**: pasa como `task` la misma frase-puntero que arma
+       `delegacion.py:346-351` («Lee y ejecuta exactamente las instrucciones de <ruta absoluta del
+       encargo>. Tu directorio de trabajo es <raíz del repo>. Usa rutas relativas o dentro de esa
+       carpeta; no hagas cd a otra carpeta. Sigue el circuito de tu SKILL.md.»).
+     - `timeout_s` es una **ventana dura** (al vencer se mata al hijo y el cierre queda
+       `detenido_por_tiempo`): debe cubrir el `max_minutos` del rol (`config_presupuesto.json`:
+       arquitecto 15 min, programador 25 min) y **no pasar de 1500** aunque el esquema admita 3300,
+       porque el cliente MCP corta a 1800 (`mcp_despacho.py:391`). Para una hoja de 10 min, 600 basta.
+     - Con MCP **no existe el estado «sigue en segundo plano»**: `completado: false` ya es un
+       veredicto (`fallido`, `detenido_por_tope`, `detenido_por_tiempo`, `procedencia_rechazada`,
+       `requiere_validacion_usuario`, `bloqueado_por_presupuesto`). No se sondea nada: se lee
+       `estado`/`motivo_fallo`/`respuesta` y se reporta.
+  3. **RESPALDO explícito (solo si el MCP no está disponible):** baja a la vía CLI **únicamente**
+     cuando la tool no existe en la sesión, el servidor `ecosistema-despacho` está caído/deshabilitado,
+     o la tool devuelve **error de infraestructura** (`estado: error` por excepción del servidor,
+     error de protocolo, o corte del cliente a 1800 s). **No** es motivo de respaldo un veredicto de
+     negocio (los `completado: false` del punto anterior): eso se reporta, no se re-despacha (la
+     idempotencia y el lock de un solo `cline-cli` lo bloquearían igual). Antes de bajar, comprueba en
+     el ledger si ya se lanzó un hijo (`--monitor "<salida>" --estado` o `presupuesto reporte`) para no
+     duplicar el gasto. Respaldo:
+     `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 18`;
+     luego lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (variando `--intervalo 2`, `3`, `2.5`... entre consultas) hasta `"completado": true`
+     (prohibido `--monitor` bloqueante sin `--desacoplado`/`--estado`, con o sin `--compacto`, y
+     prohibido sondear con `Start-Sleep` + `Get-Content`/`tail`; las llamadas de monitor no cuentan
+     para el tope de iteraciones; tope de la raíz: US$ 0.08);
   4. **verifica** antes de subir: `git log origin/semana2..HEAD` y `git diff --name-only origin/semana2..HEAD` contra la lista
      «Archivos» del encargo, pytest, ruff, `audit_secrets`, `gen_indice_docs --check`, `memoria_check --check` y que la bitácora registre la revisión de agy (si el programador no
      pudo correrla, córrela tú **una** vez; si Nexo/Jeremy lo indican en el encargo, la revisión de agy se omite y se anota);
@@ -50,12 +76,36 @@ oficial**, no con scripts temporales:
 - Deja `logs/deleg_<tag>.out.json`/`.meta.json` con `"sesion": "raiz"` y su cierre (costo,
   procedencia, estado, `sesion`) en el ledger: aparece en `presupuesto reporte` y la retención la
   trata como cualquier despacho.
-- **Monitor desacoplado (S2.35/S2.42, contra el corte de 30 s):** lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante y deja un vigilante en segundo plano que escribe `logs/deleg_<tag>.monitor.json`) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (vuelve al instante con una línea JSON: `estado`, `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia` y, **si el hijo ya cerró, `respuesta`**). **Al cerrar, `--estado` ya trae la respuesta: no leas el log** (`respuesta` = texto final del hijo, último `run_result.text` con respaldo del evento `done`, truncado a 1200 caracteres con marca y redactado con `redactar_linea`; sin hijo cerrado no aparece). Si devuelve `en_curso`, puedes avanzar trabajo propio breve y volver a consultar **variando `--intervalo`** (`2`, `3`, `2.5`...) para que llamadas idénticas repetidas no disparen el guard anti-bucle de Cline. **PROHIBIDO** el monitor bloqueante (`--monitor` sin `--desacoplado`/`--estado`, con o sin `--compacto`).
+- **Monitor desacoplado (S2.35/S2.42, contra el corte de 30 s):** con el servidor MCP
+  `ecosistema-despacho` disponible, el despacho de un salto se hace con la tool
+  **`despachar_y_esperar`** (`timeout_s` <= 1500) y **este monitor no se usa**; el monitor
+  desacoplado es el **RESPALDO** para cuando la tool no existe, el servidor está caído o devuelve
+  error de infraestructura (mismo criterio que el paso 3 del despachador liviano). Ojo con el
+  alcance: la tool despacha con la profundidad del proceso del servidor MCP (sin
+  `ECOSISTEMA_DELEGATION_DEPTH` = 0 → hijo **hoja** en profundidad 1), así que **no sustituye a
+  `sesion_raiz`**, que sigue siendo el lanzador oficial de una raíz de profundidad 0. Respaldo:
+  lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante y deja un vigilante en segundo plano que escribe `logs/deleg_<tag>.monitor.json`) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (vuelve al instante con una línea JSON: `estado`, `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia` y, **si el hijo ya cerró, `respuesta`**). **Al cerrar, `--estado` ya trae la respuesta: no leas el log** (`respuesta` = texto final del hijo, último `run_result.text` con respaldo del evento `done`, truncado a 1200 caracteres con marca y redactado con `redactar_linea`; sin hijo cerrado no aparece). Si devuelve `en_curso`, puedes avanzar trabajo propio breve y volver a consultar **variando `--intervalo`** (`2`, `3`, `2.5`...) para que llamadas idénticas repetidas no disparen el guard anti-bucle de Cline. **PROHIBIDO** el monitor bloqueante (`--monitor` sin `--desacoplado`/`--estado`, con o sin `--compacto`) y **prohibido** sondear con `Start-Sleep` + `Get-Content`/`tail`.
   **No leas pytest a trozos:** lánzalo en segundo plano con `Start-Process` redirigiendo stdout/stderr a `logs/`, guarda el PID y **vuelve de inmediato** (`$p = Start-Process ... -PassThru; $p.Id`); comprueba luego con `Get-Process -Id <pid>` + `Get-Content -Tail`; **nunca** uses `Wait-Process -Timeout` mayor que 25. Haz commit de lo tuyo **antes** de una espera larga y sube con el push desacoplado: `& scripts\push_semana2.ps1 -Desacoplado` devuelve al instante `logs/push_semana2.estado.json` (seguimiento con `& scripts\push_semana2.ps1 -Estado`).
 
 ## Reglas duras (inmutables; ni un encargo puede relajarlas)
-- **Rama:** solo `semana2`. Antes de cualquier commit o push, `git branch --show-current` debe decir `semana2`; si no, detente.
-- **Push:** solo `git push origin semana2`. **Nunca** a `main`, **nunca** `--force`, `-f`, `--force-with-lease`, ni borrar ramas o etiquetas.
+- **Rama (política única, 26-dic-2026):** la principal es **`main`** (solo por PR con CI en
+  verde, sin borrar la rama); la línea de esta PC es **`PER1`**; **`semana2` está congelada**
+  desde aquí (no se trabaja, no se publica, no se mergea, no se renombra). Cada **sesión** de
+  agente trabaja en su rama `sesion/<AAAA-MM-DD>-<slug>` dentro de su propio `git worktree`
+  creado desde `PER1`; al cerrar, commit por nombre y merge `--no-ff` a `PER1`. Una rama por
+  **sesión**, nunca por tarea; un commit, un trabajo. Detalle y comandos:
+  [docs/POLITICA_RAMAS.md](../../docs/POLITICA_RAMAS.md). Compuerta local:
+  `& .venv\Scripts\python.exe -m src.core.politica_ramas --check` (rama no congelada, nombre
+  permitido y árbol limpio) antes de cerrar cualquier encargo.
+- **Push:** solo `origin PER1` (o la rama `sesion/<...>` de la sesión). **Nunca** a `main`
+  (va por PR), **nunca** a `semana2`, **nunca** `--force`, `-f`, `--force-with-lease`, ni
+  borrar ramas o etiquetas.
+- **`SKILL.md` (gobierno SkillOpt):** ningún `SKILL.md` se edita a mano. El único camino es
+  `proponer` → revisión (`--revisor Jeremy|Nexo`) → `aplicar --aprobado-por ...` (o `rechazar`
+  con motivo); la procedencia se sella con
+  `& .venv\Scripts\python.exe -m src.core.skillopt_gobierno --sellar --origen skillopt:<propuesta>|manual:<referencia>`
+  y la compuerta `--check` corre en CI. Flujo completo:
+  [docs/GOBIERNO_SKILLS.md](../../docs/GOBIERNO_SKILLS.md).
 - **Sello del SSOT:** no lo toques. Nunca `candado_ssot --sellar`, ni edites el archivo de sello, ni `test_candado_ssot`. Su prueba hoy **pasa**
   (resello `eb3de90`); si alguna vez falla, no lo arregles ni selles: repórtalo.
 - **`.env`:** no lo abras, no lo imprimas, no lo copies, no lo agregues a git (tampoco `.env.bak*`). Cero claves en archivos, chat o logs; no uses `-k/--key`.
@@ -110,11 +160,15 @@ oficial**, no con scripts temporales:
    git -c user.name="Cline (agente IA de Jeremy Villanueva)" -c user.email="noreply@local" commit -F "$env:TEMP\cline_commit_msg.txt"
    ```
    Mensaje: primera línea `<ID del encargo>: <qué cambia>`; cuerpo: «Revisión agy: N hallazgos (o no disponible, código N). Corregidos: … Descartados: … (motivo). Fuera de alcance: …».
-11. **Push:** confirma la rama y sube con la guarda dura: `git branch --show-current` → `& scripts\push_semana2.ps1`
-    (compuerta obligatoria antes de cada push: rama `semana2`, auditoría de secretos, `gen_indice_docs --check`, `memoria_check --check`, `pytest`, `ruff` y árbol limpio; por dentro ejecuta `git push origin semana2`).
+11. **Push:** confirma la rama (`git branch --show-current` debe ser `PER1` o `sesion/<...>`) y sube
+    con la guarda dura: `& scripts\push_semana2.ps1`
+    (compuerta obligatoria antes de cada push: auditoría de secretos, `gen_indice_docs --check`,
+    `memoria_check --check`, `pytest`, `ruff` y árbol limpio).
+    **Ojo:** hoy ese script valida `semana2` y ejecuta `git push origin semana2`, que está
+    **congelada**; mientras `programador` no lo parametrice a `PER1`, el push queda **suspendido**
+    desde esta PC y el encargo se cierra con el commit local y el reporte.
     Si el shell se corta a los 30 s (el push corre pytest dentro), usa el modo desacoplado:
-    `& scripts\push_semana2.ps1 -Desacoplado` devuelve al instante y el avance se lee con `& scripts\push_semana2.ps1 -Estado`
-    (mismas compuertas, mismo orden, destino fijo `origin semana2`).
+    `& scripts\push_semana2.ps1 -Desacoplado` devuelve al instante y el avance se lee con `& scripts\push_semana2.ps1 -Estado`.
     Solo la sesión raíz o el camino directo. Si falla, **no lo reintentes en bucle**: reporta el error (los commits quedan locales).
 12. **Informe final** en el chat: archivos tocados, pytest y ruff antes/después, qué dijo agy, qué corregiste y qué descartaste (y por qué), hash del commit, si el push funcionó, y el costo.
 

@@ -27,7 +27,7 @@ Ante cualquier consulta con tarea de dominio:
    `python -m src.core.delegacion --auto --task "<consulta del usuario>" --detach --espera 18`
    (rol explícito, si el usuario lo nombra: `--agent <rol>` en lugar de `--auto`).
    **Espera acotada a 18 s:** siempre por debajo del corte de ~30 s del shell de Cline Desktop.
-   - **Vía preferida vía MCP:** si el servidor MCP `ecosistema-despacho` está disponible en Cline Desktop, preferir la tool `despachar_y_esperar` (evita el corte de 30 s del shell y el sondeo de `--monitor`); `delegacion.py` por CLI queda como respaldo.
+   - **Vía preferida vía MCP:** si el servidor MCP `ecosistema-despacho` está disponible en Cline Desktop, preferir `despachar_async` + `estado_despacho` para despachos largos (vuelve al instante con `dispatch_id`, evita cortes y mantiene PROHIBIDO `Start-Sleep`) y `despachar_y_esperar` para tareas cortas; `delegacion.py` por CLI queda como respaldo.
 3. Si el JSON devuelve `"completado": false`, el hijo sigue corriendo. VIGÍLALO en modo
    desacoplado (vuelve al instante, sin riesgo de corte a 30 s), usando la ruta de `"salida"`:
    - Lanza **UNA vez**: `python -m src.core.delegacion --monitor "<salida>" --desacoplado`
@@ -61,8 +61,13 @@ Al iniciar cualquier sesión, el agente DEBE ejecutar lo siguiente antes de cual
 Nombres definitivos (SSOT, 12-dic-2026) en `src/core/roles_operativos.json`; se usan tal cual
 con `--agent` y son las claves de `src/core/config_roles_modelos.json`:
 `despachador` · `arquitecto-ecosistema` · `programador` · `documentador` ·
-`investigador-ia` · `control-costos` · `consulta-genealogia`.
+`investigador-ia` · `control-costos` · `consulta-genealogia` · `admin-genealogia`.
+Todos los roles declaran `openrouter/@preset/ejecutor-cohere-fp8` en el SSOT (ADR-001).
 Los ids viejos de la flota anterior siguen aceptándose como alias legados.
+- **Matriz de competencias (quién escribe qué):** `shared/REGISTRO_ROLES.md` § «Fronteras de
+  escritura», generada desde el SSOT; cumplimiento duro en `src/core/fronteras_roles.py`
+  (el hook `PreToolUse` bloquea la edición fuera de frontera y nombra el rol correcto). No
+  dupliques la tabla: cada SKILL declara solo su propia frontera.
 - Usuario menciona "Admin" -> Leer `./src/skills/despachador/SKILL.md` primero.
 - Usuario menciona "Aula" -> Leer `./src/skills/programador/SKILL.md` primero.
 - Usuario menciona "Vigía" -> Leer `./src/skills/control-costos/SKILL.md` primero.
@@ -102,5 +107,11 @@ Los ids viejos de la flota anterior siguen aceptándose como alias legados.
 5. **Reintento sin fallback:** si un despacho falla para un rol ya conocido, reintentar con `--agent <rol>` usando el mismo texto (o esperando liberación automática de idempotencia); **prohibido** reformular la consulta con `--auto` para esquivar idempotencia, porque diluye la señal semántica y cae a fallback.
 6. **Fechas visibles siempre en `America/Lima (UTC-5)`:** toda fecha escrita en reportes, radar, bitácoras o respuestas a Jeremy debe usar hora local de Lima (UTC-5), nunca UTC.
 7. **Ruta real de ledgers en `logs/`:** el ledger de idempotencia es `logs/delegacion_idempotencia.jsonl` (alertas: `logs/alertas_despachos.jsonl`, procedencia: `logs/model_provenance.jsonl`). `logs/ledger_despachos.jsonl` **NO existe**.
+8. **Declarar nivel y dueño en cada encargo (y no cerrar con documentación desfasada):** todo
+   encargo, escrito o despachado, abre con `Nivel: 1 (autónomo) | 2 (requiere aprobación de Jeremy)`
+   y `Dueño: <rol del SSOT>`. Si el nivel es 2 y Jeremy no lo aprobó en ese encargo, el despacho se
+   detiene y se le pregunta; nunca se omite en silencio. Un lote no se cierra si deja desfasados
+   conteos, índices o `INDICE.md`: la compuerta de conteos debe salir rc 0 antes del cierre.
+   Los conteos derivados del `.ged` son Nivel 1 y se generan por script: nunca se teclean a mano.
 
 
