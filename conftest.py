@@ -77,9 +77,12 @@ os.environ.setdefault("ECOSISTEMA_ESTADO_PROYECTO", str(_TMP_DOCS / "ESTADO_PROY
 # ni enviar Telegram real.
 LOG_REAL = (RAIZ / "logs" / "ecosistema.log").resolve()
 LOG_PROCEDENCIA_REAL = (RAIZ / "logs" / "model_provenance.jsonl").resolve()
+LOG_AGY_ESTADO_REAL = (RAIZ / "logs" / "agy_estado.json").resolve()
 _TMP_LOGS = Path(tempfile.mkdtemp(prefix="ecosistema_pytest_logs_"))
 os.environ.setdefault("ECOSISTEMA_LOG_DIR", str(_TMP_LOGS))
 os.environ.setdefault("ECOSISTEMA_LOG_FILE", str(_TMP_LOGS / "ecosistema.log"))
+os.environ.setdefault("ECOSISTEMA_AGY_ESTADO", str(_TMP_LOGS / "agy_estado.json"))
+os.environ.setdefault("ECOSISTEMA_POLITICA_MOTOR", "openrouter")
 os.environ["ECOSISTEMA_AVISO_MISMATCH"] = "0"
 os.environ.setdefault("ECOSISTEMA_BUZON_SIN_DOTENV", "1")
 
@@ -249,4 +252,17 @@ def aislar_log_procedencia_real():
         "una corrida de pytest toco el log REAL de procedencia logs/model_provenance.jsonl: "
         f"huella antes={antes} despues={despues}. "
         "Ninguna prueba debe escribir en el log de procedencia real; usa tmp_path + monkeypatch."
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def aislar_agy_estado_real():
+    """Garantiza que ninguna prueba cree o modifique `logs/agy_estado.json` real."""
+    antes = _huella_doc(LOG_AGY_ESTADO_REAL)
+    yield
+    despues = _huella_doc(LOG_AGY_ESTADO_REAL)
+    assert despues == antes, (
+        "una corrida de pytest toco el estado REAL logs/agy_estado.json: "
+        f"huella antes={antes} despues={despues}. "
+        "Usa tmp_path + monkeypatch (ECOSISTEMA_AGY_ESTADO)."
     )

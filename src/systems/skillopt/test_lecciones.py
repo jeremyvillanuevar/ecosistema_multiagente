@@ -278,3 +278,145 @@ def test_cli_importar_incluir_memoria_y_dry_run(tmp_path, capsys):
     salida = capsys.readouterr().out
     assert "Importadas: 3" in salida
     assert len(lec.cargar_lecciones(registro)) == 3
+
+
+def test_extraer_correcciones_prioriza_regla_y_mantiene_respaldo_sin_regla(tmp_path):
+    decisiones = tmp_path / "decisiones.md"
+    decisiones.write_text(
+        "### [CORRECCION] COR-010 · Titulo largo historico\n"
+        "- **Corrección:** contexto largo historico que no debe usarse si existe Regla.\n"
+        "- **Regla:** Ejecutar pruebas y lint antes de cerrar.\n\n"
+        "### [CORRECCION] COR-011 · Formato sin guion\n"
+        "- **Corrección:** contexto historico.\n"
+        "**Regla:** Verificar `git status` antes de subir.\n\n"
+        "### [CORRECCION] COR-012 · Formato plano\n"
+        "Regla: Usar rutas relativas en scripts.\n\n"
+        "### [CORRECCION] COR-013 · Sin linea regla\n"
+        "- **Corrección:** mantener titulo mas cuerpo cuando falta Regla.\n",
+        encoding="utf-8",
+    )
+
+    extraidas = lec.extraer_correcciones_memoria(decisiones)
+    assert len(extraidas) == 4
+    assert extraidas[0]["fuente"] == "memoria:COR-010"
+    assert extraidas[0]["tiene_regla"] is True
+    assert extraidas[0]["texto"] == "Ejecutar pruebas y lint antes de cerrar."
+
+    assert extraidas[1]["fuente"] == "memoria:COR-011"
+    assert extraidas[1]["tiene_regla"] is True
+    assert extraidas[1]["texto"] == "Verificar `git status` antes de subir."
+
+    assert extraidas[2]["fuente"] == "memoria:COR-012"
+    assert extraidas[2]["tiene_regla"] is True
+    assert extraidas[2]["texto"] == "Usar rutas relativas en scripts."
+
+    assert extraidas[3]["fuente"] == "memoria:COR-013"
+    assert extraidas[3]["tiene_regla"] is False
+    assert (
+        extraidas[3]["texto"]
+        == "COR-013 · Sin linea regla: mantener titulo mas cuerpo cuando falta Regla."
+        or extraidas[3]["texto"]
+        == "Sin linea regla: mantener titulo mas cuerpo cuando falta Regla."
+    )
+
+
+def test_regla_larga_y_respaldo_cortan_limpio_sin_partir_comandos(tmp_path):
+    comando = "git diff --cached --name-only"
+    texto_largo = ("Revisar cambios antes de confirmar. " * 16) + comando + " al final del flujo."
+    assert len(texto_largo) > lec.MAX_TEXTO_LECCION
+
+    decisiones = tmp_path / "decisiones.md"
+    decisiones.write_text(
+        f"### [CORRECCION] COR-020 · Regla excedida\n- **Regla:** {texto_largo}\n",
+        encoding="utf-8",
+    )
+    extraidas = lec.extraer_correcciones_memoria(decisiones)
+    assert len(extraidas) == 1
+    assert len(extraidas[0]["texto"]) <= lec.MAX_TEXTO_LECCION
+    assert extraidas[0]["texto"].endswith("…")
+
+    # Respaldo directo en limite de palabra cuando el corte cae dentro de un comando (--cached)
+    prefijo = "12345 " + ("palabra " * 74)  # 6 + 592 = 598 chars
+    con_comando = prefijo + "--cached --name-only extra"
+    assert len(con_comando) > lec.MAX_TEXTO_LECCION
+    cortado = lec.sanitizar_sin_genealogia(con_comando)
+    assert len(cortado) <= lec.MAX_TEXTO_LECCION
+    assert cortado.endswith("…")
+    assert "--cac" not in cortado
+
+    # Sin cortar si cabe exacto en MAX_TEXTO_LECCION
+    exacto = "a" * lec.MAX_TEXTO_LECCION
+    assert lec.sanitizar_sin_genealogia(exacto) == exacto
+
+
+def test_sincronizar_refresca_pendiente_con_regla_sin_tocar_aprobadas_ni_duplicar(tmp_path):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    _archivo_despachos_falso(docs_dir, texto_mvp="Leccion de despachos.")
+    decisiones = tmp_path / "docs" / "memoria" / "decisiones.md"
+    decisiones.parent.mkdir(parents=True, exist_ok=True)
+    decisiones.write_text(
+        "### [CORRECCION] COR-010 · Regla uno\n"
+        "- **Corrección:** texto viejo largo.\n\n"
+        "### [CORRECCION] COR-011 · Regla dos\n"
+        "- **Corrección:** texto viejo aprobado.\n\n"
+        "### [CORRECCION] COR-012 · Regla tres sin campo regla\n"
+        "- **Corrección:** texto inicial sin regla.\n",
+        encoding="utf-8",
+    )
+    registro = tmp_path / "shared" / "lecciones_revisadas.jsonl"
+
+    r1 = lec.sincronizar_lecciones_cierre(raiz=tmp_path, dry_run=False)
+    assert r1["importadas"] == 4
+    assert r1["actualizadas"] == 0
+
+    # Aprobar COR-011 (L003) antes del refresco
+    lec.revisar_leccion("L003", estado="aprobada", revisor="Jeremy", nota="ok", registro=registro)
+    antes = {item["id"]: dict(item) for item in lec.cargar_lecciones(registro)}
+
+    # Agregar Regla: a COR-010 (pendiente) y COR-011 (aprobada), y cambiar cuerpo sin Regla en COR-012
+    decisiones.write_text(
+        "### [CORRECCION] COR-010 · Regla uno\n"
+        "- **Corrección:** texto viejo largo.\n"
+        "- **Regla:** Regla nueva concisa para COR-010.\n\n"
+        "### [CORRECCION] COR-011 · Regla dos\n"
+        "- **Corrección:** texto viejo aprobado.\n"
+        "- **Regla:** Regla nueva que no debe tocar la aprobada.\n\n"
+        "### [CORRECCION] COR-012 · Regla tres sin campo regla\n"
+        "- **Corrección:** texto editado sin campo regla.\n",
+        encoding="utf-8",
+    )
+
+    # dry_run detecta la actualizacion sin escribir
+    r_dry = lec.sincronizar_lecciones_cierre(raiz=tmp_path, dry_run=True)
+    assert r_dry["dry_run"] is True
+    assert r_dry["actualizaciones_detectadas"] == 1
+    assert r_dry["actualizadas"] == 0
+    assert r_dry["nuevas_detectadas"] == 0
+    assert lec.cargar_lecciones(registro)[1]["texto"] == antes["L002"]["texto"]
+
+    # Ejecucion real actualiza solo COR-010 en sitio
+    r2 = lec.sincronizar_lecciones_cierre(raiz=tmp_path, dry_run=False)
+    assert r2["importadas"] == 0
+    assert r2["actualizadas"] == 1
+    assert r2["total"] == 4
+
+    despues = {item["id"]: item for item in lec.cargar_lecciones(registro)}
+    assert len(despues) == 4
+    # L002 (COR-010) conserva metadatos y cambia solo texto
+    assert despues["L002"]["texto"] == "Regla nueva concisa para COR-010."
+    assert despues["L002"]["fecha"] == antes["L002"]["fecha"]
+    assert despues["L002"]["fuente"] == "memoria:COR-010"
+    assert despues["L002"]["estado"] == "pendiente"
+    assert despues["L002"]["revisor"] is None
+    assert despues["L002"]["fecha_revision"] is None
+    assert despues["L002"]["nota"] is None
+    # L003 (COR-011 aprobada) y L004 (COR-012 sin Regla:) quedan intactas
+    assert despues["L003"] == antes["L003"]
+    assert despues["L004"] == antes["L004"]
+
+    # Segunda corrida es idempotente
+    r3 = lec.sincronizar_lecciones_cierre(raiz=tmp_path, dry_run=False)
+    assert r3["importadas"] == 0
+    assert r3["actualizadas"] == 0
+    assert r3["omitidas_duplicadas"] == 4

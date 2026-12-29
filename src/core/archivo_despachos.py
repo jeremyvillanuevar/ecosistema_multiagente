@@ -47,6 +47,7 @@ import sys
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
+from src.core import git_bin
 from src.core.eventos import buscar_evento_done, buscar_run_result
 from src.core.logging_config import get_logger
 from src.core.qa_verificador import redactar_linea
@@ -54,6 +55,10 @@ from src.core.qa_verificador import redactar_linea
 logger = get_logger("ArchivoDespachos")
 
 _RAIZ = Path(__file__).resolve().parents[2]
+
+# Estado del ultimo intento con `git` (P2): el backfill lo publica en su resultado para que
+# una degradacion por falta de git deje de ser invisible. `None` = todavia no se intento.
+_GIT_ESTADO: dict | None = None
 _CONFIG = Path(__file__).resolve().parent / "config_archivo_despachos.json"
 RUTA_ARCHIVO_REL = "docs/archivo_despachos.md"
 RUTA_CHANGELOG_REL = "shared/ESTADO_PROYECTO.md"
@@ -907,10 +912,22 @@ def _datos_de_salida(ruta) -> dict:
 
 
 def _git(args, maximo=400):
-    """Lineas de `git <args>` en la raiz del repo (lista vacia si git falla)."""
+    """Lineas de `git <args>` en la raiz del repo (lista vacia si git falla).
+
+    `git` se resuelve por RUTA (`src.core.git_bin`). Si no se resuelve, NO se degrada en
+    silencio: se avisa con `logger.warning` y se recuerda en `_GIT_ESTADO` para que el
+    resultado del backfill lo diga (`git_disponible: false` + `git_aviso`).
+    """
+    global _GIT_ESTADO
+    try:
+        comando = git_bin.comando_git(*args)
+    except FileNotFoundError:
+        _GIT_ESTADO = {"git_disponible": False, "git_aviso": git_bin.MENSAJE_SIN_GIT}
+        logger.warning(f"Archivo de despachos sin git: {git_bin.MENSAJE_SIN_GIT}")
+        return []
     try:
         proceso = subprocess.run(
-            ["git", *args],
+            comando,
             cwd=str(_RAIZ),
             capture_output=True,
             text=True,
@@ -918,10 +935,18 @@ def _git(args, maximo=400):
             errors="replace",
             check=False,
         )
-    except OSError:
+    except OSError as exc:
+        _GIT_ESTADO = {"git_disponible": False, "git_aviso": f"git no ejecutable: {exc}"}
+        logger.warning(f"Archivo de despachos sin git ejecutable: {exc}")
         return []
     if proceso.returncode != 0:
+        _GIT_ESTADO = {
+            "git_disponible": False,
+            "git_aviso": f"git rc={proceso.returncode} en {args[0] if args else ''}",
+        }
+        logger.warning(f"Archivo de despachos: 'git {' '.join(args)}' fallo (rc={proceso.returncode})")
         return []
+    _GIT_ESTADO = {"git_disponible": True, "git_aviso": None}
     return proceso.stdout.splitlines()[:maximo]
 
 
@@ -1049,6 +1074,8 @@ def backfill_purga(
         "aplicado": bool(aplicar),
         "grupos": grupos,
         "escritos": escritos,
+        # P2: si `git` no se pudo usar, el resultado lo dice (antes se degradaba en silencio).
+        **(_GIT_ESTADO or {"git_disponible": None, "git_aviso": None}),
     }
 
 
@@ -1061,6 +1088,8 @@ def formatear_backfill(resultado) -> str:
         "Grupos: {}".format(len(resultado.get("grupos", []))),
         "",
     ]
+    if resultado.get("git_disponible") is False and resultado.get("git_aviso"):
+        lineas.insert(3, f"AVISO: {resultado['git_aviso']} (sin commits citables)")
     for grupo in resultado.get("grupos", []):
         costo = "no registrado" if grupo["costo_usd"] is None else f"{grupo['costo_usd']:.6f}"
         lineas.append(

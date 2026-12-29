@@ -20,7 +20,7 @@ from src.core import (
 )
 
 _MODELO_PROGRAMADOR = "@preset/ejecutor-cohere-fp8"
-_MODELO_GENEALOGIA = "deepseek/deepseek-v4.1-flash"
+_MODELO_GENEALOGIA = "@preset/ejecutor-cohere-fp8"
 _MODELO_ARQUITECTO = "@preset/ejecutor-cohere-fp8"
 
 
@@ -102,6 +102,10 @@ class _PopenFalso:
 
     def wait(self, timeout=None):
         self.returncode = self._rc
+        return self._rc
+
+    def poll(self):
+        """Como un `Popen` real: este falso ya termino."""
         return self._rc
 
 
@@ -453,3 +457,36 @@ def test_buzon_con_monitor_real_cierra_mismatch_como_error_sin_texto_del_hijo(tm
     assert cerrada["detalle"] == "procedencia_rechazada"
     assert "CONTENIDO_PROHIBIDO_DEL_HIJO" not in cerrada["respuesta"]
     assert cerrada["respuesta"] == buzon_ordenes.RESPUESTA_PROCEDENCIA_RECHAZADA
+
+
+# ------------------------------------------------ FinOps visible en el cierre (P3)
+
+
+def test_cierre_json_deja_constancia_de_finops_no_espejado_sin_base(monkeypatch, tmp_path):
+    """P3: sin la base FinOps el `.cierre.json` dice `finops_espejado: false` y POR QUE.
+
+    Antes la degradacion solo dejaba un `WARNING` en el log y se perdia: el costo del despacho
+    no quedaba en `finops_log` sin que nadie lo notara. Ahora el propio cierre lleva la
+    constancia, y la base NO se crea sola desde el cierre.
+    """
+    ausente = tmp_path / "sin_base" / "ecosistema.db"
+    monkeypatch.setenv("ECOSISTEMA_DB_FINOPS", str(ausente))
+    salida = _preparar_salida(
+        tmp_path,
+        rol="programador",
+        clave="finops_5555555555",
+        modelo_real=_MODELO_PROGRAMADOR,
+        provider_real="openrouter",
+        costo=0.02,
+    )
+
+    resultado = cierre.cerrar_despacho(salida, returncode=0, gracia=0.0, enviar_fn=lambda m: True)
+
+    ruta_cierre = salida.with_name(f"deleg_{'finops_5555555555'[:12]}.cierre.json")
+    datos = json.loads(ruta_cierre.read_text(encoding="utf-8"))
+    assert resultado["estado"] == "completado"
+    assert datos["finops_espejado"] is False
+    assert "base_inexistente" in datos["finops_motivo"]
+    assert str(ausente) in datos["finops_motivo"]
+    assert not ausente.exists(), "el cierre no debe crear la base FinOps"
+

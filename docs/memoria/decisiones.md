@@ -1,7 +1,7 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-17
+fecha: 2026-12-20
 tema: Registro de decisiones ADR, rechazadas y correcciones
 resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CORRECCION], incluyendo criterio de promocion a skill.
 ---
@@ -13,7 +13,7 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 ## Tipos de entrada
 - `[ADR]` — Decisión arquitectónica o de configuración vigente.
 - `[RECHAZADA]` — Opción evaluada y descartada; prohibido volver a sugerirla sin evidencia nueva.
-- `[CORRECCION]` — Corrección de conducta, criterio u operación (de Jeremy o lección operativa validada en entrega).
+- `[CORRECCION]` — Corrección de conducta, criterio u operación (de Jeremy o lección operativa validada en entrega); las entradas nuevas incluyen `- **Regla:** <resumen operativo conciso>` (tope máximo 600 caracteres, sin rellenar) separada del contexto histórico (`- **Corrección:**`).
 
 ---
 
@@ -44,6 +44,59 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Decisión:** mantener el ecosistema operando dentro de su perímetro validado (tareas de repositorio, un solo salto y presupuesto de centavos) y **no** habilitar autonomía abierta con efectos externos irreversibles (clase de tarea tipo xQc) hasta cerrar los 5 mínimos `ROBUSTEZ-XQC-1..5` registrados en `BACKLOG.md` (compuerta por acción, sandbox y política de egreso, idempotencia de efectos externos, supervisor con resume y verificación de modelo previa en vez de post-hoc).
 - **Motivo:** la evaluación de robustez del 17-dic-2026 dio veredicto **NO ROBUSTO** para autonomía tipo xQc y **robusto** en su perímetro real, documentando además 4 brechas no priorizadas (`B3`, `B6`, `B8`, `B9`) en `BACKLOG.md`.
 
+### [ADR] ADR-006 · Verificador unificado de salud bajo demanda y solo lectura (FASE 0, 19-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** centralizar el diagnóstico del ecosistema en `src/core/salud.py` (`evaluar()`, CLI `python -m src.core.salud` con `--json` y `--check`), ejecutado bajo demanda (sin daemon ni red) y en modo **solo lectura** (no repara, no purga ni sella). Reutiliza los chequeos existentes como subproceso (`sys.executable -m ...`: `memoria_check`, `gen_indice_docs`, `candado_ssot`, `gen_registro_roles`, `audit_secrets`) más paridad nativa del SSOT sin `pytest`, e inspecciona los ledgers de `logs/` degradando ante bytes no UTF-8 (`errors="replace"`). Regla de severidad: `critico` solo ante fallos de gobernanza (`candado_ssot`, `paridad_modelos`, `secretos`); el resto de chequeos y toda evidencia histórica en `logs/` clasifican como `degradado`.
+- **Motivo:** reemplaza el health check manual disperso (`HEALTH-1`, FASE 0 de `ROBUSTEZ-XQC-4/5`). Aún no se engancha `--check` como compuerta bloqueante de CI/push hasta limpiar la evidencia histórica degradante del repositorio.
+
+### [ADR] ADR-007 · Evidencia declarativa vs verificada en procedencia de modelos (F1 US0, 19-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** usar `gate_modelos.clasificar_evidencia(origen, modelo_real)` como criterio único compartido entre `Procedencia.evidencia` (campo aditivo normalizado en `__post_init__`), `src/core/procedencia_reporte.py` (CLI `--json`/`--check`, por rol, solo lectura y con redacción) y `src/core/salud.py` (`leer_procedencia`). Regla fail-closed: `origen=forzado` (o líneas antiguas sin `origen`) clasifica como `declarativa` (un `MATCH` ahí es tautológico y no prueba el modelo cobrado); `run_result`/`agent_event` con modelo informado clasifica como `verificada`; cualquier otro caso (`corte`, `desconocido`, sin modelo) clasifica como `sin_evidencia`. No cablear `procedencia_reporte --check` en CI ni en `salud.CHEQUEOS` mientras existan los 6 roles históricos sin evidencia verificada (`rol-genealogia`, `despachador`, `rol-aula`, `rol-admin`, `rol-arquitecto`, `rol-investigador`).
+- **Motivo:** en la medición real de `logs/model_provenance.jsonl` (4598 registros), 4253 `MATCH` eran declarativos/tautológicos (incluido `despachador` con 315 registros y 0 verificados) frente a solo 133 `MATCH` verificados. Tratar `origen=forzado` como prueba ocultaba el hueco real de verificación del modelo usado (F1).
+
+### [ADR] ADR-008 · Resolución externa, opt-in y fail-closed de modelos en OpenRouter (F3, 20-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** resolver el modelo real detrás de un alias `@preset/<slug>` mediante `src/core/procedencia_openrouter.py` (`ClienteOpenRouter` inyectable, solo lectura, biblioteca estándar `urllib`, pruebas sin red) y exponerlo en `procedencia_reporte` únicamente de forma **opt-in** (`--modelo-real`). Separar explícitamente dos alcances que no deben confundirse: `configurado` (`GET /api/v1/presets/<slug>`, sin gasto de tokens) y `servido` (`GET /api/v1/generation?id=<id>`, consistencia eventual ~12 s tras un 404 inicial). Regla fail-closed: cualquier error HTTP/red/`HTTPException`, JSON inválido, campo `model` ausente, slug con `/` o `..` (path traversal) o falta de llave devuelve `verificado=False` (`sin_evidencia`). Leer la llave solo por `llaves_proposito.leer_llave` y redactar toda salida textual y JSON. Mantener `src/core/salud.py` sin llamadas de red y **no** escribir en `logs/model_provenance.jsonl` hasta agregar un `origen` dedicado en `gate_modelos.clasificar_evidencia`.
+- **Motivo y evidencia medida:** compuerta positiva medida en vivo contra OpenRouter (`docs/bitacora_cline/42_f3_procedencia_openrouter.md`, costo US$0.00000171 por 1 token). El alias `@preset/ejecutor-cohere-fp8` resuelve a `deepseek/deepseek-v4.1-flash-1017` en `/presets` y `deepseek/deepseek-v4.1-flash-20261017` en `/generation`, con proveedor solo `Cohere`, cuantización `fp8` y `allow_fallbacks: false`. Nota técnica: las dos fuentes usan sufijos de fecha distintos, por lo que cualquier comparación futura requiere normalizar el sufijo para evitar `MISMATCH` falsos.
+
+### [ADR] ADR-009 · Matriz de competencias entre roles: un solo escritor por artefacto (26-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** la matriz rol × «puede / no puede escribir» vive **solo** en el SSOT (`dominio`, `solo_lectura`, `escribe_en`, `no_escribe_en` por rol) y se publica renderizada en `shared/REGISTRO_ROLES.md`; ningún `SKILL.md` duplica la tabla, cada uno declara únicamente su propia frontera. Fronteras decididas: **(1) código del repo de genealogía** (`herramientas_datos/**` y sus pruebas) es de `programador`; `admin-genealogia` solo **propone** el cambio y ejecuta los scripts (opción A: un único escritor de código). **(2) Código de este ecosistema:** `programador` implementa todo `src/**` y `scripts/**`; `arquitecto-ecosistema` es dueño de `src/core/**` (núcleo de gobernanza) y de los artefactos de gobernanza (SSOT y su sello, `.clinerules`, reglas, SKILLs, ontología, memoria). **(3) Datos** (`.ged`, derivados, backlog maestro): solo `admin-genealogia`; `consulta-genealogia` es de solo lectura. **(4) Documentación** (`docs/`, runbooks): `documentador`, con un solo escritor; cada rol escribe su propia bitácora de sesión como evidencia. **(5) Memoria y gobernanza:** `arquitecto-ecosistema`. Cumplimiento duro en `src/core/fronteras_roles.py`: el hook `PreToolUse` bloquea la edición fuera de frontera **nombrando el rol correcto**, y el enrutador pide validación y propone el rol capaz cuando una orden de escritura nombra rutas ajenas. Los commits `4773b46` y `61c3f3f` (escritos por `admin-genealogia`) se **aceptan** —no había regla y sus pruebas pasan—, pero quedan bajo la propiedad de `programador`, que los re-revisa; no se reescribe historia.
+- **Motivo:** el 26-dic-2026 el trabajo de programación de dos encargos lo hizo `admin-genealogia` (0 despachos a `programador` y 7 a `admin-genealogia` en el ledger de idempotencia), porque ninguna regla impedía a un rol editar código de un repo que no es el suyo. Que el rol que ejecuta el script que muta la fuente de verdad sea también el que escribe ese script cierra un bucle de auto-modificación sin revisión independiente: es el mismo patrón que el candado del SSOT prohíbe en la gobernanza de modelos.
+
+### [ADR] ADR-011 · Los conteos derivados son Nivel 1 y el nivel es dato del SSOT (26-dic-2026)
+- **Estado:** vigente.
+- **Decisión:** los conteos factuales derivados del `.ged` (personas, familias, fuentes, fotos,
+  `RESN`, ocultas, `ged_md5`) son DATO DERIVADO, no gobierno: los genera `generar_gobierno_drive.py`
+  dentro de los marcadores `<!-- conteos:auto:inicio -->` / `<!-- conteos:auto:fin -->` de `AGENTS.md`
+  y `decisiones.md` y **nunca requieren aprobación**. El Nivel 2 queda para el cuerpo/prosa y las
+  reglas de esos documentos, para el `.ged`, para los borrados y para renombrar carpetas canónicas.
+  El nivel se declara como dato por rol en el SSOT (`nivel_2_en`), el guard lo nombra al bloquear
+  (`fronteras_roles`), el despachador lo declara en cada encargo (`.clinerules` §6.8) y la compuerta
+  `verificar_conteos_docs.py --check` corre dentro de `aplicar_parche_ged.py::regenerate` y en
+  `validar.py`.
+- **Motivo:** el 26-dic-2026 la actualización de conteos de `AGENTS.md`/`decisiones.md` quedó 6
+  versiones atrás. El Nivel 2 estaba solo en prosa (`src/skills/admin-genealogia/SKILL.md:34-38`),
+  fuera del SSOT, sin obligación de declararlo en el encargo, y el guard bloqueaba la escritura de
+  `admin-genealogia` asignándola a `arquitecto-ecosistema`, rol que por dominio no puede escribir
+  en ese workspace: el documento no tenía escritor legal posible.
+- **Nota de numeración:** `ADR-012` queda **libre** para el contrato de publicación (decisión distinta
+  y todavía pendiente); no se registra aquí.
+
+---
+
+## Decisiones propuestas (`[ADR]` en estado `propuesto`)
+
+> Un `[ADR]` de esta sección **todavía no manda**: es un borrador esperando la decisión de Jeremy. Solo
+> pasa a «Decisiones vigentes» cuando él dice «sí» y se reescribe con `Estado: vigente`.
+
+### [ADR] ADR-010 · Habilitación acotada de la API oficial de FamilySearch (borrador, 26-dic-2026)
+- **Estado:** `propuesto` — **no vigente**; pendiente de decisión de Jeremy.
+- **Decisión propuesta:** permitir consultas a la API oficial de FamilySearch **solo** sobre el *User Tree* privado (OAuth 2.0 + PKCE, cliente único), con consulta puntual por `pid`, solo ancestros fallecidos, uso personal/familiar sin fin comercial y las condiciones C1–C10 del dictamen `logs/dictamen_g1_consulta_genealogia.md`. Todo lo demás (web, buscador, imágenes, `Records`, recolección masiva, personas vivas, árbol mundial, navegador automatizado e ingesta automática al árbol) sigue prohibido.
+- **Motivo:** el expediente `docs/investigacion/API_FAMILYSEARCH_EVALUACION.md` confirma plataforma oficial, OAuth + PKCE y *User Tree* privado; el rol afectado la acepta **con condiciones**; y hoy G1 es **solo norma** (medido: la barrera `PreToolUse` no bloquea ninguna URL de FamilySearch) mientras el único bloqueo por subcadena frenaría la llamada legítima.
+- **Condicionado a:** que Jeremy lea y cite el ToU (C2) y a que se apruebe una app personal/familiar con *User Tree* disponible (C3). Si falla cualquiera de las dos, G1 no se enmienda.
+- **Borrador completo (mapa C1–C10, 13 artefactos con rol dueño y 8 pasos en orden):** [adr-010_propuesto_habilitacion_api_familysearch.md](adr-010_propuesto_habilitacion_api_familysearch.md).
+
 ---
 
 ## Opciones rechazadas (`[RECHAZADA]`)
@@ -63,6 +116,15 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [RECHAZADA] REC-005 · Servicios de memoria en la nube (`Mem0`, `Zep`, `Letta`, `supermemory`, `Basic Memory Cloud`)
 - **Por qué se rechazó:** reevaluación explícita del 17-dic-2026. Se descartan por **costo recurrente**, **falta de auditabilidad local en git** y **lock-in** con proveedor externo (no por privacidad de genealogía).
+
+### [RECHAZADA] REC-006 · Verificar el modelo de la sesión de escritorio mediante el hook `PreToolUse` (F2, 19-dic-2026)
+- **Por qué se rechazó:** en la compuerta del paso 0 de F2 (`docs/bitacora_cline/41_f2_procedencia_sesion.md`), el volcado de claves del payload real de `.cline/hooks/PreToolUse.py` (`hookName = "tool_call"`) confirmó ausencia total de `model` y `provider` (`rutas_modelo: []`). Implementar `procedencia_sesion.py` o un hook sobre `PreToolUse` fabricaría evidencia declarativa/tautológica.
+- **Regla:** no volver a proponer captura de modelo por `PreToolUse` salvo que cambie el contrato de Cline o se mida en otro `hookName` distinto que sí transporte el modelo real.
+
+### [RECHAZADA] REC-007 · Adoptar `deepseek-v4.1-flash-1214` o su variante uncensored (26-dic-2026)
+- **Decisión de Jeremy (26-dic-2026):** seguir usando `openrouter/@preset/ejecutor-cohere-fp8` en **todos** los roles del SSOT; no se adopta la variante `1214` ni su versión uncensored.
+- **Evidencia verificada:** la variante uncensored **no existe** en OpenRouter; solo se sirve en OpenUncensored a **0.33/1.32 USD por 1M**, es decir **2.2x** el oficial alineado y **~7.3x** la entrada / **4.9x** la salida frente a nuestro preset. Además los guardrails, la allowlist y el SSOT sellado la bloquean, y los pesos comunitarios de **~763B** con GGUF de **207-282 GB** son inviables en local.
+- **Regla:** no volver a proponerla salvo evidencia nueva y medible (benchmark reproducible + aprobación de costo de Jeremy).
 
 ---
 
@@ -91,6 +153,26 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [CORRECCION] COR-008 · Reglas obligatorias de la sesión raíz deben vivir en .clinerules
 - **Corrección:** aprendizaje de la prueba en vivo del 17-dic-2026: poner una regla solo en `.cline/rules/*.md` no garantiza que el despachador raíz la ejecute. Toda obligación de cierre (como consolidar memoria con `memoria_consolidador`), concurrencia en serie, espera acotada (`--espera 18`), reintento sin fallback (`--agent`), zona horaria `America/Lima (UTC-5)` y ruta real de ledgers (`logs/delegacion_idempotencia.jsonl`) de la sesión raíz debe estar explícita en `.clinerules`.
+
+### [CORRECCION] COR-009 · Regenerar `INDICE.md` con `gen_indice_docs` después de `git add`
+- **Corrección:** `python -m src.core.gen_indice_docs` indexa únicamente archivos `.md` rastreados (`git ls-files`) y `INDICE.md` nunca se edita a mano. Al añadir un `.md` nuevo (como una bitácora), hacer `git add` del archivo primero, ejecutar `gen_indice_docs`, agregar `INDICE.md` y confirmar `gen_indice_docs --check` en verde antes del commit.
+
+### [CORRECCION] COR-010 · Acotar encargos de `programador` bajo el tope de 120 iteraciones y auditar cierre si muere sin `done`
+- **Corrección:** aprendizaje operativo de F1/US0 (19-dic-2026, despacho `programador` `4b577a676e4a`): si un hijo agota el tope de 120 iteraciones, muere sin evento `done`, sin hacer commit y sin registrar línea automática en `docs/archivo_despachos.md`. Dividir encargos extensos (implementación, QA y cierre documental) en pasos acotados con margen bajo el tope y, ante cualquier corte sin `done`, verificar `git status`, `docs/archivo_despachos.md` y `python -m src.core.salud` antes de relanzar o cerrar la entrega.
+- **Regla:** Acotar encargos de `programador` en pasos con margen bajo el tope de 120 iteraciones (dividiendo implementación, QA y cierre documental). Si un despacho corta sin `done`, no hace commit ni registra cierre automático: auditar `git status`, `docs/archivo_despachos.md` y `python -m src.core.salud` antes de relanzar o cerrar la entrega.
+
+### [CORRECCION] COR-011 · Commitear el delta de contabilidad post-despacho antes del push y añadir archivos siempre por nombre
+- **Corrección:** patrón medido en F2 (19-dic-2026) y reconfirmado en F3 (20-dic-2026, `F2-H5` en `BACKLOG.md`): el cierre automático de un despacho actualiza `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md` **después** del commit del hijo, provocando que `scripts/push_semana2.ps1` aborte por cambios rastreados sin commit. Mientras `F2-H5` siga abierto, revisar `git status`, commitear explícitamente esa contabilidad antes de ejecutar el push y añadir siempre archivos **por nombre** verificando `git diff --cached --name-only` (nunca `git add -A`, para no arrastrar sidecars locales sin rastrear).
+- **Regla:** Mientras `F2-H5` siga abierto, antes de ejecutar `scripts/push_semana2.ps1`, revisar `git status` y commitear explícitamente el delta de contabilidad post-despacho en `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md`. Añadir archivos siempre por nombre verificando `git diff --cached --name-only`, nunca `git add -A`.
+
+### [CORRECCION] COR-012 · `agy` headless no puede aprobar comandos: `--mode auto` no es lo mismo que permisos
+- **Corrección:** medido el 26-dic-2026 con `agy` 1.6.4 en este Windows, hay **dos capas** y solo una rompe el despacho:
+  - (a) **Sandbox/`--mode auto`:** solo emite un aviso y continúa en el modo por defecto (`sandboxing on Windows requires Windows 11 24H2 or later ... Failed to find CreateProcessSecurityEnvironment procedure in processmodel.dll`). No es la causa del fallo: el mismo prompt devuelve `response: "OK"` con y sin `--mode auto`.
+  - (b) **Permisos de herramientas en `-p`:** ninguna herramienta `command` puede pedir aprobación, así que se auto-deniega (`denied_actions: [{action: "command"}]` + `response: ""` + stderr `agy: no output produced`). `read_file` sí se permite sin allow-rule.
+- **Semántica de `permissions.allow` (medida, no documentada):** las reglas `command(<target>)` son **literales por comando**: `command(echo)` no cubre `echo HOLA`; `command(echo HOLA)` no cubre `echo HOLA MUNDO`; `command(echo *)` no concede nada; solo `command(*)` cubre comandos arbitrarios, y eso equivale funcionalmente a `--dangerously-skip-permissions` (prohibido por la skill `agy-antigravity`).
+- **Consecuencia:** un despacho por `agy` solo devuelve respuesta no vacía si la tarea no ejecuta comandos (leer archivos y razonar). Para roles que corren `pytest`/`ruff`/`git` la única vía headless es `command(*)` (decisión de gobernanza, requiere `[ADR]`) o pasar `--settings` con la lista exacta de comandos (hoy `construir_comando_agy` no pasa `--settings`).
+- **Por qué se quema la bolsa en cada intento:** `src/core/bolsas_motores.py:1005-1019` clasifica el fallo como `acciones_denegadas_headless`, pero `:1073-1078` salta a la bolsa siguiente **sin** persistir bloqueo; solo la rama de error de cuota (`:1058-1071`) llama a `bloquear_bolsa`. Por eso cada despacho reintenta `agy-gemini`, falla, reintenta `agy-claude`, falla y cae a `openrouter`, sin `logs/agy_estado.json` que lo evite.
+- **Evidencia reproducible (sin despacho hijo):** `agy -p "responde solo: OK"` → `SUCCESS` con `response: "OK"`; `agy -p "Ejecuta en la terminal: echo HOLA..."` → `denied_actions: [{action: command}]`; `agy --settings '{"permissions":{"allow":["command(*)"]}}' -p "<mismo prompt>"` → `response: "HOLA"` sin `denied_actions`.
 
 ## Criterio de promoción de correcciones a skill
 Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:

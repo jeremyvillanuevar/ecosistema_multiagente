@@ -1,0 +1,77 @@
+{
+  "_comentario": "Sello de procedencia de los SKILL.md (src/skills/*/SKILL.md). ARTEFACTO DERIVADO: lo escribe solo `python -m src.core.skillopt_gobierno --sellar` (origen skillopt:<propuesta> o manual:<referencia> con aprobacion Jeremy/Nexo). Candado: src/core/test_skillopt_gobierno.py + python -m src.core.skillopt_gobierno --check.",
+  "roles": {
+    "admin-genealogia": {
+      "sha256": "a511a70a59cce7c44dbcd6ee1f4878ba493820c5f413bfaf546487c2ce920e7a",
+      "origen": "manual:revision-skills-500-26dic2026",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T22:23:17-05:00",
+      "ref": null,
+      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+    },
+    "arquitecto-ecosistema": {
+      "sha256": "41207d6d58c2dfbb75bd6b2fe68761615008a3072b1effb1d45d3e199502c215",
+      "origen": "manual:merge-yosi-20261223_1740-y-per1-b7a8768",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-29T00:11:52-05:00",
+      "ref": null,
+      "nota": "Merge YOSI (propuesta 20261223_1740 aprobada por Jeremy) + PER1 (FinOps/higiene b7a8768 aprobada por Jeremy)"
+    },
+    "consulta-genealogia": {
+      "sha256": "e9687a469f5686101cd4512c257926a831d4f077853dd2833dc1c00bf25ce727",
+      "origen": "manual:revision-skills-500-26dic2026",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T22:23:17-05:00",
+      "ref": null,
+      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+    },
+    "control-costos": {
+      "sha256": "b16fc9ce3e3dd67ee8b844ddf5455a5f9f6901342c60acfbd8aafcca0ac17069",
+      "origen": "manual:revision-skills-500-26dic2026",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T22:23:17-05:00",
+      "ref": null,
+      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+    },
+    "despachador": {
+      "sha256": "dfa41291694a29e15fb333336e6d53d1a94f6813c1ae8fe4fea85bf793810300",
+      "origen": "manual:revision-skills-500-26dic2026",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T22:23:17-05:00",
+      "ref": null,
+      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+    },
+    "documentador": {
+      "sha256": "e2080a50fc992f952e7e44906dc4e9a5890c6568d7fd5221bf9934746d11a088",
+      "origen": "manual:revision-skills-500-26dic2026",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T22:23:17-05:00",
+      "ref": null,
+      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+    },
+    "investigador-genealogia": {
+      "sha256": "26bc1913c861cf868ef2e1f98cc9835e1e3caef9f0f7a2fb8a139b76af1a22bc",
+      "origen": "manual:encargo-alta-investigador-genealogia-finops-27dic2026",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-28T11:37:36-05:00",
+      "ref": null,
+      "nota": "Encargo de Jeremy 27-dic-2026: alta del rol investigador-genealogia (SSOT 8->9) con SKILL.md generico alineado al playbook y a perfiles.example.json, e incorporacion de las reglas de Ingenieria FinOps e higiene operativa/de backlogs de docs/propuestas/skillopt_arquitecto_ecosistema_finops_higiene.md en arquitecto-ecosistema"
+    },
+    "investigador-ia": {
+      "sha256": "e4bfd8b2c3c5a48525f2489b060de33ff4bac62a278327a335bbe9c10ea5942f",
+      "origen": "manual:revision-skills-500-26dic2026",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T22:23:17-05:00",
+      "ref": null,
+      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+    },
+    "programador": {
+      "sha256": "f63be85acb38f16490ca6f4838ef336130d44279b8036eac9a277f8e689bc02c",
+      "origen": "manual:revision-skills-500-26dic2026",
+      "aprobado_por": "Jeremy",
+      "fecha": "2026-12-26T22:23:17-05:00",
+      "ref": null,
+      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+    }
+  }
+}

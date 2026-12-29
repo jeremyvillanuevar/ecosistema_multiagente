@@ -15,34 +15,47 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import shutil
+import math
 import subprocess
 import sys
 from pathlib import Path
 
-from src.core import roles_repo
+from src.core import bolsas_motores, git_bin, roles_repo
 from src.core.consola import habilitar_utf8
-from src.core.memoria_check import MAX_LINEAS_INDICE, verificar_memoria
+from src.core.memoria_check import (
+    MAX_LINEAS_INDICE,
+    MAX_REGLA_CORRECCION,
+    verificar_memoria,
+)
 from src.systems.skillopt.lecciones import sincronizar_lecciones_cierre
 
 _RAIZ = Path(__file__).resolve().parents[2]
 EJECUTORES_VALIDOS = ("agy", "cline")
+# El aviso de "no hay git" se imprime UNA sola vez por corrida (no una por comando).
+_git_avisado = False
 
 
 def encontrar_agy() -> str | None:
     """Localiza el ejecutable de `agy` (%LOCALAPPDATA%\\agy\\bin\\agy.exe o PATH)."""
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        candidato = Path(local) / "agy" / "bin" / "agy.exe"
-        if candidato.exists():
-            return str(candidato)
-    return shutil.which("agy")
+    return roles_repo.encontrar_agy()
 
 
 def _correr_git(args: list[str], raiz: Path, ejecutar, *, strip: bool = True) -> tuple[int, str]:
+    """Ejecuta `git <args>` con el binario resuelto por RUTA (nunca por PATH).
+
+    Si `git` no se resuelve, avisa UNA vez por `stderr` y devuelve rc 127: la consolidacion
+    sigue sin commits (degrada visible, no en silencio).
+    """
+    try:
+        comando = git_bin.comando_git(*args)
+    except FileNotFoundError:
+        global _git_avisado
+        if not _git_avisado:
+            print(f"AVISO: {git_bin.MENSAJE_SIN_GIT}", file=sys.stderr)
+            _git_avisado = True
+        return 127, ""
     proc = ejecutar(
-        ["git", *args],
+        comando,
         cwd=str(raiz),
         capture_output=True,
         text=True,
@@ -143,11 +156,15 @@ def construir_prompt_consolidacion(contexto: dict) -> str:
         "de la memoria del proyecto (`docs/memoria/decisiones.md`).\n"
         "2. Clasifica nuevas entradas en `docs/memoria/decisiones.md` usando exactamente "
         "`[ADR]`, `[RECHAZADA]` o `[CORRECCION]`.\n"
-        f"3. Manten `docs/memoria/INDICE.md` en <= {MAX_LINEAS_INDICE} lineas y `AGENTS.md` <= 120 lineas; "
+        "3. Toda entrada `[CORRECCION]` nueva en `docs/memoria/decisiones.md` debe incluir una linea "
+        f"`- **Regla:** <resumen operativo conciso>` con tope maximo de {MAX_REGLA_CORRECCION} "
+        "caracteres (tope, NO longitud objetivo: redactar lo mas concisa posible, sin rellenar), "
+        "separada del contexto historico (`- **Correccion:**`).\n"
+        f"4. Manten `docs/memoria/INDICE.md` en <= {MAX_LINEAS_INDICE} lineas y `AGENTS.md` <= 120 lineas; "
         "si crece, archiva detalle historico en `docs/memoria/archivo/`.\n"
-        "4. Todo `.md` nuevo lleva ficha YAML valida y NO se incluyen rutas prohibidas a bases "
+        "5. Todo `.md` nuevo lleva ficha YAML valida y NO se incluyen rutas prohibidas a bases "
         "locales de genealogia, archivos de secretos ni patrones de credenciales en `docs/memoria/`.\n"
-        "5. Al terminar, asegurate de que `python -m src.core.memoria_check --check` pase."
+        "6. Al terminar, asegurate de que `python -m src.core.memoria_check --check` pase."
     )
 
 
@@ -164,7 +181,9 @@ def construir_comando_ejecutor(
         binario = agy_bin or encontrar_agy()
         if not binario:
             raise FileNotFoundError("agy no esta instalado ni en LOCALAPPDATA ni en PATH")
-        return [binario, "--print-timeout", "5m", "-p", prompt]
+        modelo = bolsas_motores.resolver_modelo_agy_para_rol("documentador")
+        minutos = max(1, math.ceil(max(1, int(timeout_s)) / 60))
+        return [binario, "--model", modelo, "--print-timeout", f"{minutos}m", "-p", prompt]
     if ejecutor == "cline":
         cmd, _provider, _model, _prioridad = roles_repo.construir_comando(
             "documentador",

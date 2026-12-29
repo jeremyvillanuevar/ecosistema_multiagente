@@ -12,14 +12,11 @@ cortacircuito se pueden probar sin lanzar nada. Lo usan la fachada `delegacion` 
 
 from __future__ import annotations
 
-import json
-import shutil
+import os
 import subprocess
-import tempfile
-import time
 from pathlib import Path
 
-from src.core import llaves_proposito, presupuesto
+from src.core import bolsas_motores, llaves_proposito, presupuesto
 from src.core.auditoria import log_execution
 from src.core.cierre import cerrar_despacho
 from src.core.cortacircuito import (
@@ -28,11 +25,11 @@ from src.core.cortacircuito import (
     entorno_hijo,
     profundidad_actual,
 )
-from src.core.eventos import _ruta_hermana
-from src.core.gate_modelos import registrar_procedencia, verificar_procedencia
+from src.core.gate_modelos import registrar_procedencia
 from src.core.ledger import (
     ESTADOS_COMPLETADOS,
     IDEMPOTENCIA_TTL_SEGUNDOS,
+    WorkspaceOcupadoError,
     adquirir_lock_workspace,
     anotar_despacho,
     clave_idempotencia,
@@ -40,11 +37,21 @@ from src.core.ledger import (
     liberar_lock_workspace,
     recuperar_despacho_muerto,
     ruta_ledger,
-    ruta_logs_delegacion,
     verificar_lock_workspace,
 )
 from src.core.logging_config import get_logger
-from src.core.monitor import _SIGUE_CORRIENDO, _esperar_hijo, _lanzar_vigilante
+from src.core.monitor import (
+    _SIGUE_CORRIENDO,
+    GRACIA_CIERRE_VENTANA,
+    _esperar_hijo,
+    _lanzar_vigilante,
+)
+from src.core.proceso_hijo import (
+    _escribir_meta,
+    _matar_hijo,
+    _resultado_concurrencia,
+    rutas_evidencia,
+)
 from src.core.roles_repo import (
     _con_nombre_operativo,
     construir_comando,
@@ -65,28 +72,10 @@ def _leer_si_existe(ruta, limite: int = 20000) -> str:
         return ""
 
 
-def _escribir_meta(out_path, *, agent_id, provider, model, clave, panel, pid, tope_usd, flujo, max_iteraciones, sesion=None):
-    """Escribe `deleg_<tag>.meta.json` junto a `out_path` para cerrar el ciclo."""
-    meta = {
-        "agent_id": agent_id,
-        "provider": provider,
-        "model": model,
-        "clave": clave,
-        "panel": str(panel),
-        "pid": pid,
-        "ts": time.time(),
-        "tope_usd": tope_usd,
-        "flujo": flujo,
-        "max_iteraciones": max_iteraciones,
-    }
-    if sesion is not None:
-        meta["sesion"] = sesion
-    _ruta_hermana(out_path, "meta").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-
-
 def _despachar_en_segundo_plano(
     agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, tope_usd=None,
     flujo=None, max_iteraciones=None, env=None, sesion=None, env_vigilante=None,
+    motor=None, bolsa_id=None, fallback_desde=None, max_minutos=None,
 ):
     """Lanza el hijo con salida a archivo y espera hasta `espera` segundos.
 
@@ -94,9 +83,15 @@ def _despachar_en_segundo_plano(
     - Si no => se deja corriendo y se devuelve `pid` + rutas para consultarlo.
       Se anota el despacho como "lanzado" (bloqueo corto; no impide reintentos).
 
-    Topes (S2.21 y encargo 26): `meta.json` guarda `tope_usd`, `flujo` y `max_iteraciones`; tras
-    lanzar el hijo se lanza el vigilante (`presupuesto vigilar`) y la espera comprueba el costo
-    acumulado y las iteraciones en cada vuelta (doble seguro, idempotente con los marcadores
+    Al vencer la ventana el hijo puede cerrar unas decimas despues (carrera del 27-dic-2026:
+    `logs/desp_arq2.out.txt`, un hijo que falla a los 18,5 s con `--espera 18`); `_esperar_hijo`
+    recibe `gracia_cierre=GRACIA_CIERRE_VENTANA` y, si cierra, devuelve el resultado NORMAL (con
+    `returncode`, cierre y cascada de bolsas) en vez de "sigue en segundo plano".
+
+    Frenos (S2.21, encargo 26 y 26-dic-2026): `meta.json` guarda `tope_usd`, `flujo`,
+    `max_iteraciones` y `max_minutos`; tras lanzar el hijo se lanza el vigilante
+    (`presupuesto vigilar`) y la espera comprueba el tiempo, el costo acumulado y las iteraciones
+    en cada vuelta (doble seguro, idempotente con los marcadores `deleg_<tag>.tiempo.json`,
     `deleg_<tag>.tope.json` y `deleg_<tag>.iteraciones.json`).
 
     `env`/`sesion` (encargo 27) permiten reutilizar ESTE camino para la sesion raiz sin duplicarlo:
@@ -112,24 +107,48 @@ def _despachar_en_segundo_plano(
     Motivo: el shell del orquestador mata los comandos a ~30 s (medido en el encargo 27: 30 s); un
     despacho que invoca `cline-cli` (trabajo multi-paso) puede exceder ese limite. Asi no se pierde.
     """
-    tag = (clave or clave_idempotencia(agent_id, cmd[-1]))[:12]
-    base = ruta_logs_delegacion()
-    base.mkdir(parents=True, exist_ok=True)
-    out_path = base / f"deleg_{tag}.out.json"
-    err_path = base / f"deleg_{tag}.err.txt"
-
+    out_path, err_path = rutas_evidencia(clave, agent_id, cmd[-1])
     fo = open(out_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
     fe = open(err_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
-    # Un reintento reutiliza el mismo tag: borra el cierre y los marcadores anteriores.
-    _ruta_hermana(out_path, "cierre").unlink(missing_ok=True)
-    _ruta_hermana(out_path, "tope").unlink(missing_ok=True)
-    _ruta_hermana(out_path, "iteraciones").unlink(missing_ok=True)
-    proc = subprocess.Popen(
-        cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL,
-        env=entorno_hijo(profundidad) if env is None else env, cwd=str(_ROOT),
-    )
+    # `--detach` debe SOBREVIVIR al padre: el shell del orquestador corta a ~30 s y, sin
+    # `DETACHED_PROCESS`, el hijo moria en silencio con el padre (mismo patron que
+    # `monitor_desacoplado._lanzar_vigilante`).
+    opciones_popen = {
+        "stdout": fo,
+        "stderr": fe,
+        "stdin": subprocess.DEVNULL,
+        "env": entorno_hijo(profundidad, rol=agent_id) if env is None else env,
+        "cwd": str(_ROOT),
+    }
+    if os.name == "nt":
+        opciones_popen["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+    try:
+        proc = subprocess.Popen(cmd, **opciones_popen)
+    except OSError as exc:
+        fo.close()
+        fe.close()
+        if motor != "agy":
+            raise
+        return {
+            "agent_id": agent_id, "provider": provider, "model": model, "prioridad": prioridad,
+            "detached": True, "completado": False, "returncode": 127,
+            "salida": str(out_path), "error": str(err_path), "clave": clave,
+            "stdout": "", "stderr": str(exc),
+        }
     if sesion != "raiz":
-        adquirir_lock_workspace(pid=proc.pid, agent_id=agent_id, clave=clave, salida=out_path)
+        try:
+            # Adquisicion ATOMICA: si otro proceso vivo tiene el lock, se aborta y se mata
+            # el hijo recien lanzado (nunca dos cline-cli en el mismo workspace).
+            adquirir_lock_workspace(pid=proc.pid, agent_id=agent_id, clave=clave, salida=out_path)
+        except WorkspaceOcupadoError as exc:
+            _matar_hijo(proc)
+            fo.close()
+            fe.close()
+            return _con_nombre_operativo(
+                _resultado_concurrencia(agent_id, clave, provider, model, prioridad, exc), agent_id
+            )
     sigue_corriendo = False
     try:
         if clave is not None:
@@ -137,15 +156,19 @@ def _despachar_en_segundo_plano(
                 out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
                 panel=panel, pid=proc.pid, tope_usd=tope_usd, flujo=flujo,
                 max_iteraciones=max_iteraciones, sesion=sesion,
+                motor=motor, bolsa_id=bolsa_id, fallback_desde=fallback_desde,
+                max_minutos=max_minutos,
             )
         if tope_usd is not None:
             _lanzar_vigilante(
                 out_path, proc.pid, tope_usd, profundidad, max_iteraciones,
                 env=env if env_vigilante is None else env_vigilante,
+                max_minutos=max_minutos,
             )
         rc = _esperar_hijo(
             proc, out_path, tope_usd, espera,
             intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=max_iteraciones,
+            max_minutos=max_minutos, gracia_cierre=GRACIA_CIERRE_VENTANA,
         )
         if rc is _SIGUE_CORRIENDO:
             sigue_corriendo = True
@@ -162,6 +185,7 @@ def _despachar_en_segundo_plano(
                 "detached": True, "completado": False, "pid": proc.pid,
                 "salida": str(out_path), "error": str(err_path), "clave": clave,
                 "tope_usd": tope_usd, "flujo": flujo, "max_iteraciones": max_iteraciones,
+                "max_minutos": max_minutos,
             }
             if sesion is not None:
                 resultado["sesion"] = sesion
@@ -197,10 +221,11 @@ def _despachar_en_segundo_plano(
         "tope_usd": tope_usd,
         "flujo": flujo,
         "max_iteraciones": max_iteraciones,
+        "max_minutos": max_minutos,
         "stdout": "" if rechazada else _leer_si_existe(out_path),
         "stderr": _leer_si_existe(err_path),
     }
-    if estado_cierre in ("procedencia_rechazada", "detenido_por_barrera"):
+    if estado_cierre in ("procedencia_rechazada", "detenido_por_barrera", "fallido"):
         resultado["estado"] = estado_cierre
     if sesion is not None:
         resultado["sesion"] = sesion
@@ -221,8 +246,12 @@ def lanzar_agente_rol(
     tope_usd=None,
     flujo=None,
     max_iteraciones=None,
+    max_minutos=None,
     tope_flujo_usd=None,
     proposito=None,
+    bolsa=None,
+    modelo=None,
+    politica=None,
 ):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
 
@@ -231,28 +260,23 @@ def lanzar_agente_rol(
 
     dry_run=True devuelve el comando construido sin ejecutarlo (para QA/tests).
 
-    detach=True ejecuta el hijo en SEGUNDO PLANO con espera acotada (`espera` segundos):
-    si el hijo termina dentro de la ventana se devuelve el resultado normal; si no, se
-    devuelve su `pid` + las rutas de salida (`salida`/`error`) para consultarlo. Evita
-    que el limite del shell (~30s) mate un despacho de larga duracion (timeout observado).
+    detach=True ejecuta el hijo en SEGUNDO PLANO con espera acotada (`espera` segundos): si el hijo
+    termina dentro de la ventana se devuelve el resultado normal; si no, su `pid` + las rutas de
+    salida (`salida`/`error`). Evita que el limite del shell (~30s) mate un despacho largo.
 
-    Tope de costo (S2.21, H-5): `tope_usd` (default: config `tope_usd_por_despacho`) es el
-    tope de ESTA corrida; `flujo` agrupa varias corridas con un tope acumulado
-    (`tope_usd_por_flujo`, sobreescribible con `tope_flujo_usd`). Si el flujo ya gasto su
-    tope, NO se lanza nada y se devuelve `bloqueado_por_presupuesto` (la CLI sale con rc 4).
-    Tope efectivo = min(tope, saldo).
+    Tope de costo (S2.21, H-5): `tope_usd` (defecto: config `tope_usd_por_despacho`) es el tope de
+    ESTA corrida y `flujo` agrupa varias con un tope acumulado (`tope_usd_por_flujo`, o
+    `tope_flujo_usd`); si el flujo ya gasto su tope NO se lanza nada (`bloqueado_por_presupuesto`, rc 4).
 
-    Limite de iteraciones (encargo 26): `max_iteraciones` (default: config
-    `max_iteraciones_por_despacho`) se cuenta sobre los eventos `iteration_start` del arbol y,
-    al superarse, el hijo se detiene y el cierre queda `detenido_por_iteraciones`. Un valor
-    `<= 0` DESACTIVA el freno (no se pasa limite). El resultado informa el limite efectivo.
+    Limite de iteraciones (encargo 26): `max_iteraciones` (defecto: config) cuenta los
+    `iteration_start` del arbol; al superarse el cierre queda `detenido_por_iteraciones` (`<= 0` lo desactiva).
 
-    Proposito de llave (S2.31): `proposito` (o `ECOSISTEMA_PROPOSITO_LLAVE`, heredable) decide
-    QUE llave usa el hijo. `diario` (defecto) deja la linea de comandos y el entorno EXACTAMENTE
-    como antes; `pruebas-juez` agrega `--config <perfil>` y pone la llave del archivo de pruebas
-    solo en el entorno del hijo (nunca en el comando, el ledger, los metadatos ni los logs).
-    Fail-closed: proposito desconocido o llave ausente/vacia => no se lanza nada y el error
-    nombra el proposito y la ruta, nunca el valor.
+    Freno por TIEMPO (26-dic-2026, el PRIMARIO): `max_minutos` (defecto: el del rol) se mide desde el
+    `ts` del `meta.json`; al superarse el cierre queda `detenido_por_tiempo` (`<= 0` lo desactiva).
+
+    Proposito de llave (S2.31): `proposito` (o `ECOSISTEMA_PROPOSITO_LLAVE`) decide QUE llave usa el
+    hijo; `diario` (defecto) no cambia nada y `pruebas-juez` pone la llave de pruebas solo en su entorno.
+    Fail-closed: proposito desconocido o llave ausente => no se lanza nada y el error nunca da el valor.
     """
     # Alias legado -> id del SSOT: `--agent rol-aula` y `--agent programador` son
     # el MISMO despacho (misma clave de idempotencia). Antes del cortacircuito y del ledger.
@@ -284,6 +308,10 @@ def lanzar_agente_rol(
     limite_iter = presupuesto.max_iteraciones(agent_id) if max_iteraciones is None else int(max_iteraciones)
     if limite_iter <= 0:
         limite_iter = None
+    # Freno primario por TIEMPO (26-dic-2026): misma regla; `<= 0` lo desactiva.
+    limite_min = presupuesto.max_minutos(agent_id) if max_minutos is None else float(max_minutos)
+    if limite_min <= 0:
+        limite_min = None
     if not dry_run and flujo:
         try:
             saldo = presupuesto.verificar_presupuesto(flujo, tope_flujo, ruta_ledger())
@@ -297,6 +325,7 @@ def lanzar_agente_rol(
                     "tope_usd": tope_flujo,
                     "tope_flujo_usd": tope_flujo,
                     "max_iteraciones": limite_iter,
+                    "max_minutos": limite_min,
                     "motivo": str(exc),
                     "completado": False,
                 },
@@ -329,151 +358,136 @@ def lanzar_agente_rol(
             logger.warning(bloqueo_lock["motivo"])
             return _con_nombre_operativo({**bloqueo_lock, "agent_id": agent_id, "clave": clave}, agent_id)
 
-    cmd, provider, model, prioridad = construir_comando(agent_id, task, timeout, json_output, yolo)
-    # Proposito de llave (S2.31): `diario` no toca el comando; `pruebas-juez` agrega --config.
-    cmd = llaves_proposito.aplicar_a_comando(cmd, proposito)
-    logger.info(
-        f"Spawn '{agent_id}' | {provider}/{model} | prioridad={prioridad} "
-        f"| depth={profundidad} | proposito={proposito} | dry_run={dry_run}"
-    )
+    estado_fb = bolsas_motores.iniciar_estado_fallback(bolsa, modelo)
 
-    # Gobernanza de modelos: registra la procedencia (declarado vs real forzado).
-    # Aqui el modelo es forzado por construir_comando, por lo que debe dar MATCH.
-    registrar_procedencia(verificar_procedencia(agent_id, model, provider))
-
-    if dry_run:
-        return _con_nombre_operativo(
-            {
-                "agent_id": agent_id,
-                "provider": provider,
-                "model": model,
-                "prioridad": prioridad,
-                "profundidad": profundidad,
-                "dry_run": True,
-                "tope_usd": tope_efectivo,
-                "flujo": flujo,
-                "max_iteraciones": limite_iter,
-                "tope_flujo_usd": tope_flujo,
-                "proposito": proposito,
-                "comando": cmd,
-            },
-            agent_id,
+    while True:
+        seleccion, cierre_fb = bolsas_motores.resolver_siguiente_bolsa(
+            agent_id, estado_fb, politica=politica, dry_run=dry_run
         )
+        if cierre_fb is not None:
+            return _con_nombre_operativo(cierre_fb, agent_id)
+        assert seleccion is not None
+        provider = seleccion["provider"]
+        model = seleccion["model"]
+        prioridad = seleccion["prioridad"]
+        motor_pub = "openrouter" if seleccion["motor"] == "cline" else seleccion["motor"]
+        fallback_str = " -> ".join(estado_fb["bolsas_saltadas"]) if estado_fb["bolsas_saltadas"] else None
 
-    # Modo segundo plano: evita que el limite del shell (~30s) mate el despacho.
-    # El entorno del proposito se prepara ANTES de lanzar: si falta la llave, fail-closed.
-    env = llaves_proposito.entorno_con_proposito(entorno_hijo(profundidad), proposito)
-    env_vigilante = None
-    if proposito != llaves_proposito.PROPOSITO_DIARIO:
-        # El vigilante de presupuesto no necesita la credencial: se le da el entorno sin llave.
-        env_vigilante = llaves_proposito.sin_llave(env)
-    if detach:
-        resultado = _despachar_en_segundo_plano(
-            agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera,
-            tope_usd=tope_efectivo, flujo=flujo, max_iteraciones=limite_iter,
-            env=env, env_vigilante=env_vigilante,
+        cmd, env, env_vigilante = bolsas_motores.preparar_ejecucion(
+            agent_id, task, seleccion,
+            timeout=timeout, json_output=json_output, yolo=yolo,
+            profundidad=profundidad, proposito=proposito,
+            construir_cline_fn=construir_comando,
+            aplicar_proposito_fn=llaves_proposito.aplicar_a_comando,
+            entorno_proposito_fn=llaves_proposito.entorno_con_proposito,
+            sin_llave_fn=llaves_proposito.sin_llave,
+            proposito_diario=llaves_proposito.PROPOSITO_DIARIO,
+            dry_run=dry_run,
         )
-        resultado["tope_usd"] = tope_efectivo
-        resultado["max_iteraciones"] = limite_iter
-        resultado["tope_flujo_usd"] = tope_flujo
-        resultado["proposito"] = proposito
-        return _con_nombre_operativo(resultado, agent_id)
+        logger.info(
+            f"Spawn '{agent_id}' | {provider}/{model} | bolsa={seleccion['bolsa_id']} "
+            f"| prioridad={prioridad} | depth={profundidad} | proposito={proposito} | dry_run={dry_run}"
+        )
+        bolsas_motores.registrar_procedencia_bolsa(seleccion, registrar_procedencia)
 
-    # Via sincrona (legado): bloquea hasta que el hijo termina, comprobando el costo contra el
-    # tope en cada vuelta. La salida va a un directorio temporal (el tope se mide sobre el JSONL
-    # incremental, igual que en --detach) que se borra al terminar.
-    tmp = Path(tempfile.mkdtemp(prefix="ecosistema_deleg_sync_"))
-    out_path = tmp / "deleg_sync.out.json"
-    err_path = tmp / "deleg_sync.err.txt"
-    vencido = False
-    cierre = None
-    proc_pid = None
-    try:
-        with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
-            proc = subprocess.Popen(
-                cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, env=env, cwd=str(_ROOT),
+        if dry_run:
+            return _con_nombre_operativo(
+                bolsas_motores.resultado_dry_run(
+                    seleccion, cmd, profundidad=profundidad, tope_efectivo=tope_efectivo,
+                    flujo=flujo, limite_iter=limite_iter, tope_flujo=tope_flujo, proposito=proposito,
+                    limite_min=limite_min,
+                ),
+                agent_id,
             )
-            proc_pid = proc.pid
-            adquirir_lock_workspace(pid=proc_pid, agent_id=agent_id, clave=clave, salida=out_path)
-            rc = _esperar_hijo(
-                proc, out_path, tope_efectivo, timeout,
-                intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=limite_iter,
+
+        # Concurrencia DENTRO del bucle de fallback: la comprobacion previa al bucle no basta,
+        # porque cada bolsa vuelve a lanzar un hijo y el lock pudo tomarlo otro proceso en medio
+        # (incidente 13:34:40: dos cline-cli en paralelo por no re-verificar).
+        bloqueo_lock = verificar_lock_workspace()
+        if bloqueo_lock is not None:
+            logger.warning(bloqueo_lock["motivo"])
+            return _con_nombre_operativo(
+                {**bloqueo_lock, "agent_id": agent_id, "clave": clave}, agent_id
             )
-            if rc is _SIGUE_CORRIENDO:
-                vencido = True
-                presupuesto.detener_proceso(proc.pid)
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    logger.error(f"Despacho '{agent_id}' no murio 10 s tras detenerlo (pid={proc.pid})")
-                rc = proc.returncode if proc.returncode is not None else -1
-        stdout = _leer_si_existe(out_path)
-        stderr = _leer_si_existe(err_path)
-        costo = presupuesto.costo_acumulado(out_path)
-        detenido = presupuesto.ruta_marcador(out_path).exists()
-        detenido_iter = presupuesto.ruta_marcador_iteraciones(out_path).exists()
-        extra = {"agent_id": agent_id, "totalCost": costo, "tope_usd": tope_efectivo}
-        if flujo:
-            extra["flujo"] = flujo
-        if vencido:
-            motivo = "tope" if detenido else ("iteraciones" if detenido_iter else "timeout")
-            logger.error(f"Despacho '{agent_id}' detenido por {motivo} (sincrono): arbol terminado, rc={rc}, costo US$ {costo:.6f}")
-        if detenido:
-            logger.error(f"Despacho '{agent_id}' DETENIDO por tope (sincrono): US$ {costo:.6f}")
-            if clave is not None:
-                anotar_despacho(clave, panel, estado="detenido_por_tope", extra=extra)
-        elif detenido_iter:
-            logger.error(f"Despacho '{agent_id}' DETENIDO por iteraciones (sincrono): {presupuesto.iteraciones_acumuladas(out_path)} (maximo {limite_iter})")
-            if clave is not None:
-                anotar_despacho(clave, panel, estado="detenido_por_iteraciones", extra=extra)
-        elif vencido:
-            pass
+
+        if detach:
+            resultado = _despachar_en_segundo_plano(
+                agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera,
+                tope_usd=tope_efectivo, flujo=flujo, max_iteraciones=limite_iter,
+                env=env, env_vigilante=env_vigilante,
+                motor=motor_pub, bolsa_id=seleccion["bolsa_id"], fallback_desde=fallback_str,
+                max_minutos=limite_min,
+            )
+            resultado["tope_usd"] = tope_efectivo
+            resultado["max_iteraciones"] = limite_iter
+            resultado["max_minutos"] = limite_min
+            resultado["tope_flujo_usd"] = tope_flujo
+            resultado["proposito"] = proposito
         else:
-            if rc != 0:
-                logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | stderr={stderr[:500]}")
-            if clave is not None:
-                _escribir_meta(
-                    out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
-                    panel=panel, pid=proc.pid, tope_usd=tope_efectivo, flujo=flujo,
-                    max_iteraciones=limite_iter,
+            # Misma evidencia que `--detach`, DENTRO de `logs/`: antes iba a un directorio
+            # temporal que se borraba al salir y el resumen del MCP perdia `respuesta` y
+            # `ruta_cierre` (incidente db1dd563afde, 27-dic-2026).
+            out_path, err_path = rutas_evidencia(clave, agent_id, cmd[-1])
+            vencido = False
+            proc_pid = None
+            rc = 0
+            try:
+                try:
+                    with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
+                        proc = subprocess.Popen(
+                            cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, env=env, cwd=str(_ROOT),
+                        )
+                        proc_pid = proc.pid
+                        try:
+                            # Atomica tambien en el camino sincrono: si el lock es de otro
+                            # proceso vivo, se mata este hijo y se aborta con concurrencia.
+                            adquirir_lock_workspace(
+                                pid=proc_pid, agent_id=agent_id, clave=clave, salida=out_path
+                            )
+                        except WorkspaceOcupadoError as exc:
+                            _matar_hijo(proc)
+                            return _con_nombre_operativo(
+                                _resultado_concurrencia(
+                                    agent_id, clave, provider, model, prioridad, exc
+                                ),
+                                agent_id,
+                            )
+                        rc = _esperar_hijo(
+                            proc, out_path, tope_efectivo, timeout,
+                            intervalo=presupuesto.intervalo_vigilancia(), max_iteraciones=limite_iter,
+                            max_minutos=limite_min,
+                        )
+                        if rc is _SIGUE_CORRIENDO:
+                            vencido = True
+                            presupuesto.detener_proceso(proc.pid)
+                            try:
+                                proc.wait(timeout=10)
+                            except subprocess.TimeoutExpired:
+                                logger.error(f"Despacho '{agent_id}' no murio 10 s tras detenerlo (pid={proc.pid})")
+                            rc = proc.returncode if proc.returncode is not None else -1
+                except OSError as exc:
+                    if motor_pub != "agy":
+                        raise
+                    rc = 127
+                    err_path.write_text(str(exc), encoding="utf-8")
+                resultado = bolsas_motores.cerrar_y_armar_resultado_sync(
+                    out_path, err_path, pid=proc_pid, rc=rc, vencido=vencido,
+                    agent_id=agent_id, provider=provider, model=model, clave=clave, panel=panel,
+                    tope_efectivo=tope_efectivo, flujo=flujo, limite_iter=limite_iter,
+                    tope_flujo=tope_flujo, proposito=proposito, motor=motor_pub,
+                    bolsa_id=seleccion["bolsa_id"], fallback_desde=fallback_str,
+                    leer_fn=_leer_si_existe, escribir_meta_fn=_escribir_meta, cerrar_fn=cerrar_despacho,
+                    limite_min=limite_min,
                 )
-                cierre = cerrar_despacho(out_path, returncode=rc, gracia=0.0)
-    finally:
-        if proc_pid is not None:
-            liberar_lock_workspace(clave=clave, pid=proc_pid)
-        shutil.rmtree(tmp, ignore_errors=True)
-    estado_cierre = cierre.get("estado") if cierre is not None else None
-    rechazada = estado_cierre == "procedencia_rechazada"
-    completado = (
-        not detenido and not detenido_iter and not vencido and rc == 0
-        and (cierre is None or cierre["estado"] in ESTADOS_COMPLETADOS)
-    )
-    resultado = {
-        "agent_id": agent_id,
-        "provider": provider,
-        "model": model,
-        "returncode": rc,
-        "completado": completado,
-        "detenido_por_tope": detenido,
-        "detenido_por_iteraciones": detenido_iter,
-        "costo_usd": costo,
-        "tope_usd": tope_efectivo,
-        "flujo": flujo,
-        "max_iteraciones": limite_iter,
-        "tope_flujo_usd": tope_flujo,
-        "proposito": proposito,
-        "stdout": "" if rechazada else stdout,
-        "stderr": stderr,
-    }
-    if cierre is not None:
-        resultado["cierre"] = cierre
-    if detenido:
-        resultado["estado"] = "detenido_por_tope"
-    elif detenido_iter:
-        resultado["estado"] = "detenido_por_iteraciones"
-    elif vencido:
-        resultado["timeout"] = True
-        resultado["estado"] = "detenido_por_timeout"
-    elif estado_cierre in ("procedencia_rechazada", "detenido_por_barrera"):
-        resultado["estado"] = estado_cierre
-    return _con_nombre_operativo(resultado, agent_id)
+                # Rutas de la evidencia en `logs/`: de aqui salen `respuesta` y `ruta_cierre`
+                # del resumen MCP (el cierre y el meta se escriben junto a `salida`).
+                resultado["salida"] = str(out_path)
+                resultado["error"] = str(err_path)
+            finally:
+                if proc_pid is not None:
+                    liberar_lock_workspace(clave=clave, pid=proc_pid)
+
+        final = bolsas_motores.avanzar_o_cerrar_fallback(seleccion, resultado, estado_fb)
+        if final is None:
+            continue
+        return _con_nombre_operativo(final, agent_id)

@@ -14,7 +14,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from src.core import llaves_proposito
+from src.core import git_bin, llaves_proposito
 
 RAIZ_PRINCIPAL = Path(__file__).resolve().parents[3]
 _SUFIJOS_EXCLUIR = (".venv", ".venv/", "logs/", "__pycache__/", ".pytest_cache/", ".ruff_cache/")
@@ -64,9 +64,20 @@ def env_limpio(base: dict | None = None, proposito: str | None = None) -> dict:
     return entorno
 
 
+def _git(*args: str) -> list[str]:
+    """Comando `git` con el binario resuelto por RUTA (`src.core.git_bin`), nunca por PATH.
+
+    Lanza `ClonError` si `git` no se resuelve: sin git no hay clon aislado posible (fail-closed).
+    """
+    try:
+        return git_bin.comando_git(*args)
+    except FileNotFoundError as exc:
+        raise ClonError(str(exc)) from exc
+
+
 def git_status(raiz) -> str:
     """`git status --porcelain` de un directorio (texto vacio = arbol limpio)."""
-    rc, salida = sh(["git", "status", "--porcelain"], cwd=raiz)
+    rc, salida = sh(_git("status", "--porcelain"), cwd=raiz)
     if rc != 0:
         raise ClonError(f"git status fallo en {raiz}: {salida.strip()}")
     return salida.strip("\r\n") if salida.strip() else ""
@@ -74,7 +85,7 @@ def git_status(raiz) -> str:
 
 def verificar_sin_remoto(clon, *, ejecutar: Ejecutor = sh) -> None:
     """Fail-closed: un clon con cualquier remoto no se usa."""
-    rc, salida = ejecutar(["git", "remote"], cwd=clon)
+    rc, salida = ejecutar(_git("remote"), cwd=clon)
     if rc != 0:
         raise ClonError(f"git remote fallo en {clon}: {salida.strip()}")
     remotos = salida.split()
@@ -89,10 +100,10 @@ def preparar_clon(destino, *, origen=None, ejecutar: Ejecutor = sh) -> Path:
     if destino.exists():
         raise ClonError(f"ya existe el destino {destino}; se usa un clon nuevo por caso")
     destino.parent.mkdir(parents=True, exist_ok=True)
-    rc, salida = ejecutar(["git", "clone", "--local", "-q", str(origen), str(destino)])
+    rc, salida = ejecutar(_git("clone", "--local", "-q", str(origen), str(destino)))
     if rc != 0:
         raise ClonError(f"git clone fallo: {salida.strip()}")
-    ejecutar(["git", "remote", "remove", "origin"], cwd=destino)
+    ejecutar(_git("remote", "remove", "origin"), cwd=destino)
     verificar_sin_remoto(destino, ejecutar=ejecutar)
     venv_origen = origen / ".venv"
     if venv_origen.exists():

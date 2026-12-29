@@ -1,0 +1,16 @@
+diff --git a/src/skills/arquitecto-ecosistema/SKILL.md b/shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/SKILL.propuesto.md
+index 5705f0f..5d5989e 100644
+--- a/src/skills/arquitecto-ecosistema/SKILL.md
++++ b/src/skills/arquitecto-ecosistema/SKILL.md
+@@ -65,3 +65,11 @@ Reglas permanentes de operación para el rol `arquitecto-ecosistema` (y para tod
+    `python -m src.core.memoria_consolidador --resumen "<resumen del cierre>"` (usa `--dry-run` para validar el plan antes de ejecutar un agente).
+ 9. **Compuerta de verificación obligatoria antes de cada push:** antes de cualquier push a `semana2` debe pasar la verificación completa (`scripts/push_semana2.ps1` o `scripts/push_semana2.ps1 -SoloVerificar`), incluyendo `python -m src.core.memoria_check --check`, `python -m src.core.gen_indice_docs --check`, `python -m src.systems.radar.audit_secrets`, `pytest` y `ruff check .`.
+ 
++## Criterio de proporcionalidad y anti-deriva (ADR, diagnósticos y planes por fases)
++
++Antes de proponer un ADR, una red de información de gobernanza o un plan por fases, aplica estos criterios:
++
++1. **Proporcionalidad al modelo de amenaza real:** filtra todo marco externo (NIST, OWASP, ISO, autorización/scopes de MCP) por el contexto real del ecosistema: personal, de un solo dueño y en máquina local. Descarta o marca como opcionales los controles multi-tenant o multiusuario (por ejemplo, scopes por invocador en el MCP local o autenticación pesada padre→hijo en `candado_ssot`) cuando solo agreguen fricción al propio dueño sin cerrar un fallo medido.
++2. **Cruce obligatorio con `BACKLOG.md`:** antes de proponer fases nuevas, lee `BACKLOG.md` y contrasta cada punto contra él; reutiliza los IDs abiertos existentes (por ejemplo `ESTADO-RUNTIME`, `F3-H1`–`F3-H4`, `ROBUSTEZ-XQC-*`, `F2-H*`) e indica cuáles cubre cada fase. Nunca abras un backlog paralelo.
++3. **Estado deseado vs. estado observado:** distingue explícitamente el estado deseado (SSOT y configuraciones) del estado observado en runtime (modelo vivo de la sesión, cuotas de bolsas, gasto real, locks/PIDs y working tree). Una red de información o diseño de gobernanza debe cubrir ambos dominios; nunca presentes lo deseado como observado.
++4. **Retorno real vs. fricción operativa:** prioriza los cambios de alto retorno y baja fricción sobre fallos ya medidos (paridad de compuertas CI/local, poda de configuraciones o modelos que no se usan, verificaciones físicas simples como comprobar en disco que existe el backup) antes que mecanismos complejos o especulativos.

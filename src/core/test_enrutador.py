@@ -22,9 +22,12 @@ from src.core.enrutador import (
     METODO_CLASIFICADOR,
     METODO_FALLBACK,
     METODO_SEMANTICO,
+    Decision,
     IndiceSemantico,
+    dominios,
     enrutar,
     roles_enrutables,
+    roles_solo_lectura,
     tokenizar,
 )
 
@@ -257,5 +260,188 @@ def test_la_cortesia_no_cambia_el_rol_de_una_consulta_con_intencion():
         ("por favor, busca el acta de nacimiento de mi bisabuelo", "consulta-genealogia"),
     ):
         assert enrutar(consulta).rol == esperado, consulta
+
+
+# --- 26-dic-2026 (despacho 2b60d2dd): el empate sin margen se PREGUNTA, no se adivina --------
+
+# Consulta literal del incidente (dictado de Jeremy, 11:33 hora de Lima).
+_CONSULTA_EMPATE = (
+    "Para inscribir en genealogia: nueva tradicion Edgardo Villanueva, el hijo de nuestro "
+    "tio abuelo Mauro, era carnicero y compraba de Ate La Victoria bastante; B-129 como "
+    "pendiente; Mauricio y Bruno si son hijos (RSP Privacy)"
+)
+
+
+def _registro_con_ratio(ratio: float) -> dict:
+    """Copia del SSOT con otro `ratio_margen` (no toca el archivo sellado)."""
+    reg = json.loads(json.dumps(_REGISTRO))
+    reg["_enrutamiento"]["ratio_margen"] = ratio
+    return reg
+
+
+def test_el_dictado_del_26_dic_se_reconoce_como_trabajo_del_escritor():
+    """Causa raiz corregida en el SSOT: el dictado de escritura ya no cae en el rol de lectura.
+
+    Antes: `consulta-genealogia` 0.2693 vs `admin-genealogia` 0.1857 (margen 1.45) => semantico a
+    un rol que NO escribe, sin pedir validacion. El defecto no era el umbral: era que el SSOT
+    tenia el ejemplo de ESCRITURA ("agrega o corrige una persona en el arbol") colgado del rol de
+    solo lectura, y ningun ejemplo de dictado en el rol escritor. Corregido el SSOT (ejemplos, no
+    umbrales), el dictado va al escritor con margen y sin friccion.
+    """
+    d = enrutar(_CONSULTA_EMPATE)
+    assert d.rol == "admin-genealogia"
+    assert d.metodo == METODO_SEMANTICO
+    assert d.requiere_validacion_usuario is False
+
+
+def test_el_empate_sin_margen_se_marca_para_validacion():
+    """Politica de empate intacta: sin margen suficiente se pregunta en vez de adivinar."""
+    d = enrutar(_CONSULTA_EMPATE, registro=_registro_con_ratio(5.0))
+    assert d.metodo == METODO_FALLBACK
+    assert d.requiere_validacion_usuario is True
+    assert d.propuesta is None  # sin propuesta alternativa: la propuesta es el top-1
+    top, seg = d.ranking[0][1], d.ranking[1][1]
+    assert top >= _REGISTRO["_enrutamiento"]["umbral_confianza"]  # NO es "confianza baja"
+    assert top < 5.0 * seg  # es falta de MARGEN
+    assert d.a_dict()["requiere_validacion_usuario"] is True
+
+
+def test_el_ruido_no_pide_validacion_porque_no_hay_candidato():
+    """Un saludo no tiene dos candidatos: no hay nada que preguntar, se mantiene fail-closed."""
+    d = enrutar("hola")
+    assert d.metodo == METODO_FALLBACK
+    assert d.requiere_validacion_usuario is False
+
+
+def test_intencion_clara_no_pide_validacion():
+    d = enrutar("arregla el bug del enrutador")
+    assert d.metodo == METODO_SEMANTICO
+    assert d.requiere_validacion_usuario is False
+
+
+def test_auto_con_empate_no_despacha_y_devuelve_la_pregunta(monkeypatch, capsys):
+    """Ni `aviso_fallback` ni un despacho al rol de respaldo: se detiene y pregunta."""
+    llamado = {"n": 0}
+
+    def falso_lanzar(agent_id, task, **kw):
+        llamado["n"] += 1
+        return {"agent_id": agent_id, "dry_run": True}
+
+    empate = Decision(
+        "arquitecto-ecosistema",
+        METODO_FALLBACK,
+        0.2659,
+        "empate sin margen; fail-closed a rol_fallback",
+        requiere_validacion_usuario=True,
+        ranking=[("admin-genealogia", 0.2659), ("consulta-genealogia", 0.2592)],
+    )
+    monkeypatch.setattr(enrutador, "enrutar", lambda consulta, **kw: empate)
+    monkeypatch.setattr(delegacion, "lanzar_agente_rol", falso_lanzar)
+    rc = delegacion._main(["--auto", "--task", _CONSULTA_EMPATE, "--dry-run"])
+    capturado = capsys.readouterr()
+    salida = json.loads(capturado.out)
+    assert rc == delegacion.RC_REQUIERE_VALIDACION == 8
+    assert llamado["n"] == 0, "un empate no debe gastar un despacho"
+    assert salida["requiere_validacion_usuario"] is True
+    assert salida["despacho"] == "omitido_por_validacion"
+    assert salida["propuesta"] == "admin-genealogia"
+    assert "admin-genealogia" in salida["pregunta"]
+    assert "consulta-genealogia" in salida["pregunta"]
+    assert "--agent" in salida["siguiente_paso"]
+    assert "VALIDACION REQUERIDA" in capturado.err
+    assert "AVISO: enrutamiento por fallback" not in capturado.err
+
+
+def test_la_gobernanza_declara_la_validacion_del_usuario():
+    """El orquestador debe saber que un empate se pregunta, no se reintenta."""
+    admin = (_RAIZ / "src" / "skills" / "despachador" / "SKILL.md").read_text(encoding="utf-8")
+    assert "requiere_validacion_usuario" in admin
+    assert "Pregunta a Jeremy" in admin
+    assert "omitido_por_validacion" in admin
+
+
+# --- Regla de CAPACIDAD (26-dic-2026, despacho 2b60d2dd): un rol de SOLO LECTURA no recibe una
+# --- orden de escritura por la puerta de atras --------------------------------------------------
+
+# SSOT sintetico (no toca el archivo sellado): dos roles del MISMO dominio, uno de solo lectura.
+_REG_CAPACIDAD = {
+    "_enrutamiento": {
+        "umbral_confianza": 0.10,
+        "ratio_margen": 1.15,
+        "rol_fallback": "lector",
+        "top_k": 3,
+    },
+    "roles": {
+        "lector": {
+            "enrutable": True,
+            "dominio": "datos",
+            "solo_lectura": True,
+            "descripcion": "consulta el arbol familiar completo y responde sin modificar",
+            "ejemplos": ["consulta el arbol familiar completo y responde sin modificar"],
+        },
+        "escritor": {
+            "enrutable": True,
+            "dominio": "datos",
+            "descripcion": "inscribe en el arbol la tradicion aprobada",
+            "ejemplos": ["inscribe en el arbol la tradicion aprobada"],
+        },
+        "ajeno": {
+            "enrutable": True,
+            "dominio": "otro",
+            "descripcion": "audita la arquitectura del sistema",
+            "ejemplos": ["audita la arquitectura del sistema"],
+        },
+    },
+}
+
+# Consulta que gana por poco en el rol de lectura pero que pide, ademas, escribir.
+_CONSULTA_ESCRITURA = "arbol familiar completo responde sin modificar; inscribe tradicion"
+
+
+def test_el_ssot_declara_la_capacidad_de_los_roles_genealogicos():
+    """Candado: quitar `solo_lectura`/`dominio` del SSOT reabre el agujero del incidente."""
+    assert "consulta-genealogia" in roles_solo_lectura(_REGISTRO)
+    assert "admin-genealogia" not in roles_solo_lectura(_REGISTRO)
+    mapa = dominios(_REGISTRO)
+    assert mapa["consulta-genealogia"] == mapa["admin-genealogia"] == "genealogia"
+
+
+def test_el_rol_de_solo_lectura_no_recibe_la_orden_de_escritura_en_silencio():
+    """Top-1 = rol de lectura y escritor del mismo dominio sobre el umbral => se pregunta."""
+    d = enrutar(_CONSULTA_ESCRITURA, registro=_REG_CAPACIDAD)
+    assert d.ranking[0][0] == "lector"
+    assert d.requiere_validacion_usuario is True
+    assert d.propuesta == "escritor"  # la propuesta NO es el top-1 (que no escribe)
+    assert d.metodo == METODO_FALLBACK
+    assert "solo lectura" in d.motivo
+    from src.core.validacion_ruteo import payload_pausa
+
+    pausa = payload_pausa(d)
+    assert pausa["propuesta"] == "escritor"
+    assert "SOLO LECTURA" in pausa["pregunta"]
+    assert "escritor" in pausa["pregunta"]
+
+
+def test_sin_escritor_del_mismo_dominio_el_rol_de_lectura_si_despacha():
+    """El escritor de OTRO dominio no cuenta: una consulta de lectura normal no se frena."""
+    reg = json.loads(json.dumps(_REG_CAPACIDAD))
+    reg["roles"]["escritor"]["dominio"] = "otro"
+    d = enrutar(_CONSULTA_ESCRITURA, registro=reg)
+    assert d.rol == "lector"
+    assert d.metodo == METODO_SEMANTICO
+    assert d.requiere_validacion_usuario is False
+
+
+def test_una_lectura_real_no_se_frena_por_la_regla_de_capacidad():
+    """Preguntas de lectura del banco real siguen siendo `semantico` sin pedir validacion."""
+    for consulta in (
+        "quién fue el padre de María Rivera",
+        "cuántos hijos tuvo Manuel Villanueva",
+        "busca el acta de nacimiento de mi bisabuelo",
+    ):
+        d = enrutar(consulta)
+        assert d.rol == "consulta-genealogia", consulta
+        assert d.metodo == METODO_SEMANTICO, consulta
+        assert d.requiere_validacion_usuario is False, consulta
 
 

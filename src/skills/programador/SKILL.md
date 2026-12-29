@@ -34,10 +34,26 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 - **Secretos (`.env`):** nunca abras, listes ni extraigas nombres o valores de `.env` (ni `.env.*`, salvo `.env.example`) ni de las variables de entorno (`Get-ChildItem env:`, `$env:*`, `os.environ`, `printenv`, `set`). Para saber qué configuración existe usa el código de configuración, `src/core/config_llaves.json` o los runbooks (`shared/RUNBOOK_LLAVES_POR_PROPOSITO.md`). Si propones variables nuevas, nómbralas con un valor de ejemplo, nunca con el valor real. Esto no cambia que los secretos viven en `.env` (`.env` obligatorio para secretos; prohibido el hardcoding).
 
 ## Circuito del ejecutor (cuando te despacha el despachador con un encargo)
-1. **Rama:** `git branch --show-current` debe decir `semana2`; si no, detente y reporta. No cambies de rama. Confirma con `Get-Location` que sigues en tu directorio de trabajo y no hagas `cd` a otra carpeta.
+1. **Rama:** `git branch --show-current` debe decir `PER1` (o `sesion/<slug>`, la rama de tu sesión); si dice `semana2` (congelada) o cualquier otra, detente y reporta. No cambies de rama. Confirma con `Get-Location` que sigues en tu directorio de trabajo y no hagas `cd` a otra carpeta.
 2. **Alcance:** lee el encargo completo; toca solo los archivos de su lista «Archivos» (más la bitácora). `git add` de cada archivo **por nombre**; nunca `git add -A` ni `git add .`.
 3. **Línea base y pruebas:** `& .venv\Scripts\python.exe -m pytest -q` y `& .venv\Scripts\python.exe -m ruff check .`; **máximo 2 rondas** de corrección. Si tras la segunda sigue fallando, detente sin commit.
 4. **Revisión con agy, una sola vez:** `& scripts\revisar_con_agy.ps1 -EnSegundoPlano -Contexto "<objetivo en una frase>"` y `-Estado` hasta que no salga 10; filtra cada hallazgo contra el código real (pasos 4-6 de `.cline/rules/flujo_autonomo.md`).
 5. **Secretos:** `& .venv\Scripts\python.exe -m src.systems.radar.audit_secrets`; si dice `POSIBLE SECRETO`, no hagas commit y reporta.
-6. **Cierre:** bitácora `docs/bitacora_cline/<NN>_<slug>.md` (paso 8 del flujo) y **commit local** con el autor fijo. **Sin push**: el push lo hace la sesión raíz con `scripts\push_semana2.ps1`.
+6. **Cierre:** bitácora `docs/bitacora_cline/<NN>_<slug>.md` (paso 8 del flujo) y **commit local** con el autor fijo. **Sin push**: `semana2` está congelada y el push parametrizado a `PER1` está pendiente en `scripts/` (dueño: este rol); el merge a `main` va por PR con CI en verde (doctrina: `docs/POLITICA_RAMAS.md`).
 7. **Tope:** US$ 0.05 o ~25 iteraciones; si lo pasas, detente sin commit y reporta. No selles el SSOT, no abras `.env` ni listes variables de entorno (ver regla **Secretos (`.env`)**). Eres agente hoja: **prohibido** volver a despachar.
+
+## Frontera de escritura (mi frontera)
+- **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
+  `src/core/config_roles_modelos.json`. No la dupliques aquí.
+- **Puedo escribir en:** `src/**/*.py`, `scripts/**`, `herramientas_datos/**` (el código del repo
+  de genealogía es mío, no de `admin-genealogia`), `tests/**`, `docs/bitacora_cline/**`, `logs/**`.
+- **Prohibido:** el SSOT `src/core/config_roles_modelos.json` y su sello, `.clinerules`,
+  `.cline/rules/**`, `src/skills/*/SKILL.md`, `shared/ontologia_ecosistema.md`, `docs/memoria/**`,
+  `*.ged`, `BACKLOG_MAESTRO.csv`, `shared/db/**`. Si el cambio cae ahí, **lo propongo** al dueño.
+- **Nivel 2 (aprobación explícita de Jeremy en el encargo):** ninguno — todo lo que escribo es
+  Nivel 1 (`nivel_2_en: []` en el SSOT).
+- **Dueño de este `SKILL.md`:** `arquitecto-ecosistema` (Nivel 2: lo aprueba Jeremy y se sella con
+  `python -m src.core.skillopt_gobierno --sellar`; `docs/GOBIERNO_SKILLS.md`).
+- **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
+  nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
+

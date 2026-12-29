@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from src.core import barrera_comandos as bc
+from src.core import fronteras_roles
 
 _RAIZ = Path(__file__).resolve().parents[2]
 _HOOK = _RAIZ / ".cline" / "hooks" / "PreToolUse.py"
@@ -54,8 +55,14 @@ def _payload_tool(nombre: str, params: dict, formato: str = "tool_call") -> dict
     return {"hookName": "tool_call", "tool_call": {"id": "tc-2", "name": nombre, "input": params}}
 
 
+# Modulos LOCALES permitidos a la barrera y al hook: viven en este repo, son stdlib pura y se
+# revisan en esta misma prueba con el mismo criterio (si alguno importara un paquete de terceros,
+# el hook —que corre con el `py -3` GLOBAL, sin el venv— dejaria de funcionar y esto falla).
+_LOCALES_PERMITIDOS = frozenset({"src.core.barrera_comandos", "src.core.fronteras_roles"})
+
+
 def test_solo_biblioteca_estandar_en_barrera_y_hook():
-    for ruta in (Path(bc.__file__), _HOOK):
+    for ruta in (Path(bc.__file__), Path(fronteras_roles.__file__), _HOOK):
         tree = ast.parse(ruta.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -63,9 +70,9 @@ def test_solo_biblioteca_estandar_en_barrera_y_hook():
                     top = alias.name.split(".")[0]
                     assert top in sys.stdlib_module_names, f"{ruta.name} importa paquete no stdlib: {top}"
             elif isinstance(node, ast.ImportFrom) and node.module:
-                top = node.module.split(".")[0]
-                if ruta == _HOOK and node.module == "src.core.barrera_comandos":
+                if node.module in _LOCALES_PERMITIDOS:
                     continue
+                top = node.module.split(".")[0]
                 assert top in sys.stdlib_module_names, f"{ruta.name} importa paquete no stdlib: {node.module}"
 
 

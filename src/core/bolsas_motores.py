@@ -1,0 +1,1931 @@
+"""Gestion multi-bolsa de motores y modelos (extensible a N bolsas) + circuit breaker.
+
+Responsabilidad unica: resolver que motor/bolsa/modelo usa cada despacho segun
+`src/core/config_bolsas_motores.json`, las cuotas en vivo de `agy usage --json` y el
+circuit breaker persistente en `logs/agy_estado.json`, ademas de exponer su CLI de
+administracion (`python -m src.core.bolsas_motores`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from src.core import presupuesto, roles_repo
+from src.core.consola import habilitar_utf8
+from src.core.cortacircuito import entorno_hijo
+from src.core.gate_modelos import (
+    ORIGEN_FORZADO,
+    VEREDICTO_MATCH,
+    VEREDICTO_MISMATCH,
+    Procedencia,
+    verificar_procedencia,
+)
+from src.core.ledger import ESTADOS_COMPLETADOS, anotar_despacho, ruta_logs_delegacion
+from src.core.logging_config import get_logger
+from src.core.tiempo_lima import ahora_lima
+
+logger = get_logger("BolsasMotores")
+
+RUTA_CONFIG_DEFAULT = Path(__file__).resolve().parent / "config_bolsas_motores.json"
+ENV_CONFIG_BOLSAS = "ECOSISTEMA_CONFIG_BOLSAS"
+ENV_AGY_ESTADO = "ECOSISTEMA_AGY_ESTADO"
+ENV_POLITICA_MOTOR = "ECOSISTEMA_POLITICA_MOTOR"
+
+POLITICA_CASCADA = "cascada"
+POLITICA_SOLO_BOLSA = "solo-bolsa"
+POLITICA_OPENROUTER = "openrouter"
+POLITICAS_VALIDAS = (POLITICA_CASCADA, POLITICA_SOLO_BOLSA, POLITICA_OPENROUTER)
+
+TIMEOUT_CUOTAS_SEGUNDOS = 15
+COOLDOWN_DEFAULT_MIN = 30
+PISO_RESERVA_DEFAULT = 0.10
+
+_PATRON_FALLBACK_AGY = re.compile(
+    r"quota|exhaust|rate.?limit|resource_exhausted|(?:^|\D)429(?:\D|$)|limit reached|"
+    r"not logged in|unauthenticated|auth.*required|session.*expired|"
+    r"no such file|cannot find|not recognized",
+    re.IGNORECASE,
+)
+_PATRON_AUTH_O_BINARIO = re.compile(
+    r"not logged in|unauthenticated|auth.*required|session.*expired|"
+    r"no such file|cannot find|not recognized",
+    re.IGNORECASE,
+)
+
+
+class BolsaNoDisponibleError(RuntimeError):
+    """Ninguna bolsa elegible esta disponible para ejecutar el despacho (fail-closed)."""
+
+
+class ConfigBolsasError(ValueError):
+    """`config_bolsas_motores.json` ausente o mal formado."""
+
+
+def ruta_config(ruta: Path | str | None = None) -> Path:
+    """Ruta del JSON de configuracion multi-bolsa."""
+    if ruta is not None:
+        return Path(ruta)
+    return Path(os.environ.get(ENV_CONFIG_BOLSAS) or RUTA_CONFIG_DEFAULT)
+
+
+def ruta_estado_breaker(ruta: Path | str | None = None) -> Path:
+    """Ruta del circuit breaker persistente (`logs/agy_estado.json`, aislado por env)."""
+    if ruta is not None:
+        return Path(ruta)
+    override = os.environ.get(ENV_AGY_ESTADO)
+    if override:
+        return Path(override)
+    return ruta_logs_delegacion() / "agy_estado.json"
+
+
+def _ahora_utc(ahora: datetime | None = None) -> datetime:
+    if ahora is None:
+        return datetime.now(UTC)
+    if ahora.tzinfo is None:
+        return ahora.replace(tzinfo=UTC)
+    return ahora.astimezone(UTC)
+
+
+def parsear_iso_utc(texto: str | None) -> datetime | None:
+    """Convierte ISO-8601 (con o sin `Z`) a datetime UTC; None si es invalido."""
+    if not texto or not isinstance(texto, str):
+        return None
+    limpio = texto.strip()
+    if not limpio:
+        return None
+    if limpio.endswith("Z"):
+        limpio = limpio[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(limpio)
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
+def formatear_utc_iso(dt: datetime) -> str:
+    """ISO-8601 UTC compacto con sufijo `Z`."""
+    return _ahora_utc(dt).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def formatear_hora_lima(valor: str | datetime | None) -> str:
+    """Formatea un timestamp UTC/ISO a hora de Lima (`America/Lima`) usando `tiempo_lima`."""
+    if valor is None or valor == "":
+        return "-"
+    dt = valor if isinstance(valor, datetime) else parsear_iso_utc(str(valor))
+    if dt is None:
+        return str(valor)
+    return ahora_lima(dt).strftime("%Y-%m-%d %H:%M:%S (Lima)")
+
+
+def cargar_config(ruta: Path | str | None = None) -> dict:
+    """Carga y valida lo minimo de `config_bolsas_motores.json`."""
+    destino = ruta_config(ruta)
+    try:
+        datos = json.loads(destino.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ConfigBolsasError(f"No se pudo leer {destino}: {exc}") from exc
+    if not isinstance(datos, dict) or not isinstance(datos.get("bolsas"), dict):
+        raise ConfigBolsasError(f"{destino} sin bloque valido 'bolsas'")
+    if not isinstance(datos.get("orden_cascada"), list):
+        raise ConfigBolsasError(f"{destino} sin lista 'orden_cascada'")
+    return datos
+
+
+def guardar_config(config: dict, ruta: Path | str | None = None) -> Path:
+    """Persiste `config_bolsas_motores.json` formateado en UTF-8."""
+    destino = ruta_config(ruta)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return destino
+
+
+# --- Circuit breaker persistente (`logs/agy_estado.json`) ---
+
+
+def cargar_estado_breaker(ruta: Path | str | None = None) -> dict[str, dict]:
+    """Lee el estado persistente del breaker (solo lectura; nunca crea el archivo)."""
+    destino = ruta_estado_breaker(ruta)
+    if not destino.is_file():
+        return {}
+    try:
+        crudo = json.loads(destino.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(crudo, dict):
+        return {}
+    if isinstance(crudo.get("bolsas"), dict) and "bloqueada_hasta_utc" not in crudo.get("bolsas", {}):
+        crudo = crudo["bolsas"]
+    return {
+        str(k): dict(v)
+        for k, v in crudo.items()
+        if isinstance(v, dict) and v.get("bloqueada_hasta_utc")
+    }
+
+
+def _guardar_estado_breaker(estado: dict[str, dict], ruta: Path | str | None = None) -> Path:
+    destino = ruta_estado_breaker(ruta)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(json.dumps(estado, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return destino
+
+
+def esta_bloqueada(
+    bolsa_id: str,
+    estado_breaker: dict[str, dict] | None = None,
+    ahora_utc: datetime | None = None,
+) -> tuple[bool, dict | None]:
+    """True si `bolsa_id` tiene un bloqueo vigente (`bloqueada_hasta_utc > ahora_utc`)."""
+    estado = cargar_estado_breaker() if estado_breaker is None else estado_breaker
+    entrada = estado.get(bolsa_id)
+    if not isinstance(entrada, dict):
+        return False, None
+    hasta = parsear_iso_utc(entrada.get("bloqueada_hasta_utc"))
+    if hasta is None:
+        return False, None
+    if _ahora_utc(ahora_utc) >= hasta:
+        return False, None  # Desbloqueo automatico al vencer el tiempo
+    return True, entrada
+
+
+def bloquear_bolsa(
+    bolsa_id: str,
+    motivo: str,
+    *,
+    hasta_utc: str | datetime | None = None,
+    cooldown_min: int = COOLDOWN_DEFAULT_MIN,
+    ahora_utc: datetime | None = None,
+    ruta: Path | str | None = None,
+) -> dict:
+    """Registra o actualiza el bloqueo persistente de una bolsa en `agy_estado.json`."""
+    ahora = _ahora_utc(ahora_utc)
+    hasta = (
+        hasta_utc
+        if isinstance(hasta_utc, datetime)
+        else parsear_iso_utc(hasta_utc) if isinstance(hasta_utc, str) else None
+    )
+    if hasta is not None:
+        hasta = _ahora_utc(hasta)
+    if hasta is None or hasta <= ahora:
+        hasta = ahora + timedelta(minutes=max(1, int(cooldown_min)))
+
+    estado = cargar_estado_breaker(ruta)
+    # Limpia entradas ya vencidas al escribir para mantener compacto el archivo
+    limpio = {
+        k: v
+        for k, v in estado.items()
+        if (dt := parsear_iso_utc(v.get("bloqueada_hasta_utc"))) is not None and dt > ahora
+    }
+    registro = {
+        "bloqueada_hasta_utc": formatear_utc_iso(hasta),
+        "motivo": str(motivo),
+        "actualizado_utc": formatear_utc_iso(ahora),
+    }
+    limpio[bolsa_id] = registro
+    _guardar_estado_breaker(limpio, ruta)
+    return registro
+
+
+def reset_breaker(bolsa_id: str | None = None, *, ruta: Path | str | None = None) -> dict[str, dict]:
+    """Limpia el bloqueo de `bolsa_id` o de todas las bolsas si `bolsa_id is None`."""
+    if bolsa_id is None:
+        _guardar_estado_breaker({}, ruta)
+        return {}
+    estado = cargar_estado_breaker(ruta)
+    estado.pop(bolsa_id, None)
+    _guardar_estado_breaker(estado, ruta)
+    return estado
+
+
+# --- Lectura de cuotas en vivo (`agy usage --json`) y clasificacion de errores ---
+
+
+def es_error_fallback_agy(
+    returncode: int | None,
+    stderr: str = "",
+    error_texto: str = "",
+) -> tuple[bool, str]:
+    """Devuelve `(True, motivo)` SOLO ante cuota/rate-limit/auth/binario ausente.
+
+    Nunca devuelve True para errores normales de tarea ni timeouts.
+    """
+    err_json = (error_texto or "").strip()
+    if (returncode is None or returncode == 0) and not err_json:
+        return False, ""
+    combinado = f"{stderr or ''}\n{err_json}".strip()
+    if not combinado:
+        return False, ""
+    coincidencia = _PATRON_FALLBACK_AGY.search(combinado)
+    if not coincidencia:
+        return False, ""
+    token = re.sub(r"\s+", "_", coincidencia.group(0).strip().lower())
+    return True, f"fallback_agy:{token}"
+
+
+def _evaluar_bolsa_en_grupos(bolsa_id: str, bolsa_cfg: dict, grupos: list[dict]) -> dict:
+    grupo_nombre = bolsa_cfg.get("grupo_cuota")
+    bucket_ids = list(bolsa_cfg.get("bucket_ids") or [])
+    piso = float(bolsa_cfg.get("piso_reserva_fraccion", PISO_RESERVA_DEFAULT))
+
+    buckets_hallados: list[dict] = []
+    for grupo in grupos:
+        if not isinstance(grupo, dict):
+            continue
+        if grupo_nombre and grupo.get("name") != grupo_nombre:
+            continue
+        for b in grupo.get("buckets") or []:
+            if not isinstance(b, dict):
+                continue
+            bid = b.get("id")
+            if not bucket_ids or bid in bucket_ids:
+                buckets_hallados.append(b)
+    # Si se declararon bucket_ids y el nombre del grupo no coincidio, buscar por id
+    if not buckets_hallados and bucket_ids:
+        for grupo in grupos:
+            for b in (grupo.get("buckets") or []) if isinstance(grupo, dict) else []:
+                if isinstance(b, dict) and b.get("id") in bucket_ids:
+                    buckets_hallados.append(b)
+
+    if not buckets_hallados:
+        return {
+            "disponible": False,
+            "motivo": f"sin_datos_cuota:{grupo_nombre or bolsa_id}",
+            "buckets": [],
+            "piso_reserva_fraccion": piso,
+            "reset_time_bloqueo": None,
+        }
+
+    bajos: list[tuple[str, float, str | None]] = []
+    resumen_buckets: list[dict] = []
+    for b in buckets_hallados:
+        bid = str(b.get("id") or b.get("window") or "bucket")
+        frac = b.get("remaining_fraction")
+        reset_time = b.get("reset_time") or None
+        try:
+            frac_f = float(frac)
+        except (TypeError, ValueError):
+            frac_f = 0.0
+        resumen_buckets.append(
+            {
+                "id": bid,
+                "window": b.get("window"),
+                "remaining_fraction": frac_f,
+                "reset_time": reset_time,
+            }
+        )
+        if frac_f < piso or frac_f <= 0.0:
+            bajos.append((bid, frac_f, reset_time))
+
+    if bajos:
+        detalle = ", ".join(f"{bid}={frac:.2%}<{piso:.0%}" for bid, frac, _ in bajos)
+        resets = [r for _, _, r in bajos if r]
+        reset_bloqueo = max(resets, key=lambda r: parsear_iso_utc(r) or datetime.min.replace(tzinfo=UTC)) if resets else None
+        return {
+            "disponible": False,
+            "motivo": f"cuota_baja_piso:{detalle}",
+            "buckets": resumen_buckets,
+            "piso_reserva_fraccion": piso,
+            "reset_time_bloqueo": reset_bloqueo,
+        }
+
+    return {
+        "disponible": True,
+        "motivo": None,
+        "buckets": resumen_buckets,
+        "piso_reserva_fraccion": piso,
+        "reset_time_bloqueo": None,
+    }
+
+
+def _resultado_cuotas_error(config: dict, motivo: str) -> dict:
+    por_bolsa = {}
+    for bolsa_id, cfg in (config.get("bolsas") or {}).items():
+        if isinstance(cfg, dict) and cfg.get("motor") == "agy":
+            por_bolsa[bolsa_id] = {
+                "disponible": False,
+                "motivo": motivo,
+                "buckets": [],
+                "piso_reserva_fraccion": float(cfg.get("piso_reserva_fraccion", PISO_RESERVA_DEFAULT)),
+                "reset_time_bloqueo": None,
+            }
+    return {"ok": False, "error": motivo, "grupos": [], "buckets_por_bolsa": por_bolsa}
+
+
+def leer_cuotas_agy(
+    config: dict | None = None,
+    *,
+    agy_bin: str | None = None,
+    ejecutar=None,
+    timeout_s: int = TIMEOUT_CUOTAS_SEGUNDOS,
+) -> dict:
+    """Ejecuta `agy usage --json` (sin gastar tokens) y resume cuotas por cada bolsa `agy`."""
+    cfg = cargar_config() if config is None else config
+    binario = agy_bin or roles_repo.encontrar_agy()
+    if not binario:
+        return _resultado_cuotas_error(cfg, "agy_no_instalado")
+    correr = ejecutar or subprocess.run
+    try:
+        proc = correr(
+            [binario, "usage", "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            check=False,
+        )
+    except FileNotFoundError:
+        return _resultado_cuotas_error(cfg, "agy_no_instalado")
+    except subprocess.TimeoutExpired:
+        return _resultado_cuotas_error(cfg, f"agy_usage_timeout_{timeout_s}s")
+    except OSError as exc:
+        return _resultado_cuotas_error(cfg, f"agy_usage_oserror:{type(exc).__name__}")
+
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()[:200]
+        return _resultado_cuotas_error(cfg, f"agy_usage_rc_{proc.returncode}:{err}")
+
+    try:
+        datos = json.loads(proc.stdout or "")
+    except json.JSONDecodeError:
+        return _resultado_cuotas_error(cfg, "agy_usage_json_invalido")
+
+    if not isinstance(datos, dict) or str(datos.get("status", "")).upper() != "SUCCESS":
+        err = str(datos.get("error") or datos.get("status") or "error") if isinstance(datos, dict) else "error"
+        return _resultado_cuotas_error(cfg, f"agy_usage_error:{err[:160]}")
+
+    grupos = (((datos.get("command") or {}).get("data") or {}).get("groups")) or []
+    if not isinstance(grupos, list):
+        grupos = []
+
+    por_bolsa = {}
+    for bolsa_id, bcfg in (cfg.get("bolsas") or {}).items():
+        if isinstance(bcfg, dict) and bcfg.get("motor") == "agy":
+            por_bolsa[bolsa_id] = _evaluar_bolsa_en_grupos(bolsa_id, bcfg, grupos)
+
+    return {"ok": True, "error": None, "grupos": grupos, "buckets_por_bolsa": por_bolsa}
+
+
+# --- Resolucion de bolsa / motor / modelo por rol ---
+
+
+def _resolver_politica_efectiva(
+    config: dict,
+    *,
+    bolsa_override: str | None,
+    politica_override: str | None,
+) -> str:
+    if politica_override is not None:
+        politica = str(politica_override).strip()
+    elif bolsa_override is not None:
+        politica = str(config.get("politica_activa") or POLITICA_CASCADA).strip()
+    else:
+        politica = str(
+            os.environ.get(ENV_POLITICA_MOTOR)
+            or config.get("politica_activa")
+            or POLITICA_CASCADA
+        ).strip()
+    if politica not in POLITICAS_VALIDAS:
+        raise ValueError(
+            f"Politica de motor invalida: '{politica}' (validas: {', '.join(POLITICAS_VALIDAS)})"
+        )
+    return politica
+
+
+def _orden_candidatas(
+    config: dict,
+    *,
+    politica: str,
+    bolsa_override: str | None,
+) -> list[str]:
+    bolsas = config.get("bolsas") or {}
+    orden_base = [str(b) for b in config.get("orden_cascada") or []]
+    objetivo = bolsa_override or config.get("bolsa_forzada")
+
+    if politica == POLITICA_OPENROUTER:
+        if "openrouter" in bolsas:
+            return ["openrouter"]
+        return [bid for bid in orden_base if (bolsas.get(bid) or {}).get("motor") == "cline"]
+
+    if politica == POLITICA_SOLO_BOLSA:
+        if not objetivo:
+            raise ValueError("Politica 'solo-bolsa' requiere --bolsa o 'bolsa_forzada' configurada")
+        if objetivo not in bolsas:
+            raise ValueError(f"Bolsa desconocida: '{objetivo}' (disponibles: {sorted(bolsas)})")
+        return [objetivo]
+
+    # politica == "cascada"
+    if objetivo is not None:
+        if objetivo not in bolsas:
+            raise ValueError(f"Bolsa desconocida: '{objetivo}' (disponibles: {sorted(bolsas)})")
+        return [objetivo, *[b for b in orden_base if b != objetivo]]
+    return orden_base
+
+
+def _modelo_de_bolsa(
+    bolsa_id: str,
+    bolsa_cfg: dict,
+    agent_id: str,
+    model_ssot: str,
+    modelo_override: str | None,
+) -> str:
+    permitidos = bolsa_cfg.get("modelos_permitidos")
+    if modelo_override is not None:
+        if isinstance(permitidos, list) and permitidos and modelo_override not in permitidos:
+            raise ValueError(
+                f"Modelo '{modelo_override}' no esta permitido en bolsa '{bolsa_id}'. "
+                f"Permitidos: {permitidos}"
+            )
+        return str(modelo_override)
+
+    if bolsa_cfg.get("fuente_modelo") == "ssot":
+        return model_ssot
+    por_rol = bolsa_cfg.get("modelos_por_rol") or {}
+    if isinstance(por_rol, dict) and por_rol.get(agent_id):
+        return str(por_rol[agent_id])
+    if bolsa_cfg.get("modelo_default"):
+        return str(bolsa_cfg["modelo_default"])
+    return model_ssot
+
+
+def _provider_de_bolsa(bolsa_cfg: dict, provider_ssot: str) -> str:
+    if bolsa_cfg.get("provider"):
+        return str(bolsa_cfg["provider"])
+    if bolsa_cfg.get("motor") == "cline" or bolsa_cfg.get("fuente_modelo") == "ssot":
+        return provider_ssot
+    return str(bolsa_cfg.get("motor") or provider_ssot)
+
+
+def resolver_motor_rol(
+    agent_id: str,
+    bolsa_override: str | None = None,
+    modelo_override: str | None = None,
+    politica_override: str | None = None,
+    *,
+    config: dict | None = None,
+    cuotas: dict | None = None,
+    estado_breaker: dict[str, dict] | None = None,
+    ahora_utc: datetime | None = None,
+    ruta_config_path: Path | str | None = None,
+    ruta_breaker_path: Path | str | None = None,
+    persistir_breaker: bool = False,
+    agy_bin: str | None = None,
+    ejecutar_cuotas=None,
+    bolsas_excluidas: Iterable[str] | None = None,
+) -> dict:
+    """Resuelve bolsa, motor, provider y model para `agent_id` (fail-closed si el rol no existe)."""
+    rol_norm = roles_repo.normalizar_rol(agent_id)
+    provider_ssot, model_ssot, prioridad_ssot = roles_repo.resolver_modelo_rol(rol_norm)
+
+    cfg = cargar_config(ruta_config_path) if config is None else config
+    bolsas = cfg.get("bolsas") or {}
+    politica = _resolver_politica_efectiva(
+        cfg, bolsa_override=bolsa_override, politica_override=politica_override
+    )
+    candidatas = _orden_candidatas(cfg, politica=politica, bolsa_override=bolsa_override)
+    breaker = cargar_estado_breaker(ruta_breaker_path) if estado_breaker is None else estado_breaker
+    ahora = _ahora_utc(ahora_utc)
+    cooldown_min = int(cfg.get("cooldown_sin_reset_min", COOLDOWN_DEFAULT_MIN))
+
+    cuotas_cache = cuotas
+    excluidas = set(bolsas_excluidas or ())
+    descartadas: list[dict[str, str]] = []
+    elegibles: list[tuple[str, dict, str]] = []
+
+    for bolsa_id in candidatas:
+        if bolsa_id in excluidas:
+            descartadas.append({"bolsa_id": bolsa_id, "motivo": "excluida_en_fallback"})
+            continue
+        bcfg = bolsas.get(bolsa_id)
+        if not isinstance(bcfg, dict):
+            descartadas.append({"bolsa_id": bolsa_id, "motivo": "bolsa_no_configurada"})
+            continue
+        if not bcfg.get("habilitada", True):
+            descartadas.append({"bolsa_id": bolsa_id, "motivo": "deshabilitada"})
+            continue
+
+        bloqueada, info_b = esta_bloqueada(bolsa_id, breaker, ahora)
+        if bloqueada and info_b is not None:
+            descartadas.append(
+                {
+                    "bolsa_id": bolsa_id,
+                    "motivo": f"circuit_breaker:{info_b.get('motivo')} (hasta {info_b.get('bloqueada_hasta_utc')})",
+                }
+            )
+            continue
+
+        motor = str(bcfg.get("motor") or "")
+        if motor == "agy":
+            if cuotas_cache is None:
+                cuotas_cache = leer_cuotas_agy(cfg, agy_bin=agy_bin, ejecutar=ejecutar_cuotas)
+            info_cuota = (cuotas_cache.get("buckets_por_bolsa") or {}).get(bolsa_id)
+            if not info_cuota or not info_cuota.get("disponible"):
+                motivo_c = (info_cuota or {}).get("motivo") or cuotas_cache.get("error") or "cuota_no_disponible"
+                descartadas.append({"bolsa_id": bolsa_id, "motivo": str(motivo_c)})
+                if persistir_breaker and str(motivo_c).startswith("cuota_baja_piso:"):
+                    bloquear_bolsa(
+                        bolsa_id,
+                        str(motivo_c),
+                        hasta_utc=(info_cuota or {}).get("reset_time_bloqueo"),
+                        cooldown_min=cooldown_min,
+                        ahora_utc=ahora,
+                        ruta=ruta_breaker_path,
+                    )
+                continue
+
+        motivo_sel = f"politica={politica}; bolsa={bolsa_id}"
+        if not elegibles and descartadas:
+            motivo_sel += f"; tras_descartar={','.join(d['bolsa_id'] for d in descartadas)}"
+        elegibles.append((bolsa_id, bcfg, motivo_sel))
+
+    if not elegibles:
+        detalle = "; ".join(f"{d['bolsa_id']}:{d['motivo']}" for d in descartadas) or "sin candidatas"
+        raise BolsaNoDisponibleError(
+            f"No hay bolsa disponible para '{rol_norm}' (politica={politica}): {detalle}"
+        )
+
+    bolsa_sel, bcfg_sel, motivo_sel = elegibles[0]
+    model_sel = _modelo_de_bolsa(bolsa_sel, bcfg_sel, rol_norm, model_ssot, modelo_override)
+    motor_sel = str(bcfg_sel.get("motor") or "")
+    provider_sel = _provider_de_bolsa(bcfg_sel, provider_ssot)
+    restantes = [bid for bid, _, _ in elegibles[1:]] if politica == POLITICA_CASCADA else []
+
+    return {
+        "agent_id": rol_norm,
+        "bolsa_id": bolsa_sel,
+        "motor": motor_sel,
+        "provider": provider_sel,
+        "model": model_sel,
+        "prioridad": prioridad_ssot,
+        "modo_permisos": bcfg_sel.get("modo_permisos"),
+        "politica": politica,
+        "validar_cada_paso": bool(cfg.get("validar_cada_paso", False)),
+        "motivo_seleccion": motivo_sel,
+        "bolsas_descartadas": descartadas,
+        "candidatas_restantes": restantes,
+    }
+
+
+def resolver_modelo_agy_para_rol(
+    agent_id: str = "documentador",
+    *,
+    config: dict | None = None,
+    ruta_config_path: Path | str | None = None,
+) -> str:
+    """Resuelve el slug de modelo `agy` para `agent_id` leyendo solo `config_bolsas_motores.json`."""
+    rol = roles_repo.normalizar_rol(agent_id)
+    cfg = cargar_config(ruta_config_path) if config is None else config
+    bolsas = cfg.get("bolsas") or {}
+    orden = list(cfg.get("orden_cascada") or [])
+    forzada = cfg.get("bolsa_forzada")
+    if forzada and forzada in bolsas:
+        orden = [forzada, *[b for b in orden if b != forzada]]
+    for bid in orden:
+        bcfg = bolsas.get(bid)
+        if isinstance(bcfg, dict) and bcfg.get("motor") == "agy" and bcfg.get("habilitada", True):
+            por_rol = bcfg.get("modelos_por_rol") or {}
+            if isinstance(por_rol, dict) and por_rol.get(rol):
+                return str(por_rol[rol])
+            if bcfg.get("modelo_default"):
+                return str(bcfg["modelo_default"])
+    return "gemini-helium-low"
+
+
+# --- Helpers de ejecucion, traduccion JSON y trazabilidad para runner/cierre ---
+
+
+def entorno_sin_openrouter(env: dict[str, str]) -> dict[str, str]:
+    """Devuelve copia de `env` eliminando llaves OpenRouter y proposito heredado."""
+    return {
+        k: v
+        for k, v in env.items()
+        if "OPENROUTER" not in k.upper() and k != "ECOSISTEMA_PROPOSITO_LLAVE"
+    }
+
+
+def parsear_salida_agy(ruta_o_texto: Path | str) -> dict | None:
+    """Parsea la salida JSON de `agy --output-format json` desde archivo o texto."""
+    if isinstance(ruta_o_texto, Path):
+        try:
+            texto = ruta_o_texto.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return None
+    else:
+        texto = str(ruta_o_texto or "").strip()
+    if not texto:
+        return None
+    try:
+        obj = json.loads(texto)
+        if isinstance(obj, dict) and (
+            "status" in obj or "response" in obj or "usage" in obj or "denied_actions" in obj
+        ):
+            return obj
+    except json.JSONDecodeError:
+        pass
+    for linea in reversed(texto.splitlines()):
+        limpia = linea.strip()
+        if not limpia:
+            continue
+        try:
+            obj = json.loads(limpia)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and (
+            "status" in obj or "response" in obj or "usage" in obj or "denied_actions" in obj
+        ):
+            return obj
+    return None
+
+
+def metricas_de_agy(obj: dict | None) -> dict:
+    """Traduce `usage`, `num_turns` y `duration_seconds` de `agy` al formato del ledger/cierre."""
+    datos = obj if isinstance(obj, dict) else {}
+    uso = datos.get("usage") if isinstance(datos.get("usage"), dict) else {}
+    inp = uso.get("input_tokens")
+    cache = uso.get("cache_read_tokens")
+    out = uso.get("output_tokens")
+    tasa = None
+    if isinstance(inp, (int, float)) and isinstance(cache, (int, float)) and inp > 0:
+        tasa = round(cache / inp, 4)
+    dur_s = datos.get("duration_seconds")
+    dur_ms = (
+        round(float(dur_s) * 1000)
+        if isinstance(dur_s, (int, float)) and not isinstance(dur_s, bool)
+        else None
+    )
+    return {
+        "inputTokens": inp,
+        "cacheReadTokens": cache,
+        "outputTokens": out,
+        "totalCost": 0.0,
+        "iterations": datos.get("num_turns"),
+        "durationMs": dur_ms,
+        "tasaCache": tasa,
+    }
+
+
+def registrar_procedencia_bolsa(seleccion: dict, registrar_fn) -> None:
+    """Registra la procedencia al lanzar segun el motor de la bolsa resuelta."""
+    agent_id = seleccion["agent_id"]
+    model = seleccion["model"]
+    provider = seleccion["provider"]
+    if seleccion.get("motor") == "cline" and provider == "openrouter":
+        registrar_fn(verificar_procedencia(agent_id, model, provider))
+        return
+    registrar_fn(
+        Procedencia(
+            rol=agent_id,
+            modelo_declarado=model,
+            modelo_real=model,
+            provider_declarado=provider,
+            provider_real=provider,
+            prioridad=seleccion.get("prioridad"),
+            veredicto=VEREDICTO_MATCH,
+            ok=True,
+            ts=datetime.now(UTC).isoformat(),
+            origen=ORIGEN_FORZADO,
+        )
+    )
+
+
+_MOTIVOS_FALLO_HEADLESS_AGY = ("acciones_denegadas_headless", "respuesta_vacia_agy")
+
+
+def _nombres_acciones_denegadas(denied_raw: list) -> list[str]:
+    """Extrae nombres legibles (`display_name` o `action`) de `denied_actions`."""
+    nombres: list[str] = []
+    for item in denied_raw:
+        if isinstance(item, dict):
+            nombre = item.get("display_name") or item.get("action")
+            if nombre is not None and str(nombre).strip():
+                nombres.append(str(nombre).strip())
+            else:
+                nombres.append(json.dumps(item, ensure_ascii=False))
+        elif item is not None and str(item).strip():
+            nombres.append(str(item).strip())
+    return nombres
+
+
+def _inspeccionar_salida_agy(obj: dict | None) -> dict:
+    """Inspecciona `denied_actions` y `response` de la salida JSON de `agy`."""
+    if not isinstance(obj, dict):
+        return {
+            "tiene_denied": False,
+            "denied_raw": None,
+            "tiene_clave_denied": False,
+            "acciones_denegadas": [],
+            "response_texto": "",
+            "response_vacia": True,
+        }
+    tiene_clave_denied = "denied_actions" in obj and obj.get("denied_actions") is not None
+    denied_raw = obj.get("denied_actions")
+    tiene_denied = isinstance(denied_raw, list) and len(denied_raw) > 0
+    acciones = _nombres_acciones_denegadas(denied_raw) if tiene_denied else []
+    resp_raw = obj.get("response")
+    response_vacia = (
+        "response" not in obj
+        or not isinstance(resp_raw, str)
+        or not resp_raw.strip()
+    )
+    response_texto = (
+        resp_raw
+        if isinstance(resp_raw, str)
+        else ("" if resp_raw is None else str(resp_raw))
+    )
+    return {
+        "tiene_denied": tiene_denied,
+        "denied_raw": denied_raw,
+        "tiene_clave_denied": tiene_clave_denied,
+        "acciones_denegadas": acciones,
+        "response_texto": response_texto,
+        "response_vacia": response_vacia,
+    }
+
+
+def construir_cierre_agy(
+    ruta_salida: Path,
+    meta: dict,
+    returncode: int | None = None,
+) -> tuple[dict, dict, Procedencia]:
+    """Construye `(cierre, metricas, procedencia)` para una ejecucion `agy`."""
+    obj = parsear_salida_agy(ruta_salida)
+    metricas = metricas_de_agy(obj)
+    info_salida = _inspeccionar_salida_agy(obj)
+    status = str((obj or {}).get("status") or "").strip().upper()
+    error_txt = str((obj or {}).get("error") or "").strip()
+    if returncode is not None:
+        exito = (returncode == 0) and (status in ("", "SUCCESS")) and not error_txt
+    else:
+        exito = (status == "SUCCESS") and not error_txt
+
+    modelo_bolsa = str(meta.get("model") or "")
+    modelo_resp = (obj or {}).get("model")
+    modelo_real = str(modelo_resp).strip() if isinstance(modelo_resp, str) and modelo_resp.strip() else modelo_bolsa
+    coincide = (not modelo_bolsa) or (modelo_real.casefold() == modelo_bolsa.casefold())
+    veredicto = VEREDICTO_MATCH if coincide else VEREDICTO_MISMATCH
+    proc = Procedencia(
+        rol=meta["agent_id"],
+        modelo_declarado=modelo_bolsa or None,
+        modelo_real=modelo_real,
+        provider_declarado="agy",
+        provider_real="agy",
+        prioridad=meta.get("prioridad"),
+        veredicto=veredicto,
+        ok=coincide,
+        ts=datetime.now(UTC).isoformat(),
+        origen=ORIGEN_FORZADO,
+    )
+    motivo_fallo: str | None = None
+    if veredicto == VEREDICTO_MISMATCH:
+        estado, verificado = "procedencia_rechazada", False
+    elif info_salida["tiene_denied"]:
+        estado, verificado = "fallido", False
+        motivo_fallo = "acciones_denegadas_headless"
+    elif (isinstance(obj, dict) and not error_txt and info_salida["response_vacia"]) or (
+        obj is None and exito
+    ):
+        estado, verificado = "fallido", False
+        motivo_fallo = "respuesta_vacia_agy"
+    elif exito:
+        estado, verificado = "completado", True
+    else:
+        estado, verificado = "fallido", False
+
+    cierre = {
+        "estado": estado,
+        "agent_id": meta["agent_id"],
+        "clave": meta["clave"],
+        "motor": "agy",
+        "bolsa_id": meta.get("bolsa_id") or "agy",
+        "model": modelo_bolsa,
+        "costo_usd": 0.0,
+        "costo_openrouter_usd": 0.0,
+        "modelo_declarado": proc.modelo_declarado,
+        "modelo_cline": proc.modelo_real or None,
+        "provider_cline": proc.provider_real,
+        "procedencia": proc.veredicto,
+        "origen_procedencia": "agy_bolsa",
+        "verificado": verificado,
+        "response": info_salida["response_texto"],
+        **metricas,
+    }
+    if info_salida["tiene_clave_denied"]:
+        cierre["denied_actions"] = info_salida["denied_raw"]
+    if motivo_fallo is not None:
+        cierre["motivo_fallo"] = motivo_fallo
+    if info_salida["acciones_denegadas"]:
+        cierre["acciones_denegadas"] = info_salida["acciones_denegadas"]
+    if meta.get("fallback_desde"):
+        cierre["fallback_desde"] = meta["fallback_desde"]
+    if error_txt:
+        cierre["error"] = error_txt
+    if meta.get("flujo") is not None:
+        cierre["flujo"] = meta["flujo"]
+    if meta.get("tope_usd") is not None:
+        cierre["tope_usd"] = meta["tope_usd"]
+    return cierre, metricas, proc
+
+
+def trazabilidad_cierre_cline(meta: dict, metricas: dict) -> dict:
+    """Campos de trazabilidad para cierres de cline-cli / OpenRouter."""
+    costo = metricas.get("totalCost")
+    datos = {
+        "motor": "openrouter",
+        "bolsa_id": meta.get("bolsa_id") or "openrouter",
+        "costo_openrouter_usd": (
+            float(costo) if isinstance(costo, (int, float)) and not isinstance(costo, bool) else None
+        ),
+    }
+    if meta.get("fallback_desde"):
+        datos["fallback_desde"] = meta["fallback_desde"]
+    return datos
+
+
+def ejecutar_cierre_agy(
+    ruta_salida: Path,
+    meta: dict,
+    ruta_cierre: Path,
+    *,
+    returncode: int | None = None,
+    registrar_fn,
+    anotar_fn,
+    finops_fn,
+    archivar_fn,
+    liberar_lock_fn,
+) -> dict:
+    """Cierra un despacho `agy`: valida contra su modelo de bolsa y anota en ledger."""
+    cierre, metricas, proc = construir_cierre_agy(ruta_salida, meta, returncode=returncode)
+    registrar_fn(proc)
+    if cierre["estado"] in ("completado", "procedencia_rechazada") or (
+        cierre["estado"] == "fallido"
+        and cierre.get("motivo_fallo") in _MOTIVOS_FALLO_HEADLESS_AGY
+    ):
+        anotar_fn(
+            meta["clave"],
+            Path(meta["panel"]),
+            estado=cierre["estado"],
+            extra={**cierre, "verificado": cierre["verificado"]},
+        )
+    finops_fn(cierre, metricas)
+    ruta_cierre.write_text(json.dumps(cierre, ensure_ascii=False, indent=2), encoding="utf-8")
+    archivar_fn(cierre, ruta_salida)
+    liberar_lock_fn(clave=meta.get("clave"), pid=meta.get("pid"))
+    return cierre
+
+
+def preparar_ejecucion(
+    agent_id: str,
+    task: str,
+    seleccion: dict,
+    *,
+    timeout: int,
+    json_output: bool,
+    yolo: bool,
+    profundidad: int,
+    proposito: str,
+    construir_cline_fn,
+    aplicar_proposito_fn,
+    entorno_proposito_fn,
+    sin_llave_fn,
+    proposito_diario: str = "diario",
+    dry_run: bool = False,
+) -> tuple[list[str], dict[str, str], dict[str, str] | None]:
+    """Construye comando y entorno del hijo segun el motor resuelto (`agy` o `cline`)."""
+    base_env = entorno_hijo(profundidad)
+    if seleccion.get("motor") == "agy":
+        cmd = roles_repo.construir_comando_agy(
+            agent_id,
+            task,
+            seleccion["model"],
+            timeout=timeout,
+            modo_permisos=seleccion.get("modo_permisos") or "auto",
+            json_output=json_output,
+        )
+        if dry_run:
+            return cmd, base_env, None
+        env = entorno_sin_openrouter(base_env)
+        return cmd, env, sin_llave_fn(env)
+
+    cmd, _provider, model_ssot, _prio = construir_cline_fn(
+        agent_id, task, timeout, json_output, yolo
+    )
+    if seleccion.get("model") and seleccion["model"] != model_ssot and "--model" in cmd:
+        idx = cmd.index("--model")
+        if idx + 1 < len(cmd):
+            cmd[idx + 1] = seleccion["model"]
+    cmd = aplicar_proposito_fn(cmd, proposito)
+    if dry_run:
+        return cmd, base_env, None
+    env = entorno_proposito_fn(base_env, proposito)
+    env_vigilante = sin_llave_fn(env) if proposito != proposito_diario else None
+    return cmd, env, env_vigilante
+
+
+def resultado_dry_run(
+    seleccion: dict,
+    cmd: list[str],
+    *,
+    profundidad: int,
+    tope_efectivo: float,
+    flujo: str | None,
+    limite_iter: int | None,
+    tope_flujo: float,
+    proposito: str,
+    limite_min: float | None = None,
+) -> dict:
+    """Construye la respuesta de `dry_run=True` conservando todos los campos existentes."""
+    res = {
+        "agent_id": seleccion["agent_id"],
+        "provider": seleccion["provider"],
+        "model": seleccion["model"],
+        "prioridad": seleccion["prioridad"],
+        "motor": "openrouter" if seleccion["motor"] == "cline" else seleccion["motor"],
+        "bolsa_id": seleccion["bolsa_id"],
+        "modo_permisos": seleccion.get("modo_permisos"),
+        "motivo_seleccion": seleccion.get("motivo_seleccion"),
+        "bolsas_descartadas": seleccion.get("bolsas_descartadas", []),
+        "candidatas_restantes": seleccion.get("candidatas_restantes", []),
+        "profundidad": profundidad,
+        "dry_run": True,
+        "tope_usd": tope_efectivo,
+        "flujo": flujo,
+        "max_iteraciones": limite_iter,
+        "max_minutos": limite_min,
+        "tope_flujo_usd": tope_flujo,
+        "proposito": proposito,
+        "comando": cmd,
+    }
+    return res
+
+
+def _anomalia_headless_agy(obj: dict | None, cierre_res: dict | None) -> str | None:
+    """Detecta fallos de entorno headless `agy` (no son cuota) para decidir fallback."""
+    if isinstance(obj, dict):
+        info = _inspeccionar_salida_agy(obj)
+        if info["tiene_denied"]:
+            return "acciones_denegadas_headless"
+        status = str(obj.get("status") or "").strip().upper()
+        error_txt = str(obj.get("error") or "").strip()
+        if status == "SUCCESS" and info["response_vacia"] and not error_txt:
+            return "respuesta_vacia_agy"
+    if isinstance(cierre_res, dict):
+        motivo = cierre_res.get("motivo_fallo")
+        if motivo in _MOTIVOS_FALLO_HEADLESS_AGY:
+            return str(motivo)
+    return None
+
+
+# --- Compuerta de validacion tras CADA nivel de la cascada (27-dic-2026) ---
+#
+# `pasos_cascada` declara `[bolsa, "validacion_anterior", bolsa, ...]`: despues de ejecutar cada
+# bolsa se valida su resultado (rc, errores de motor/permisos/auth/cuota y salida sustantiva).
+# Si valida, la cascada se detiene; si no, se registra el motivo exacto y se cae al siguiente nivel.
+# El ultimo nivel (openrouter) tambien se valida: nunca se acepta a ciegas un resultado vacio.
+
+PASO_VALIDACION = "validacion_anterior"
+CODIGO_ERROR_CASCADA = "CASCADA_SIN_RESULTADO_VALIDO"
+_MAX_MOTIVO_VALIDACION = 300
+_MAX_TEXTO_STUB = 200
+_MAX_LECTURA_VALIDACION = 2_000_000
+
+# Errores de motor que invalidan un rc=0 (en stderr o como respuesta corta): auth, cuota, rate-limit.
+_PATRON_ERROR_MOTOR = re.compile(
+    r"quota|resource_exhausted|exhausted|rate.?limit|(?:^|\D)429(?:\D|$)|limit reached|"
+    r"not logged in|unauthenticated|unauthori[sz]ed|auth.*required|session.*expired|"
+    r"invalid api key|(?:^|\D)401(?:\D|$)",
+    re.IGNORECASE,
+)
+_TOKENS_HEADLESS = ("acciones_denegadas_headless", "denied_actions")
+# Respuesta que es SOLO un marcador vacio o de error (no sustantiva).
+_PATRON_STUB_EXACTO = re.compile(
+    r"^[\W_]*(?:null|none|nil|undefined|n/?a|errors?|failed|failure|fallo|fallido|"
+    r"sin respuesta|no response|empty|vac[i\u00ed][oa])[\W_]*$",
+    re.IGNORECASE,
+)
+_PATRON_STUB_PREFIJO = re.compile(
+    r"^[\W_]*(?:error|fatal|exception|traceback|failed|fallo|fallido)\b", re.IGNORECASE
+)
+
+
+def secuencia_cascada_validada(cfg: dict | None = None) -> list[str]:
+    """Secuencia `[bolsa, "validacion_anterior", ...]` garantizando validacion tras cada bolsa.
+
+    Lee `pasos_cascada`; si falta (o sus bolsas no coinciden con `orden_cascada`, que es el orden
+    efectivo del resolvedor) la deriva de `orden_cascada`. Normaliza validaciones faltantes o
+    duplicadas para que despues de CADA bolsa haya exactamente un paso de validacion.
+    """
+    datos = cargar_config() if cfg is None else cfg
+    orden = [str(b) for b in datos.get("orden_cascada") or []]
+    pasos = datos.get("pasos_cascada")
+    bolsas = orden
+    if isinstance(pasos, list) and pasos:
+        declaradas = [str(p) for p in pasos if str(p) != PASO_VALIDACION]
+        if not orden or declaradas == orden:
+            bolsas = declaradas
+        else:
+            logger.warning(
+                f"pasos_cascada {declaradas} no coincide con orden_cascada {orden}: se usa orden_cascada"
+            )
+    secuencia: list[str] = []
+    for bolsa in bolsas:
+        secuencia.extend([bolsa, PASO_VALIDACION])
+    return secuencia
+
+
+def _textos_say_cline(stdout: str) -> str | None:
+    """Ultimo texto `say` (text/completion_result) del JSONL de cline-cli."""
+    ultimo: str | None = None
+    for linea in stdout.splitlines():
+        limpia = linea.strip()
+        if not limpia.startswith("{"):
+            continue
+        try:
+            obj = json.loads(limpia)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(obj, dict)
+            and obj.get("type") == "say"
+            and obj.get("say") in ("text", "completion_result")
+            and isinstance(obj.get("text"), str)
+            and obj["text"].strip()
+        ):
+            ultimo = obj["text"].strip()
+    return ultimo
+
+
+def extraer_texto_salida(stdout: str | None) -> str | None:
+    """Texto util del hijo: `response` de agy, JSONL de agy/cline (`run_result`, `done`,
+    `accumulated`, `say`) o texto plano. None si no hay texto."""
+    texto = str(stdout or "")
+    if not texto.strip():
+        return None
+    obj = parsear_salida_agy(texto)
+    if isinstance(obj, dict) and "response" in obj:
+        resp = obj.get("response")
+        return resp.strip() if isinstance(resp, str) and resp.strip() else None
+    from src.core.mcp_despacho import _extraer_texto_stdout
+
+    return _extraer_texto_stdout(texto) or _textos_say_cline(texto)
+
+
+def _lineas_json(stdout: str) -> Iterable[dict]:
+    for linea in stdout.splitlines():
+        limpia = linea.strip()
+        if not limpia.startswith("{"):
+            continue
+        try:
+            obj = json.loads(limpia)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            yield obj
+
+
+def _detectar_error_motor(stdout: str, stderr: str, texto: str | None) -> str | None:
+    """Motivo de error de motor/permisos/auth/cuota o None. Solo mira campos ESTRUCTURADOS de
+    stdout (una respuesta legitima puede hablar de cuotas o de `denied_actions`)."""
+    obj = parsear_salida_agy(stdout) if stdout.strip() else None
+    if isinstance(obj, dict):
+        info = _inspeccionar_salida_agy(obj)
+        if info["tiene_denied"]:
+            nombres = ", ".join(info["acciones_denegadas"])[:150]
+            return f"acciones_denegadas_headless (denied_actions: {nombres})"
+        status = str(obj.get("status") or "").strip().upper()
+        if status not in ("", "SUCCESS"):
+            return f"status_motor={status}"
+        error_txt = str(obj.get("error") or "").strip()
+        if error_txt:
+            return f"error_motor: {error_txt[:200]}"
+    for linea_obj in _lineas_json(stdout):
+        denied = linea_obj.get("denied_actions")
+        if isinstance(denied, list) and denied:
+            return "acciones_denegadas_headless (denied_actions en stdout)"
+        if linea_obj.get("type") == "run_result" and str(linea_obj.get("finishReason") or "").lower() == "error":
+            return "error_motor: run_result con finishReason=error"
+    for token in _TOKENS_HEADLESS:
+        if token in stderr:
+            return f"acciones_denegadas_headless ({token} en stderr)"
+    for linea in stderr.splitlines():
+        if _PATRON_ERROR_MOTOR.search(linea):
+            return f"error_motor_stderr: {linea.strip()[:200]}"
+    if texto and len(texto) <= _MAX_TEXTO_STUB and _PATRON_ERROR_MOTOR.search(texto):
+        return f"respuesta_es_error_de_motor: {texto[:120]}"
+    return None
+
+
+def _motivo_salida_no_sustantiva(texto: str | None) -> str | None:
+    if not texto or not texto.strip():
+        return "salida_vacia"
+    limpio = texto.strip()
+    if not any(ch.isalnum() for ch in limpio):
+        return f"salida_sin_contenido: {limpio[:60]!r}"
+    if _PATRON_STUB_EXACTO.match(limpio) or (
+        len(limpio) <= _MAX_TEXTO_STUB and _PATRON_STUB_PREFIJO.match(limpio)
+    ):
+        return f"salida_stub_de_error: {limpio[:120]!r}"
+    return None
+
+
+def validar_resultado_bolsa(
+    bolsa: str,
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    respuesta_texto: str | None = None,
+) -> dict:
+    """Compuerta determinista tras CADA nivel de la cascada (sin red ni efectos).
+
+    Exige rc == 0, ningun error de permisos/headless (`acciones_denegadas_headless`,
+    `denied_actions`) ni de auth/cuota/rate-limit, y una salida sustantiva no vacia (usa
+    `respuesta_texto` si se pasa; si no, extrae el texto util de `stdout`).
+    """
+    out = str(stdout or "")
+    err = str(stderr or "")
+    motivos: list[str] = []
+
+    exit_ok = isinstance(returncode, int) and not isinstance(returncode, bool) and returncode == 0
+    if not exit_ok:
+        motivos.append(f"returncode={returncode!r} (se esperaba 0)")
+
+    if isinstance(respuesta_texto, str) and respuesta_texto.strip():
+        texto: str | None = respuesta_texto.strip()
+    else:
+        texto = extraer_texto_salida(out)
+
+    error_motor = _detectar_error_motor(out, err, texto)
+    if error_motor is not None:
+        motivos.append(error_motor)
+
+    motivo_salida = _motivo_salida_no_sustantiva(texto)
+    if motivo_salida is not None:
+        motivos.append(motivo_salida)
+
+    checks = {
+        "exit_ok": exit_ok,
+        "sin_error_motor": error_motor is None,
+        "salida_no_vacia": motivo_salida is None,
+    }
+    ok = all(checks.values())
+    motivo = "ok" if ok else "; ".join(motivos)[:_MAX_MOTIVO_VALIDACION]
+    return {"ok": ok, "bolsa": bolsa, "motivo": motivo, "checks": checks}
+
+
+def _entradas_validacion(resultado: dict) -> tuple[str, str | None]:
+    """`(stdout, respuesta)` a validar: `stdout` del resultado (o la evidencia `salida`) y la
+    `response` del cierre si existe. Una procedencia rechazada no aporta salida."""
+    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else {}
+    rechazada = "procedencia_rechazada" in (resultado.get("estado"), cierre_res.get("estado"))
+    if rechazada:
+        return "", None
+    stdout = str(resultado.get("stdout") or "")
+    if not stdout.strip() and resultado.get("salida"):
+        try:
+            stdout = Path(resultado["salida"]).read_text(encoding="utf-8", errors="replace")[
+                -_MAX_LECTURA_VALIDACION:
+            ]
+        except OSError:
+            stdout = ""
+    resp = cierre_res.get("response")
+    return stdout, (resp if isinstance(resp, str) and resp.strip() else None)
+
+
+def _escribir_evidencia_validacion(resultado: dict, traza: list[dict]) -> None:
+    """Deja la traza en `logs/deleg_<tag>.validacion.json` junto a la evidencia del despacho."""
+    salida = resultado.get("salida")
+    if not salida:
+        return
+    from src.core.eventos import _ruta_hermana
+
+    ruta = _ruta_hermana(salida, "validacion")
+    if ruta is None:
+        return
+    try:
+        ruta.write_text(
+            json.dumps({"traza_validacion_cascada": traza}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        logger.warning(f"No se pudo escribir la evidencia de validacion en {ruta}: {exc}")
+
+
+def _validar_paso_cascada(seleccion: dict, resultado: dict, estado_fb: dict) -> dict | None:
+    """Ejecuta la compuerta tras un nivel; None si esta desactivada o el hijo sigue en curso."""
+    if not seleccion.get("validar_cada_paso") or seleccion.get("politica") != POLITICA_CASCADA:
+        return None
+    if resultado.get("detached") and resultado.get("returncode") is None:
+        return None  # hijo aun corriendo (`--detach`): no hay resultado que validar todavia
+    stdout, respuesta = _entradas_validacion(resultado)
+    validacion = validar_resultado_bolsa(
+        str(seleccion.get("bolsa_id") or ""),
+        resultado.get("returncode"),
+        stdout,
+        str(resultado.get("stderr") or ""),
+        respuesta,
+    )
+    traza = estado_fb.setdefault("traza_validacion_cascada", [])
+    traza.append({**validacion, "nivel": len(traza) + 1, "model": seleccion.get("model")})
+    if validacion["ok"]:
+        logger.info(f"Validacion cascada OK: bolsa={validacion['bolsa']} (nivel {len(traza)})")
+    else:
+        logger.warning(
+            f"Validacion cascada FALLIDA: bolsa={validacion['bolsa']} (nivel {len(traza)}) "
+            f"motivo={validacion['motivo']}"
+        )
+    _escribir_evidencia_validacion(resultado, traza)
+    return validacion
+
+
+def _motivo_corte_cascada(resultado: dict, validacion: dict) -> str | None:
+    """Fallos que NO deben reintentarse en otra bolsa aunque la validacion falle.
+
+    Frenos FinOps/tiempo (timeout, tope, iteraciones, tiempo), procedencia rechazada, barrera de
+    seguridad y errores de TAREA (rc != 0 con stderr propio y sin firma de motor): reintentar
+    repetiria efectos y gasto. Se registran en la traza y la cascada se detiene.
+    """
+    for campo, motivo in (
+        ("timeout", "timeout"),
+        ("detenido_por_tope", "detenido_por_tope"),
+        ("detenido_por_iteraciones", "detenido_por_iteraciones"),
+        ("detenido_por_tiempo", "detenido_por_tiempo"),
+    ):
+        if resultado.get(campo):
+            return motivo
+    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else {}
+    for estado in (resultado.get("estado"), cierre_res.get("estado")):
+        if estado in ("procedencia_rechazada", "detenido_por_barrera"):
+            return str(estado)
+    rc = resultado.get("returncode")
+    stderr = str(resultado.get("stderr") or "").strip()
+    if (
+        rc not in (None, 0)
+        and stderr
+        and validacion["checks"]["sin_error_motor"]
+        and not es_error_fallback_agy(rc, stderr, "")[0]
+    ):
+        return "error_de_tarea"
+    return None
+
+
+def _adjuntar_validacion_cascada(resultado: dict, estado_fb: dict) -> dict:
+    """Adjunta la traza y, si el ultimo nivel no valido, el error estructurado de la cascada."""
+    traza = estado_fb.get("traza_validacion_cascada") or []
+    if not traza:
+        return resultado
+    resultado["traza_validacion_cascada"] = [dict(v) for v in traza]
+    if traza[-1].get("ok"):
+        return resultado
+    fallos = [{"bolsa": v.get("bolsa"), "motivo": v.get("motivo")} for v in traza if not v.get("ok")]
+    motivo = "cascada_sin_resultado_valido: " + " | ".join(f"{f['bolsa']}: {f['motivo']}" for f in fallos)
+    error = {
+        "codigo": CODIGO_ERROR_CASCADA,
+        "motivo": motivo,
+        "fallos": fallos,
+        "niveles_intentados": [v.get("bolsa") for v in traza],
+    }
+    if estado_fb.get("corte_cascada"):
+        error["cascada_detenida_por"] = estado_fb["corte_cascada"]
+    resultado["error_cascada"] = error
+    resultado["completado"] = False  # nunca se acepta a ciegas un resultado que no valido
+    resultado.setdefault("estado", "fallido")
+    resultado.setdefault("motivo", motivo)
+    return resultado
+
+
+def evaluar_fallback_tras_ejecucion(
+    seleccion: dict,
+    resultado: dict,
+    *,
+    bolsas_saltadas: list[str],
+    motivos_saltos: list[str],
+    politica: str,
+    ruta_breaker: Path | str | None = None,
+    cuotas: dict | None = None,
+    config: dict | None = None,
+) -> tuple[bool, list[str], list[str]]:
+    """Evalua si un fallo de `agy` dispara salto a la siguiente bolsa (con breaker solo en cuota/auth/bin)."""
+    if seleccion.get("motor") != "agy":
+        return False, bolsas_saltadas, motivos_saltos
+    if (
+        resultado.get("timeout")
+        or resultado.get("detenido_por_tope")
+        or resultado.get("detenido_por_iteraciones")
+        or resultado.get("detenido_por_tiempo")
+    ):
+        return False, bolsas_saltadas, motivos_saltos
+    if resultado.get("detached") and resultado.get("returncode") is None and not resultado.get("completado"):
+        # Hijo REALMENTE en curso (el `--detach` lo dejo corriendo): saltar de bolsa lanzaria un
+        # segundo cline-cli en el mismo workspace. La carrera "cerro justo despues de la ventana"
+        # ya no llega aqui sin `returncode`: `runner` la resuelve con `_esperar_cierre_en_gracia`.
+        return False, bolsas_saltadas, motivos_saltos
+    if seleccion.get("bolsa_id") in bolsas_saltadas:
+        return False, bolsas_saltadas, motivos_saltos
+    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else None
+    if cierre_res is not None and cierre_res.get("estado") == "procedencia_rechazada":
+        return False, bolsas_saltadas, motivos_saltos
+
+    rc = resultado.get("returncode")
+    stderr = str(resultado.get("stderr") or "")
+    obj = parsear_salida_agy(str(resultado.get("stdout") or ""))
+    status = str((obj or {}).get("status") or "").strip().upper()
+    error_txt = str((obj or {}).get("error") or "").strip()
+    nuevas_saltadas = [*bolsas_saltadas, seleccion["bolsa_id"]]
+    candidatas_validas = [
+        b for b in (seleccion.get("candidatas_restantes") or []) if b not in nuevas_saltadas
+    ]
+
+    fallo_motor = (rc is not None and rc != 0) or (status not in ("", "SUCCESS")) or bool(error_txt)
+    es_fb, motivo_fb = es_error_fallback_agy(rc, stderr, error_txt) if fallo_motor else (False, "")
+    if es_fb:
+        cfg = cargar_config() if config is None else config
+        cooldown = int(cfg.get("cooldown_sin_reset_min", COOLDOWN_DEFAULT_MIN))
+        reset_ts = reset_time_para_fallback(seleccion["bolsa_id"], f"{stderr} {error_txt}", cuotas=cuotas, config=cfg)
+        bloquear_bolsa(
+            seleccion["bolsa_id"],
+            motivo_fb,
+            hasta_utc=reset_ts,
+            cooldown_min=cooldown,
+            ruta=ruta_breaker,
+        )
+        if politica != POLITICA_CASCADA or not candidatas_validas:
+            return False, bolsas_saltadas, motivos_saltos
+        return True, nuevas_saltadas, [*motivos_saltos, motivo_fb]
+
+    anomalia = _anomalia_headless_agy(obj, cierre_res)
+    if anomalia is None:
+        return False, bolsas_saltadas, motivos_saltos
+    if politica != POLITICA_CASCADA or not candidatas_validas:
+        return False, bolsas_saltadas, motivos_saltos
+    return True, nuevas_saltadas, [*motivos_saltos, f"fallback_agy:{anomalia}"]
+
+
+def enriquecer_resultado_bolsa(
+    resultado: dict,
+    seleccion: dict,
+    bolsas_saltadas: list[str],
+    motivos_saltos: list[str],
+) -> dict:
+    """Agrega trazabilidad de motor, bolsa, costo OpenRouter y fallback al dict de salida."""
+    motor_pub = "openrouter" if seleccion.get("motor") == "cline" else seleccion.get("motor")
+    resultado["motor"] = motor_pub
+    resultado["bolsa_id"] = seleccion.get("bolsa_id")
+    if motor_pub == "agy":
+        resultado["costo_usd"] = 0.0
+        resultado["costo_openrouter_usd"] = 0.0
+    else:
+        costo_or = resultado.get("costo_usd")
+        if costo_or is None and isinstance(resultado.get("cierre"), dict):
+            costo_or = resultado["cierre"].get("totalCost")
+        resultado["costo_openrouter_usd"] = costo_or
+    if bolsas_saltadas:
+        resultado["fallback_desde"] = " -> ".join(bolsas_saltadas)
+        resultado["fallback_motivo"] = "; ".join(motivos_saltos)
+    return resultado
+
+
+def iniciar_estado_fallback(bolsa: str | None, modelo: str | None) -> dict:
+    """Inicializa el estado mutable del bucle de fallback multi-bolsa para `lanzar_agente_rol`."""
+    return {
+        "bolsa_actual": bolsa,
+        "modelo_actual": modelo,
+        "bolsas_saltadas": [],
+        "motivos_saltos": [],
+        "bolsas_saltadas_prev": [],
+        "motivos_saltos_prev": [],
+        "bolsas_intentadas": set(),
+        "ultimo_resultado": None,
+        "ultima_seleccion": None,
+        "traza_validacion_cascada": [],
+        "corte_cascada": None,
+    }
+
+
+def resolver_siguiente_bolsa(
+    agent_id: str,
+    estado_fb: dict,
+    *,
+    politica: str | None,
+    dry_run: bool,
+) -> tuple[dict | None, dict | None]:
+    """Resuelve la bolsa siguiente y corta si no hay candidatas tras un salto o si se repite bolsa."""
+    kwargs_resolver: dict = {
+        "bolsa_override": estado_fb["bolsa_actual"],
+        "modelo_override": estado_fb["modelo_actual"],
+        "politica_override": politica,
+        "persistir_breaker": not dry_run,
+    }
+    if estado_fb["bolsas_saltadas"]:
+        kwargs_resolver["bolsas_excluidas"] = estado_fb["bolsas_saltadas"]
+    try:
+        seleccion = resolver_motor_rol(agent_id, **kwargs_resolver)
+    except BolsaNoDisponibleError:
+        if estado_fb["ultimo_resultado"] is not None and estado_fb["ultima_seleccion"] is not None:
+            final = enriquecer_resultado_bolsa(
+                estado_fb["ultimo_resultado"],
+                estado_fb["ultima_seleccion"],
+                estado_fb["bolsas_saltadas_prev"],
+                estado_fb["motivos_saltos_prev"],
+            )
+            return None, _adjuntar_validacion_cascada(final, estado_fb)
+        raise
+    if (
+        seleccion["bolsa_id"] in estado_fb["bolsas_intentadas"]
+        and estado_fb["ultimo_resultado"] is not None
+        and estado_fb["ultima_seleccion"] is not None
+    ):
+        final = enriquecer_resultado_bolsa(
+            estado_fb["ultimo_resultado"],
+            estado_fb["ultima_seleccion"],
+            estado_fb["bolsas_saltadas_prev"],
+            estado_fb["motivos_saltos_prev"],
+        )
+        return None, _adjuntar_validacion_cascada(final, estado_fb)
+    estado_fb["bolsas_intentadas"].add(seleccion["bolsa_id"])
+    return seleccion, None
+
+
+def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict) -> dict | None:
+    """Evalua fallback tras ejecutar; devuelve None para reintentar o el resultado enriquecido final."""
+    saltadas_prev = list(estado_fb["bolsas_saltadas"])
+    motivos_prev = list(estado_fb["motivos_saltos"])
+    estado_fb["bolsas_saltadas_prev"] = saltadas_prev
+    estado_fb["motivos_saltos_prev"] = motivos_prev
+    estado_fb["ultimo_resultado"] = resultado
+    estado_fb["ultima_seleccion"] = seleccion
+    debe_saltar, saltadas, motivos = evaluar_fallback_tras_ejecucion(
+        seleccion,
+        resultado,
+        bolsas_saltadas=saltadas_prev,
+        motivos_saltos=motivos_prev,
+        politica=seleccion["politica"],
+    )
+    estado_fb["bolsas_saltadas"] = saltadas
+    estado_fb["motivos_saltos"] = motivos
+
+    # Compuerta tras CADA nivel (`validar_cada_paso`): valida => detiene la cascada; no valida =>
+    # registra el motivo y cae al siguiente nivel (salvo frenos/errores de tarea, ver corte).
+    validacion = _validar_paso_cascada(seleccion, resultado, estado_fb)
+    if validacion is not None and validacion["ok"]:
+        debe_saltar = False
+        estado_fb["bolsas_saltadas"] = saltadas_prev
+        estado_fb["motivos_saltos"] = motivos_prev
+    elif validacion is not None and not debe_saltar:
+        corte = _motivo_corte_cascada(resultado, validacion)
+        if corte is None and seleccion.get("politica") == POLITICA_CASCADA:
+            debe_saltar = True
+            saltadas = [*saltadas_prev, seleccion["bolsa_id"]]
+            motivos = [*motivos_prev, f"validacion:{validacion['motivo']}"[:_MAX_MOTIVO_VALIDACION]]
+            estado_fb["bolsas_saltadas"] = saltadas
+            estado_fb["motivos_saltos"] = motivos
+        elif corte is not None:
+            estado_fb["corte_cascada"] = corte
+
+    if debe_saltar:
+        candidatas_sig = [
+            b
+            for b in (seleccion.get("candidatas_restantes") or [])
+            if b not in saltadas and b not in estado_fb["bolsas_intentadas"]
+        ]
+        if candidatas_sig:
+            estado_fb["bolsa_actual"] = candidatas_sig[0]
+            estado_fb["modelo_actual"] = None
+            return None
+        estado_fb["bolsas_saltadas"] = saltadas_prev
+        estado_fb["motivos_saltos"] = motivos_prev
+    final = enriquecer_resultado_bolsa(
+        resultado, seleccion, estado_fb["bolsas_saltadas"], estado_fb["motivos_saltos"]
+    )
+    return _adjuntar_validacion_cascada(final, estado_fb)
+
+
+def cerrar_y_armar_resultado_sync(
+    out_path: Path,
+    err_path: Path,
+    *,
+    pid: int | None,
+    rc: int,
+    vencido: bool,
+    agent_id: str,
+    provider: str,
+    model: str,
+    clave: str | None,
+    panel: Path | None,
+    tope_efectivo: float,
+    flujo: str | None,
+    limite_iter: int | None,
+    tope_flujo: float,
+    proposito: str,
+    motor: str,
+    bolsa_id: str,
+    fallback_desde: str | None,
+    leer_fn,
+    escribir_meta_fn,
+    cerrar_fn,
+    limite_min: float | None = None,
+) -> dict:
+    """Cierra una corrida sincrona (frenos, meta, cierre) y arma el dict de resultado."""
+    stdout = leer_fn(out_path)
+    stderr = leer_fn(err_path)
+    costo = 0.0 if motor == "agy" else presupuesto.costo_acumulado(out_path)
+    detenido = presupuesto.ruta_marcador(out_path).exists()
+    detenido_iter = presupuesto.ruta_marcador_iteraciones(out_path).exists()
+    detenido_tiempo = presupuesto.ruta_marcador_tiempo(out_path).exists()
+    extra = {"agent_id": agent_id, "totalCost": costo, "tope_usd": tope_efectivo}
+    if flujo:
+        extra["flujo"] = flujo
+    cierre = None
+    if vencido:
+        if detenido:
+            motivo = "tope"
+        elif detenido_iter:
+            motivo = "iteraciones"
+        elif detenido_tiempo:
+            motivo = "tiempo"
+        else:
+            motivo = "timeout"
+        logger.error(f"Despacho '{agent_id}' detenido por {motivo} (sincrono): arbol terminado, rc={rc}, costo US$ {costo:.6f}")
+    if detenido:
+        logger.error(f"Despacho '{agent_id}' DETENIDO por tope (sincrono): US$ {costo:.6f}")
+        if clave is not None:
+            anotar_despacho(clave, panel, estado="detenido_por_tope", extra=extra)
+    elif detenido_iter:
+        logger.error(f"Despacho '{agent_id}' DETENIDO por iteraciones (sincrono): {presupuesto.iteraciones_acumuladas(out_path)} (maximo {limite_iter})")
+        if clave is not None:
+            anotar_despacho(clave, panel, estado="detenido_por_iteraciones", extra=extra)
+    elif detenido_tiempo:
+        logger.error(f"Despacho '{agent_id}' DETENIDO por tiempo (sincrono): {presupuesto.minutos_desde_meta(out_path)} min (maximo {limite_min})")
+        if clave is not None:
+            anotar_despacho(clave, panel, estado="detenido_por_tiempo", extra=extra)
+    elif not vencido:
+        if rc != 0:
+            logger.error(f"Fallo al generar '{agent_id}' | rc={rc} | stderr={stderr[:500]}")
+        if clave is not None:
+            escribir_meta_fn(
+                out_path, agent_id=agent_id, provider=provider, model=model, clave=clave,
+                panel=panel, pid=pid, tope_usd=tope_efectivo, flujo=flujo,
+                max_iteraciones=limite_iter, motor=motor, bolsa_id=bolsa_id,
+                fallback_desde=fallback_desde, max_minutos=limite_min,
+            )
+            cierre = cerrar_fn(out_path, returncode=rc, gracia=0.0)
+
+    estado_cierre = cierre.get("estado") if cierre is not None else None
+    rechazada = estado_cierre == "procedencia_rechazada"
+    completado = (
+        not detenido and not detenido_iter and not detenido_tiempo and not vencido and rc == 0
+        and (cierre is None or cierre["estado"] in ESTADOS_COMPLETADOS)
+    )
+    resultado = {
+        "agent_id": agent_id,
+        "provider": provider,
+        "model": model,
+        "returncode": rc,
+        "completado": completado,
+        "detenido_por_tope": detenido,
+        "detenido_por_iteraciones": detenido_iter,
+        "detenido_por_tiempo": detenido_tiempo,
+        "costo_usd": costo,
+        "tope_usd": tope_efectivo,
+        "flujo": flujo,
+        "max_iteraciones": limite_iter,
+        "max_minutos": limite_min,
+        "tope_flujo_usd": tope_flujo,
+        "proposito": proposito,
+        "stdout": "" if rechazada else stdout,
+        "stderr": stderr,
+    }
+    if cierre is not None:
+        resultado["cierre"] = cierre
+    if detenido:
+        resultado["estado"] = "detenido_por_tope"
+    elif detenido_iter:
+        resultado["estado"] = "detenido_por_iteraciones"
+    elif detenido_tiempo:
+        resultado["estado"] = "detenido_por_tiempo"
+    elif vencido:
+        resultado["timeout"] = True
+        resultado["estado"] = "detenido_por_timeout"
+    elif estado_cierre in ("procedencia_rechazada", "detenido_por_barrera", "fallido"):
+        resultado["estado"] = estado_cierre
+    return resultado
+
+
+def reset_time_para_fallback(
+    bolsa_id: str,
+    motivo: str,
+    *,
+    cuotas: dict | None = None,
+    config: dict | None = None,
+) -> str | None:
+    """Devuelve `reset_time` si el fallo es de cuota/rate-limit y la bolsa lo informa."""
+    if _PATRON_AUTH_O_BINARIO.search(motivo or ""):
+        return None
+    if not cuotas:
+        return None
+    info = (cuotas.get("buckets_por_bolsa") or {}).get(bolsa_id) or {}
+    if info.get("reset_time_bloqueo"):
+        return info["reset_time_bloqueo"]
+    resets = [b.get("reset_time") for b in info.get("buckets") or [] if b.get("reset_time")]
+    if not resets:
+        return None
+    return min(resets, key=lambda r: parsear_iso_utc(r) or datetime.max.replace(tzinfo=UTC))
+
+
+# --- Estado legible para CLI (--estado / --simular) ---
+
+
+def obtener_estado_sistema(
+    *,
+    config: dict | None = None,
+    cuotas: dict | None = None,
+    estado_breaker: dict[str, dict] | None = None,
+    ahora_utc: datetime | None = None,
+    ruta_config_path: Path | str | None = None,
+    ruta_breaker_path: Path | str | None = None,
+    agy_bin: str | None = None,
+    ejecutar_cuotas=None,
+) -> dict:
+    """Construye el reporte de estado en vivo de todas las bolsas (100% solo lectura)."""
+    cfg = cargar_config(ruta_config_path) if config is None else config
+    breaker = cargar_estado_breaker(ruta_breaker_path) if estado_breaker is None else estado_breaker
+    ahora = _ahora_utc(ahora_utc)
+    tiene_agy = any(
+        isinstance(b, dict) and b.get("motor") == "agy"
+        for b in (cfg.get("bolsas") or {}).values()
+    )
+    cuotas_res = (
+        cuotas
+        if cuotas is not None
+        else (leer_cuotas_agy(cfg, agy_bin=agy_bin, ejecutar=ejecutar_cuotas) if tiene_agy else {"ok": True, "error": None, "buckets_por_bolsa": {}})
+    )
+
+    detalle_bolsas = {}
+    for bolsa_id, bcfg in (cfg.get("bolsas") or {}).items():
+        if not isinstance(bcfg, dict):
+            continue
+        bloqueada, info_b = esta_bloqueada(bolsa_id, breaker, ahora)
+        cuota_b = (cuotas_res.get("buckets_por_bolsa") or {}).get(bolsa_id)
+        buckets_fmt = []
+        for b in (cuota_b or {}).get("buckets") or []:
+            buckets_fmt.append(
+                {
+                    **b,
+                    "reset_time_lima": formatear_hora_lima(b.get("reset_time")),
+                }
+            )
+        detalle_bolsas[bolsa_id] = {
+            "motor": bcfg.get("motor"),
+            "habilitada": bool(bcfg.get("habilitada", True)),
+            "modelo_default": bcfg.get("modelo_default"),
+            "modelos_por_rol": bcfg.get("modelos_por_rol") or {},
+            "fuente_modelo": bcfg.get("fuente_modelo"),
+            "piso_reserva_fraccion": bcfg.get("piso_reserva_fraccion"),
+            "modo_permisos": bcfg.get("modo_permisos"),
+            "cuota_disponible": cuota_b.get("disponible") if cuota_b is not None else None,
+            "cuota_motivo": cuota_b.get("motivo") if cuota_b is not None else None,
+            "buckets": buckets_fmt,
+            "circuit_breaker": {
+                "bloqueada": bloqueada,
+                "motivo": info_b.get("motivo") if bloqueada and info_b else None,
+                "bloqueada_hasta_utc": info_b.get("bloqueada_hasta_utc") if bloqueada and info_b else None,
+                "bloqueada_hasta_lima": formatear_hora_lima(info_b.get("bloqueada_hasta_utc")) if bloqueada and info_b else None,
+            },
+        }
+
+    return {
+        "consultado_lima": formatear_hora_lima(ahora),
+        "politica_activa": cfg.get("politica_activa"),
+        "bolsa_forzada": cfg.get("bolsa_forzada"),
+        "orden_cascada": list(cfg.get("orden_cascada") or []),
+        "cooldown_sin_reset_min": cfg.get("cooldown_sin_reset_min", COOLDOWN_DEFAULT_MIN),
+        "agy_usage_ok": cuotas_res.get("ok"),
+        "agy_usage_error": cuotas_res.get("error"),
+        "bolsas": detalle_bolsas,
+    }
+
+
+def _imprimir_estado(estado: dict) -> None:
+    print(f"Estado multi-bolsa ({estado['consultado_lima']})")
+    print(
+        f"Politica activa: {estado['politica_activa']} | Bolsa forzada: {estado['bolsa_forzada'] or '-'}"
+    )
+    print(f"Orden cascada: {' -> '.join(estado['orden_cascada'])}")
+    if not estado.get("agy_usage_ok") and estado.get("agy_usage_error"):
+        print(f"Aviso agy usage: {estado['agy_usage_error']}")
+    for bid, info in estado["bolsas"].items():
+        hab = "habilitada" if info["habilitada"] else "deshabilitada"
+        mod = info["modelo_default"] or f"fuente={info['fuente_modelo']}"
+        cb = info["circuit_breaker"]
+        cb_txt = (
+            f"BLOQUEADA hasta {cb['bloqueada_hasta_lima']} ({cb['motivo']})"
+            if cb["bloqueada"]
+            else "libre"
+        )
+        print(f"- {bid} [motor={info['motor']}, {hab}, modelo={mod}, piso={info['piso_reserva_fraccion']}, breaker={cb_txt}]")
+        for b in info.get("buckets") or []:
+            pct = f"{b['remaining_fraction'] * 100:.1f}%"
+            print(f"    * {b['id']} ({b.get('window')}): {pct} | reset={b['reset_time_lima']}")
+
+
+def _cli_cambiar_modelo(args, cfg: dict, ruta_cfg: Path | None) -> int:
+    if not args.bolsa:
+        print("ERROR: --cambiar-modelo requiere --bolsa <BOLSA>", file=sys.stderr)
+        return 2
+    bolsas = cfg.get("bolsas") or {}
+    if args.bolsa not in bolsas:
+        print(f"ERROR: bolsa desconocida '{args.bolsa}'", file=sys.stderr)
+        return 2
+    bcfg = bolsas[args.bolsa]
+    if bcfg.get("fuente_modelo") == "ssot":
+        print("ERROR: la bolsa 'openrouter' usa SSOT (src/core/config_roles_modelos.json)", file=sys.stderr)
+        return 2
+    permitidos = bcfg.get("modelos_permitidos")
+    if not args.forzar and isinstance(permitidos, list) and permitidos and args.cambiar_modelo not in permitidos:
+        print(
+            f"ERROR: modelo '{args.cambiar_modelo}' no permitido en '{args.bolsa}'. "
+            f"Permitidos: {permitidos}. Usa --forzar para omitir validacion.",
+            file=sys.stderr,
+        )
+        return 2
+    if args.rol:
+        rol_norm = roles_repo.normalizar_rol(args.rol)
+        roles_repo.resolver_modelo_rol(rol_norm)
+        bcfg.setdefault("modelos_por_rol", {})[rol_norm] = args.cambiar_modelo
+    else:
+        bcfg["modelo_default"] = args.cambiar_modelo
+    guardar_config(cfg, ruta_cfg)
+    print(f"OK: modelo '{args.cambiar_modelo}' asignado en '{args.bolsa}'" + (f" para rol '{rol_norm}'" if args.rol else " como default"))
+    return 0
+
+
+def _cli_admin_config(args, parser, ruta_cfg: Path | None, ruta_brk: Path | None) -> int | None:
+    cfg = cargar_config(ruta_cfg)
+    bolsas = cfg.get("bolsas") or {}
+
+    if args.cambiar_modelo:
+        return _cli_cambiar_modelo(args, cfg, ruta_cfg)
+    if args.cambiar_orden:
+        nueva = [x.strip() for x in args.cambiar_orden.split(",") if x.strip()]
+        invalidas = [b for b in nueva if b not in bolsas]
+        if not nueva or invalidas or len(nueva) != len(set(nueva)):
+            print(f"ERROR: orden invalido ({nueva}); desconocidas={invalidas}", file=sys.stderr)
+            return 2
+        cfg["orden_cascada"] = nueva
+        if "pasos_cascada" in cfg:
+            cfg["pasos_cascada"] = secuencia_cascada_validada({"orden_cascada": nueva})
+        guardar_config(cfg, ruta_cfg)
+        print(f"OK: orden_cascada = {nueva}")
+        return 0
+    if args.politica:
+        if args.politica == POLITICA_SOLO_BOLSA:
+            objetivo = args.bolsa or cfg.get("bolsa_forzada")
+            if not objetivo or objetivo not in bolsas:
+                print("ERROR: --politica solo-bolsa requiere --bolsa <BOLSA> valida", file=sys.stderr)
+                return 2
+            cfg["bolsa_forzada"] = objetivo
+        elif args.bolsa:
+            if args.bolsa not in bolsas:
+                print(f"ERROR: bolsa desconocida '{args.bolsa}'", file=sys.stderr)
+                return 2
+            cfg["bolsa_forzada"] = args.bolsa
+        else:
+            cfg["bolsa_forzada"] = None
+        cfg["politica_activa"] = args.politica
+        guardar_config(cfg, ruta_cfg)
+        print(f"OK: politica_activa={cfg['politica_activa']}, bolsa_forzada={cfg['bolsa_forzada']}")
+        return 0
+    if args.habilitar or args.deshabilitar:
+        bid = args.habilitar or args.deshabilitar
+        if bid not in bolsas:
+            print(f"ERROR: bolsa desconocida '{bid}'", file=sys.stderr)
+            return 2
+        bolsas[bid]["habilitada"] = bool(args.habilitar)
+        guardar_config(cfg, ruta_cfg)
+        print(f"OK: bolsa '{bid}' habilitada={bolsas[bid]['habilitada']}")
+        return 0
+    if args.reset_breaker is not None:
+        objetivo = None if args.reset_breaker == "__ALL__" else args.reset_breaker
+        if objetivo is not None and objetivo not in bolsas:
+            print(f"ERROR: bolsa desconocida '{objetivo}'", file=sys.stderr)
+            return 2
+        reset_breaker(objetivo, ruta=ruta_brk)
+        print("OK: circuit breaker reseteado" + (f" ({objetivo})" if objetivo else " (todas)"))
+        return 0
+    return None
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    ruta_config_path: Path | str | None = None,
+    ruta_breaker_path: Path | str | None = None,
+    cuotas_inyectadas: dict | None = None,
+) -> int:
+    """CLI de administracion y consulta de bolsas/motores."""
+    habilitar_utf8()
+    parser = argparse.ArgumentParser(description="Gestion multi-bolsa de motores y modelos.")
+    parser.add_argument("--estado", action="store_true", help="Muestra estado en vivo (solo lectura).")
+    parser.add_argument("--simular", metavar="ROL", help="Simula seleccion de bolsa y modelo para ROL.")
+    parser.add_argument("--cambiar-modelo", metavar="MODELO", help="Cambia modelo default o por rol.")
+    parser.add_argument("--bolsa", metavar="BOLSA", help="Bolsa objetivo para --cambiar-modelo o --politica.")
+    parser.add_argument("--rol", metavar="ROL", help="Rol opcional para --cambiar-modelo.")
+    parser.add_argument("--forzar", action="store_true", help="Omite validacion de modelos_permitidos.")
+    parser.add_argument("--cambiar-orden", metavar="LISTA", help="Orden de cascada separado por comas.")
+    parser.add_argument("--politica", choices=POLITICAS_VALIDAS, help="Politica activa.")
+    parser.add_argument("--habilitar", metavar="BOLSA", help="Habilita una bolsa.")
+    parser.add_argument("--deshabilitar", metavar="BOLSA", help="Deshabilita una bolsa.")
+    parser.add_argument("--reset-breaker", nargs="?", const="__ALL__", default=None, metavar="BOLSA", help="Resetea circuit breaker.")
+    parser.add_argument("--json", action="store_true", help="Salida estructurada en JSON.")
+    args = parser.parse_args(argv)
+
+    try:
+        rc_admin = _cli_admin_config(args, parser, ruta_config_path, ruta_breaker_path)
+        if rc_admin is not None:
+            return rc_admin
+
+        if args.simular:
+            res = resolver_motor_rol(
+                args.simular,
+                bolsa_override=args.bolsa,
+                politica_override=args.politica,
+                cuotas=cuotas_inyectadas,
+                ruta_config_path=ruta_config_path,
+                ruta_breaker_path=ruta_breaker_path,
+                persistir_breaker=False,
+            )
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            else:
+                print(
+                    f"Simulacion rol={res['agent_id']} -> bolsa={res['bolsa_id']} "
+                    f"motor={res['motor']} model={res['model']} ({res['motivo_seleccion']})"
+                )
+            return 0
+
+        if args.estado:
+            estado = obtener_estado_sistema(
+                cuotas=cuotas_inyectadas,
+                ruta_config_path=ruta_config_path,
+                ruta_breaker_path=ruta_breaker_path,
+            )
+            if args.json:
+                print(json.dumps(estado, ensure_ascii=False, indent=2))
+            else:
+                _imprimir_estado(estado)
+            return 0
+    except (roles_repo.RolDesconocidoError, BolsaNoDisponibleError, ConfigBolsasError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

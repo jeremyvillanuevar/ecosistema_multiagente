@@ -1,0 +1,22 @@
+{
+  "rol": "arquitecto-ecosistema",
+  "fecha": "2026-12-23T17:40:00-05:00",
+  "modelo_agy": "gemini-4-hydrogen-high",
+  "sha256_skill_base": "79581720f4dc169bc75e76582422da3144b22a228cef6293b88fd099fa131a80",
+  "sin_evaluar": true,
+  "tope_usd": 0.0,
+  "origen": "manual dirigido (Nexo) por encargo de Jeremy 23-dic-2026; no generado por skillopt.proponer",
+  "evidencia": "Sesión de Cline session_1798060062133_axzik (23-dic-2026): arquitecto-ecosistema propuso ADR-009 (red de información de gobernanza, fases P0-P3) contra NIST/OWASP/ISO; revisión de Nexo.",
+  "lecciones_usadas": [],
+  "recomendacion": "revisar manualmente (sin evaluar en banco; US$ 0.00)",
+  "resumen": {
+    "casos_totales": 0,
+    "casos_evaluados": 0,
+    "casos_no_concluyentes": [],
+    "puntaje_medio_antes": null,
+    "puntaje_medio_despues": null,
+    "delta_medio": null,
+    "costo_total_usd": 0.0,
+    "detenido_por_tope": false
+  }
+}

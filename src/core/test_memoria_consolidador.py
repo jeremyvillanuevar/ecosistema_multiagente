@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -16,16 +17,29 @@ def _proc(rc: int = 0, stdout: str = "", stderr: str = ""):
     return SimpleNamespace(returncode=rc, stdout=stdout, stderr=stderr)
 
 
+def _es_git(cmd, *args: str) -> bool:
+    """True si `cmd` es `git <args...>`, comparando el ejecutable por BASENAME.
+
+    El binario ya no es el literal `"git"`: `src.core.git_bin` resuelve su RUTA absoluta
+    (`C:\\Program Files\\Git\\cmd\\git.exe`) porque en este host `git` no esta en el PATH.
+    Comparar `cmd[0] == "git"` daba fakes ciegos (los comandos de git caian en la rama del
+    agente). Aqui se compara el nombre del ejecutable y los argumentos posicionales.
+    """
+    if not cmd or Path(str(cmd[0])).stem.lower() != "git":
+        return False
+    return list(cmd[1 : 1 + len(args)]) == list(args)
+
+
 def test_recolectar_contexto_preserva_rutas_con_punto_y_filtra_db(tmp_path):
     llamadas: list[list[str]] = []
 
     def fake_run(cmd, **kwargs):
         llamadas.append(cmd)
-        if cmd[:2] == ["git", "log"]:
+        if _es_git(cmd, "log"):
             return _proc(0, "abc1234 S2.44 feat: algo\ndef5678 S2.43 docs: otro\n")
-        if cmd[:2] == ["git", "diff"]:
+        if _es_git(cmd, "diff"):
             return _proc(0, "AGENTS.md\nshared/db/oculta.db\n")
-        if cmd[:2] == ["git", "status"]:
+        if _es_git(cmd, "status"):
             # La primera linea empieza con espacio (' M .clinerules') para probar que no se recorta.
             return _proc(0, " M .clinerules\n?? docs/memoria/INDICE.md\n?? shared/db/tmp.db\n")
         return _proc(0, "")
@@ -64,6 +78,9 @@ def test_construir_prompt_incluye_reglas_y_contexto():
     assert "[ADR]" in prompt
     assert "[RECHAZADA]" in prompt
     assert "[CORRECCION]" in prompt
+    assert "- **Regla:**" in prompt
+    assert "600 caracteres" in prompt
+    assert "tope, NO longitud objetivo" in prompt
     assert "preferencias_globales.md" in prompt
 
 
@@ -72,7 +89,7 @@ def test_dry_run_no_lanza_agente_y_valida_memoria(tmp_path):
 
     def fake_run(cmd, **kwargs):
         comandos.append(cmd)
-        if cmd[0] == "git":
+        if _es_git(cmd):
             return _proc(0, "")
         raise AssertionError(f"No debio ejecutarse agente en dry-run: {cmd}")
 
@@ -88,14 +105,14 @@ def test_dry_run_no_lanza_agente_y_valida_memoria(tmp_path):
     assert res["dry_run"] is True
     assert res["rc_agente"] is None
     assert res["check_ok"] is True
-    assert all(cmd[0] == "git" for cmd in comandos)
+    assert all(_es_git(cmd) for cmd in comandos)
 
 
 def test_ejecutor_agy_corre_agente_y_luego_memoria_check(tmp_path):
     orden: list[str] = []
 
     def fake_run(cmd, **kwargs):
-        if cmd[0] == "git":
+        if _es_git(cmd):
             return _proc(0, "abc S2.44 commit\n")
         orden.append("agente")
         assert cmd[0] == "agy-falso.exe"
@@ -134,7 +151,7 @@ def test_ejecutor_cline_usa_construir_comando_sin_tocar_depth(tmp_path, monkeypa
     monkeypatch.setattr(mc.roles_repo, "construir_comando", fake_construir)
 
     def fake_run(cmd, **kwargs):
-        if cmd[0] == "git":
+        if _es_git(cmd):
             return _proc(0, "")
         capturado["cmd"] = cmd
         return _proc(0, "OK")
@@ -157,7 +174,7 @@ def test_falla_si_memoria_check_falla_tras_consolidar(tmp_path):
     estados = iter([(True, []), (False, ["docs/memoria/INDICE.md supera el tope"])])
 
     def fake_run(cmd, **kwargs):
-        if cmd[0] == "git":
+        if _es_git(cmd):
             return _proc(0, "")
         return _proc(0, "ok")
 
@@ -237,7 +254,7 @@ def test_consolidar_memoria_sincroniza_pendientes_e_idempotente(tmp_path):
     registro, skill_md = _preparar_repo_memoria_falso(tmp_path)
 
     def fake_run(cmd, **kwargs):
-        if cmd[0] == "git":
+        if _es_git(cmd):
             return _proc(0, "")
         return _proc(0, "ok")
 
@@ -276,7 +293,7 @@ def test_consolidar_memoria_no_escribe_lecciones_si_memoria_check_falla(tmp_path
     estados = iter([(True, []), (False, ["fallo memoria_check"])])
 
     def fake_run(cmd, **kwargs):
-        if cmd[0] == "git":
+        if _es_git(cmd):
             return _proc(0, "")
         return _proc(0, "ok")
 

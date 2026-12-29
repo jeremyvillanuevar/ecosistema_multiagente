@@ -5,9 +5,13 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+from src.core import git_bin
+
 # Configuración
 SEARCH_PATHS = [Path(".")]
-IGNORE_DIRS = {".venv", ".git", "__pycache__", "shared/db", "src/systems/radar/reportes"}
+# `logs/` entra aqui por el falso positivo medido el 26-dic-2026: cuando `git` no se resolvia
+# se caia a `rglob("*")` y se escaneaban los readmes de `logs/` (logs/fs_js_lite_readme.md:655).
+IGNORE_DIRS = {".venv", ".git", "__pycache__", "shared/db", "src/systems/radar/reportes", "logs/"}
 SUFIJOS_IGNORADOS = {".db", ".log", ".pyc"}
 # Patrones simples para buscar posibles secretos
 SECRET_PATTERNS = [
@@ -21,11 +25,25 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+class GitNoDisponibleError(RuntimeError):
+    """No se pudo resolver `git`: la auditoria NO puede saber que archivos estan rastreados."""
+
+
 def archivos_a_revisar(raiz: Path) -> list[Path]:
-    """Archivos rastreados por git (si hay repo); si no, recorrido completo sin IGNORE_DIRS."""
+    """Archivos rastreados por git; si `git` no se resuelve, FALLA CERRADO.
+
+    Antes, cualquier fallo caia a `raiz.rglob("*")`, que escanea `.venv/` y `logs/` y produce
+    hallazgos que no son del repositorio. Ahora:
+      - `git` ausente (no se resuelve por ruta ni por PATH) => `GitNoDisponibleError`;
+      - `git` presente pero el directorio no es un repo (`git ls-files` falla) => recorrido
+        completo, ya con `logs/` en `IGNORE_DIRS`.
+    """
+    binario = git_bin.ruta_git()
+    if not binario:
+        raise GitNoDisponibleError(git_bin.MENSAJE_SIN_GIT)
     try:
         salida = subprocess.run(
-            ["git", "ls-files", "-z"], cwd=raiz, capture_output=True, check=True
+            [binario, "ls-files", "-z"], cwd=raiz, capture_output=True, check=True
         ).stdout.decode("utf-8", errors="replace")
         candidatos = [raiz / p for p in salida.split("\0") if p]
     except (OSError, subprocess.CalledProcessError):
@@ -54,9 +72,18 @@ def buscar_secretos(raiz: Path, archivos: Iterable[Path] | None = None) -> list[
 
 
 def audit() -> bool:
-    """Imprime los hallazgos (archivo:linea, sin el valor). True si hay al menos uno."""
+    """Imprime los hallazgos (archivo:linea, sin el valor). True si hay al menos uno.
+
+    Fail-closed (P2): si `git` no se resuelve, la auditoria NO puede saber que archivos estan
+    rastreados, asi que se reporta el fallo y se devuelve `True` (codigo de salida 1). Antes
+    se degradaba a un `rglob("*")` que escaneaba `.venv/` y `logs/`.
+    """
     raiz = Path.cwd()
-    hallazgos = buscar_secretos(raiz)
+    try:
+        hallazgos = buscar_secretos(raiz)
+    except GitNoDisponibleError as exc:
+        logger.error(f"Auditoria IMPOSIBLE de verificar (fail-closed): {exc}")
+        return True
     for ruta, linea in hallazgos:
         logger.warning(f"POSIBLE SECRETO ENCONTRADO: {ruta}:{linea}")
     if not hallazgos:

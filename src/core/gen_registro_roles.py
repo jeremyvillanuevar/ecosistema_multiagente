@@ -16,6 +16,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from src.core.fronteras_roles import matriz
 from src.core.gate_modelos import cargar_registro
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +33,28 @@ _ENCABEZADO = (
     "\n"
 )
 
+_ENCABEZADO_FRONTERAS = (
+    "\n"
+    "## Fronteras de escritura (matriz rol × puede / no puede)\n"
+    "\n"
+    "> **Una sola fuente de verdad:** el SSOT declara por rol `dominio`, `solo_lectura`,\n"
+    "> `escribe_en`, `no_escribe_en` y `nivel_2_en`; esta tabla es su RENDER. Cada `SKILL.md` declara solo su\n"
+    "> propia frontera y apunta aquí: no se duplica la matriz.\n"
+    "> `Nivel 2` = globs cuya escritura exige aprobación explícita de Jeremy en el encargo (ADR-011);\n"
+    "> `—` significa que todo lo que ese rol escribe es Nivel 1.\n"
+    "> Cumplimiento duro: `src/core/fronteras_roles.py` (guard del hook `PreToolUse` y regla del\n"
+    "> enrutador). Candado: `src/core/test_fronteras_roles.py`.\n"
+    "\n"
+    "| Rol | Dominio | Solo lectura | Escribe en | Prohibido escribir en | Nivel 2 (requiere aprobación) |\n"
+    "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
+)
+
+
+def _celdas(globs) -> str:
+    """Lista de globs -> celdas markdown (`—` si está vacía)."""
+    valores = [f"`{g}`" for g in globs]
+    return ", ".join(valores) if valores else "—"
+
 
 def render() -> str:
     """Devuelve el contenido de REGISTRO_ROLES.md derivado del SSOT."""
@@ -40,6 +63,14 @@ def render() -> str:
     for rol in sorted(roles):
         descripcion = roles[rol].get("descripcion", "")
         partes.append(f"| `{rol}` | {descripcion} | `./src/skills/{rol}/` |\n")
+    partes.append(_ENCABEZADO_FRONTERAS)
+    for frontera in matriz():
+        partes.append(
+            f"| `{frontera.rol}` | `{frontera.dominio or '—'}` | "
+            f"{'sí' if frontera.solo_lectura else 'no'} | "
+            f"{_celdas(frontera.escribe_en)} | {_celdas(frontera.no_escribe_en)} | "
+            f"{_celdas(frontera.nivel_2_en)} |\n"
+        )
     return "".join(partes)
 
 

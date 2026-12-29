@@ -9,6 +9,7 @@ env/
 venv/
 .env
 .env.*
+!.env.example
 
 # Tests & Cache
 .pytest_cache/
@@ -28,6 +29,8 @@ Thumbs.db
 
 # Database
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 shared/db/*.db

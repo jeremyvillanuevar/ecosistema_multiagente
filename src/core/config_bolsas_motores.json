@@ -1,0 +1,75 @@
+{
+  "_comentario": "Configuracion declarativa multi-bolsa de motores y modelos (extensible a N bolsas). Permite cambiar orden, politica, bolsa forzada y modelos permitidos sin editar codigo.",
+  "_comentario_permisos": "modo_permisos='auto' NO garantiza comandos en Windows headless (corregido 26-dic-2026, agy 1.6.4): '--mode auto' degrada con aviso ('sandboxing on Windows requires Windows 11 24H2 or later...') al modo por defecto, y ahi TODA herramienta 'command' se auto-deniega (denied_actions + response vacio) mientras read_file si se permite. Las allow-rules de permissions.allow son literales por comando (command(echo) no cubre 'echo HOLA'); solo command(*) cubre comandos arbitrarios, lo que equivale a --dangerously-skip-permissions (prohibido por la skill agy-antigravity). Ver docs/memoria/decisiones.md COR-012.",
+  "orden_cascada": [
+    "agy-gemini",
+    "agy-claude",
+    "openrouter"
+  ],
+  "_comentario_pasos_cascada": "Cada bolsa va seguida de 'validacion_anterior' (bolsas_motores.validar_resultado_bolsa): rc==0, sin error de motor/permisos/auth/cuota y salida sustantiva. Si valida se detiene la cascada; si no, se registra el motivo y se cae al siguiente nivel. 'orden_cascada' sigue siendo el orden efectivo.",
+  "pasos_cascada": [
+    "agy-gemini",
+    "validacion_anterior",
+    "agy-claude",
+    "validacion_anterior",
+    "openrouter",
+    "validacion_anterior"
+  ],
+  "validar_cada_paso": true,
+  "politica_activa": "cascada",
+  "bolsa_forzada": null,
+  "cooldown_sin_reset_min": 30,
+  "bolsas": {
+    "agy-gemini": {
+      "motor": "agy",
+      "habilitada": true,
+      "grupo_cuota": "Gemini Models",
+      "bucket_ids": [
+        "gemini-weekly",
+        "gemini-5h"
+      ],
+      "piso_reserva_fraccion": 0.10,
+      "modelo_default": "gemini-helium-low",
+      "modelos_por_rol": {
+        "arquitecto-ecosistema": "gemini-helium-medium"
+      },
+      "modelos_permitidos": [
+        "gemini-helium-low",
+        "gemini-helium-medium",
+        "gemini-helium-high",
+        "gemini-4-hydrogen-low",
+        "gemini-4-hydrogen-medium",
+        "gemini-4-hydrogen-high",
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high"
+      ],
+      "modo_permisos": "auto"
+    },
+    "agy-claude": {
+      "motor": "agy",
+      "habilitada": true,
+      "grupo_cuota": "Claude and GPT models",
+      "bucket_ids": [
+        "3p-weekly",
+        "3p-5h"
+      ],
+      "piso_reserva_fraccion": 0.10,
+      "modelo_default": "claude-sonnet-5-5-low",
+      "modelos_por_rol": {},
+      "modelos_permitidos": [
+        "claude-sonnet-5-5-low",
+        "claude-sonnet-5-5-medium",
+        "claude-sonnet-5-5-high",
+        "claude-opus-5-5-low",
+        "claude-opus-5-5-medium"
+      ],
+      "modo_permisos": "auto"
+    },
+    "openrouter": {
+      "motor": "cline",
+      "habilitada": true,
+      "fuente_modelo": "ssot"
+    }
+  }
+}

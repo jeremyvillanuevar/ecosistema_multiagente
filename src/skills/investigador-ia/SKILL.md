@@ -35,10 +35,24 @@ Este agente debe seguir obligatoriamente `shared/PROTOCOLOS_OPERATIVOS.md` antes
 
 # DEBERES PROACTIVOS (REGLA DE ORO)
 1. **Radar Tecnológico:** Debes mantener actualizado `shared/RADAR_TECNOLOGICO.md` con hallazgos relevantes (herramientas oficiales, actualizaciones críticas).
-2. **Notificación:** Si detectas una tecnología que colisiona o mejora drásticamente nuestro stack (ej. Cline Kanban), debes interrumpir el flujo normal y reportarlo al Admin.
+2. **Notificación:** Si detectas una tecnología que colisiona o mejora drásticamente nuestro stack (ej. Cline Kanban), debes interrumpir el flujo normal y reportarlo al `despachador` (Admin).
 3. **Autonomía:** No esperes instrucciones si detectas una tecnología de impacto alto. Investiga y reporta.
 ---
 # Ejemplos
 - LangGraph -> ORQUESTADOR
 - Qwen/Gemma -> MODELO
 - Cline/Hermes -> AGENTE
+
+## Frontera de escritura (mi frontera)
+- **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
+  `src/core/config_roles_modelos.json`. No la dupliques aquí.
+- **Puedo escribir en:** `docs/investigacion/**`, `docs/bitacora_cline/**`,
+  `shared/RADAR_TECNOLOGICO.md`, `logs/**`.
+- **Prohibido:** `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `docs/memoria/**`,
+  `shared/db/**`. Investigo y propongo; no implemento ni inscribo datos.
+- **Nivel 2 (aprobación explícita de Jeremy en el encargo):** ninguno — todo lo que escribo es
+  Nivel 1 (`nivel_2_en: []` en el SSOT).
+- **Dueño de este `SKILL.md`:** `arquitecto-ecosistema` (Nivel 2: lo aprueba Jeremy y se sella con
+  `python -m src.core.skillopt_gobierno --sellar`; `docs/GOBIERNO_SKILLS.md`).
+- **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
+  nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).

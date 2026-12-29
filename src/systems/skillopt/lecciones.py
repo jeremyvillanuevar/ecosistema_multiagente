@@ -39,6 +39,11 @@ _PATRON_ID = re.compile(r"^L(\d+)$")
 _PATRON_COR_ENCABEZADO = re.compile(r"^###\s+\[CORRECCION\]\s*(.*)$")
 _PATRON_COR_ID = re.compile(r"^(COR-[A-Za-z0-9_-]+)(?:\s*(?:[·|:\-–—]+)\s*|\s+|$)(.*)$")
 _PATRON_ETIQUETA_COR = re.compile(r"\*\*correcci[oó]n\s*:?\*\*\s*:?\s*", re.IGNORECASE)
+_PATRON_ETIQUETA_REGLA = re.compile(
+    r"^(?:[-*]\s+)?(?:\*\*Regla:\*\*|\*\*Regla\*\*:|Regla:)\s*(.*)$",
+    re.IGNORECASE,
+)
+_PATRON_FIN_ORACION = re.compile(r"[.!?](?=\s)")
 _PATRON_MARCADOR_MD = re.compile(r"(\*\*|__)")
 
 
@@ -57,6 +62,35 @@ def ahora_lima_iso(ahora: datetime | None = None) -> str:
     return momento.isoformat(timespec="seconds")
 
 
+def _recortar_limpio(texto: str, maximo: int) -> str:
+    """Recorta texto por fin de oracion o limite de palabra sin partir comandos."""
+    if len(texto) <= maximo:
+        return texto
+    if maximo <= 0:
+        return ""
+    if maximo == 1:
+        return "…"
+    limite = maximo - 1
+    prefijo = texto[:limite]
+
+    umbral_oracion = max(1, limite // 2)
+    fin_oracion = None
+    for casado in _PATRON_FIN_ORACION.finditer(texto[:maximo]):
+        if casado.end() <= limite:
+            fin_oracion = casado.end()
+    if fin_oracion is not None and fin_oracion >= umbral_oracion:
+        return prefijo[:fin_oracion].rstrip() + "…"
+
+    if texto[limite].isspace():
+        return prefijo.rstrip(" ,;:") + "…"
+    ultimo_espacio = prefijo.rfind(" ")
+    if ultimo_espacio > 0:
+        recorte = prefijo[:ultimo_espacio].rstrip(" ,;:")
+        if recorte:
+            return recorte + "…"
+    return prefijo.rstrip() + "…"
+
+
 def sanitizar_sin_genealogia(texto: str, *, maximo: int = MAX_TEXTO_LECCION) -> str:
     """Colapsa espacios, redacta secretos/sesiones y omite cualquier indicio genealogico."""
     bruto = " ".join(str(texto or "").split()).strip()
@@ -73,9 +107,7 @@ def sanitizar_sin_genealogia(texto: str, *, maximo: int = MAX_TEXTO_LECCION) -> 
     limpio = archivo_despachos._PATRON_SESION.sub("session_***", limpio).strip()
     if archivo_despachos.es_contenido_genealogico(limpio, rol=None):
         return archivo_despachos.OMITIDO
-    if len(limpio) > maximo:
-        limpio = limpio[: maximo - 1].rstrip() + "…"
-    return limpio
+    return _recortar_limpio(limpio, maximo)
 
 
 def normalizar_rol_opcional(rol: str | None) -> str | None:
@@ -197,8 +229,16 @@ def extraer_lecciones_archivo_despachos(ruta_archivo: Path | None = None) -> lis
     return extraidas
 
 
-def _limpiar_texto_correccion(titulo_corto: str, cuerpo_lineas: list[str]) -> str:
-    """Combina titulo corto y cuerpo limpiando marcadores Markdown simples y sanitizando."""
+def _extraer_texto_correccion(titulo_corto: str, cuerpo_lineas: list[str]) -> tuple[str, bool]:
+    """Extrae texto de una correccion priorizando `Regla:` sobre `titulo + cuerpo`."""
+    for linea in cuerpo_lineas:
+        casado_regla = _PATRON_ETIQUETA_REGLA.match(linea.strip())
+        if not casado_regla:
+            continue
+        regla_cruda = _PATRON_MARCADOR_MD.sub("", casado_regla.group(1)).strip()
+        if regla_cruda:
+            return sanitizar_sin_genealogia(regla_cruda), True
+
     titulo = _PATRON_MARCADOR_MD.sub("", " ".join(titulo_corto.split())).strip()
     partes_cuerpo: list[str] = []
     for linea in cuerpo_lineas:
@@ -217,7 +257,13 @@ def _limpiar_texto_correccion(titulo_corto: str, cuerpo_lineas: list[str]) -> st
         combinado = f"{titulo}{separador}{cuerpo}"
     else:
         combinado = titulo or cuerpo
-    return sanitizar_sin_genealogia(combinado)
+    return sanitizar_sin_genealogia(combinado), False
+
+
+def _limpiar_texto_correccion(titulo_corto: str, cuerpo_lineas: list[str]) -> str:
+    """Combina titulo corto y cuerpo limpiando marcadores Markdown simples y sanitizando."""
+    texto, _tiene_regla = _extraer_texto_correccion(titulo_corto, cuerpo_lineas)
+    return texto
 
 
 def extraer_correcciones_memoria(ruta_decisiones: Path | None = None) -> list[dict]:
@@ -232,13 +278,14 @@ def extraer_correcciones_memoria(ruta_decisiones: Path | None = None) -> list[di
     def _cerrar_actual() -> None:
         if actual is None:
             return
-        limpio = _limpiar_texto_correccion(actual["titulo"], actual["lineas"])
+        limpio, tiene_regla = _extraer_texto_correccion(actual["titulo"], actual["lineas"])
         if limpio and limpio != archivo_despachos.OMITIDO:
             extraidas.append(
                 {
                     "fuente": actual["fuente"],
                     "rol": None,
                     "texto": limpio,
+                    "tiene_regla": tiene_regla,
                 }
             )
 
@@ -332,6 +379,10 @@ def importar_lecciones(
     }
 
 
+def _es_fuente_cor_unico(fuente: object) -> bool:
+    return isinstance(fuente, str) and fuente.startswith("memoria:COR-")
+
+
 def sincronizar_lecciones_cierre(
     *,
     raiz: Path | None = None,
@@ -339,6 +390,7 @@ def sincronizar_lecciones_cierre(
     decisiones_ruta: Path | None = None,
     registro: Path | None = None,
     dry_run: bool = False,
+    refrescar: bool = True,
     ahora: datetime | None = None,
 ) -> dict:
     """Sincroniza lecciones de archivo_despachos y correcciones de memoria en estado pendiente."""
@@ -365,18 +417,43 @@ def sincronizar_lecciones_cierre(
     ]
 
     existentes = cargar_lecciones(destino)
+    fuentes_cor_existentes = {
+        item.get("fuente") for item in existentes if _es_fuente_cor_unico(item.get("fuente"))
+    }
+    candidatas_nuevas: list[tuple[str, dict]] = []
+    actualizaciones_detectadas = 0
+
+    for origen, cand in candidatas_validas:
+        fuente = cand["fuente"]
+        if _es_fuente_cor_unico(fuente) and fuente in fuentes_cor_existentes:
+            if refrescar and cand.get("tiene_regla"):
+                actualizo_esta = False
+                for item in existentes:
+                    if (
+                        item.get("fuente") == fuente
+                        and item.get("estado") == "pendiente"
+                        and item.get("texto") != cand["texto"]
+                    ):
+                        if not dry_run:
+                            item["texto"] = cand["texto"]
+                        actualizo_esta = True
+                if actualizo_esta:
+                    actualizaciones_detectadas += 1
+            continue
+        candidatas_nuevas.append((origen, cand))
+
     nuevas, conteo_fuente = _construir_nuevas_lecciones(
         existentes,
-        candidatas_validas,
+        candidatas_nuevas,
         fecha=ahora_lima_iso(ahora),
     )
     por_fuente = {
         "archivo_despachos": conteo_fuente.get("archivo_despachos", 0),
         "memoria": conteo_fuente.get("memoria", 0),
     }
-    omitidas_duplicadas = len(candidatas_validas) - len(nuevas)
+    omitidas_duplicadas = len(candidatas_validas) - len(nuevas) - actualizaciones_detectadas
 
-    if not dry_run and nuevas:
+    if not dry_run and (nuevas or actualizaciones_detectadas):
         existentes.extend(nuevas)
         guardar_lecciones(existentes, destino)
 
@@ -385,6 +462,8 @@ def sincronizar_lecciones_cierre(
         "registro": str(destino),
         "nuevas_detectadas": len(nuevas),
         "importadas": 0 if dry_run else len(nuevas),
+        "actualizaciones_detectadas": actualizaciones_detectadas,
+        "actualizadas": 0 if dry_run else actualizaciones_detectadas,
         "omitidas_duplicadas": omitidas_duplicadas,
         "total": len(existentes),
         "por_fuente": por_fuente,
@@ -536,6 +615,18 @@ def main(argv=None) -> int:
         action="store_true",
         help="Detecta lecciones nuevas sin crear ni escribir el JSONL.",
     )
+    p_imp.add_argument(
+        "--refrescar",
+        action="store_true",
+        default=True,
+        help="Refresca en sitio lecciones pendientes memoria:COR-* con Regla: (activo por defecto).",
+    )
+    p_imp.add_argument(
+        "--sin-refrescar",
+        action="store_false",
+        dest="refrescar",
+        help="Desactiva el refresco en sitio de lecciones pendientes memoria:COR-*.",
+    )
     p_imp.add_argument("--json", action="store_true", help="Salida en JSON.")
 
     p_agr = sub.add_parser("agregar", help="Agrega una leccion pendiente.")
@@ -577,6 +668,7 @@ def main(argv=None) -> int:
                     decisiones_ruta=decisiones,
                     registro=registro,
                     dry_run=args.dry_run,
+                    refrescar=args.refrescar,
                 )
             else:
                 destino = Path(registro or RUTA_REGISTRO)
@@ -599,14 +691,24 @@ def main(argv=None) -> int:
             if args.json:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
             elif args.dry_run:
+                extra_act = (
+                    f" | actualizaciones detectadas: {res['actualizaciones_detectadas']}"
+                    if "actualizaciones_detectadas" in res
+                    else ""
+                )
                 print(
-                    f"Dry-run: nuevas detectadas: {res['nuevas_detectadas']} | "
+                    f"Dry-run: nuevas detectadas: {res['nuevas_detectadas']}{extra_act} | "
                     f"duplicadas omitidas: {res['omitidas_duplicadas']} | "
                     f"total actual: {res['total']}"
                 )
             else:
+                extra_act = (
+                    f" | actualizadas: {res['actualizadas']}"
+                    if "actualizadas" in res
+                    else ""
+                )
                 print(
-                    f"Importadas: {res['importadas']} | duplicadas omitidas: "
+                    f"Importadas: {res['importadas']}{extra_act} | duplicadas omitidas: "
                     f"{res['omitidas_duplicadas']} | total: {res['total']}"
                 )
         elif args.comando == "agregar":

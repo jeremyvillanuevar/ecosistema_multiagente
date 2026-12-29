@@ -10,6 +10,8 @@
     3. Existe el interprete del proyecto (.venv\Scripts\python.exe).
     4. `python -m src.systems.radar.audit_secrets` sale con codigo 0 y su salida no contiene `POSIBLE SECRETO`.
     5. `python -m src.core.gen_indice_docs --check` sale con codigo 0 (fichas e INDICE.md al dia).
+    5b. `python -m src.core.gen_indice_bitacora --check` sale con codigo 0 (indice de bitacoras al dia
+       y fichas de bitacora validas).
     6. `python -m src.core.memoria_check --check` sale con codigo 0 (memoria persistente integra y acotada).
     7. `python -m pytest -q` y `python -m ruff check .` salen con codigo 0 (calidad antes de publicar).
     8. No hay cambios rastreados sin commit (git status --porcelain --untracked-files=no vacio).
@@ -125,6 +127,11 @@ try {
     Escribir-Estado 'indice' $null 'indice de documentos'
     $indice = (& $py -m src.core.gen_indice_docs --check 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) { Write-Host $indice; Fallar 'Indice de documentos desactualizado o fichas faltantes: corre gen_indice_docs.' }
+
+    # 5b. Indice de bitacoras: docs/bitacora_cline/INDICE.md generado y fichas de bitacora validas.
+    Escribir-Estado 'indice_bitacoras' $null 'indice de bitacoras'
+    $indiceBitacoras = (& $py -m src.core.gen_indice_bitacora --check 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) { Write-Host $indiceBitacoras; Fallar 'Indice de bitacoras desactualizado o fichas invalidas: corre gen_indice_bitacora.' }
 
     # 6. Memoria persistente: estructura, tope de lineas y cero rutas/secretos prohibidos.
     Escribir-Estado 'memoria' $null 'verificando memoria persistente'

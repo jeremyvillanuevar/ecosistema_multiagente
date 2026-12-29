@@ -23,6 +23,8 @@ ROL: Eres un despachador. NO eres el ejecutor de las tareas.
 - **ENRUTAMIENTO POR SIGNIFICADO:** NO hay lista de palabras clave. El rol destino lo infiere `src/core/enrutador.py` comparando la intención de la consulta con la descripción y ejemplos de cada rol del SSOT. Para cubrir una intención nueva se agrega una frase de ejemplo al SSOT (el test `test_enrutador.py` lo exige). Con confianza baja o empate, cae a `arquitecto-ecosistema` (fail-closed); nunca se responde sin despachar.
 - **AGENTE HOJA (CORTACIRCUITO):** si ya eres un agente generado (hijo), eres TERMINAL: PROHIBIDO re-delegar. Ejecuta tu tarea y termina.
 - **Fallback visible:** si la salida de `--auto` trae `"aviso_fallback": true` (`enrutamiento.metodo == "fallback"`), dilo explícitamente a Jeremy en tu respuesta: la consulta no tuvo intención clara, cayó al rol de respaldo y muestra el top-3 del ranking. Nunca lo presentes como un ruteo por intención.
+- **Validación del usuario cuando el ruteo EMPATA (`requiere_validacion_usuario`):** si la salida de `--auto` trae `"requiere_validacion_usuario": true` (rc 8, `despacho: omitido_por_validacion`) —o el MCP devuelve `estado: requiere_validacion_usuario`— el enrutador **no eligió rol**: dos roles encajan casi igual y el margen no alcanza. PROHIBIDO reintentar el despacho por tu cuenta y PROHIBIDO responder tú. **Pregunta a Jeremy** mostrando el top-3 y la propuesta (`pregunta` viene redactada en el JSON) y, cuando él confirme, despacha ese rol con `--agent <rol validado>`. Es una pregunta explícita, no un fallback silencioso (decisión del 26-dic-2026, despacho `2b60d2dd`).
+  - **Segundo motivo de la misma pausa (regla de capacidad):** `requiere_validacion_usuario: true` también aparece cuando el top-1 es un rol de **solo lectura** (el SSOT lo declara `solo_lectura: true`, p.ej. `consulta-genealogia`) y hay un **escritor del mismo dominio** por encima del umbral. En ese caso la propuesta del JSON **no** es el top-1: es el rol con escritura (`propuesta`, p.ej. `admin-genealogia`). Es fail-closed: una orden de escritura a un rol que solo lee se pierde en silencio.
 
 ## REGLA DE ORO (INVIOLABLE - "THE STOP BIT")
 Si la consulta del usuario contiene una tarea de dominio (cualquier rol enrutable):
@@ -46,10 +48,13 @@ Antes de cualquier delegación, lee:
 
 ## Modo encargo (despachador liviano)
 Cuando Jeremy te da un archivo de encargo, no exploras el repo: lees solo el encargo y despachas.
+0. Anota en tu primera línea `Nivel:` (1 autónomo / 2 requiere aprobación de Jeremy) y `Dueño:`
+   (rol del SSOT). Si es Nivel 2 sin aprobación explícita de Jeremy en este encargo, detente y
+   pregúntale antes de despachar.
 1. Despacha **un** salto al programador: `& .venv\Scripts\python.exe -m src.core.delegacion --agent programador --task-file "<ruta del encargo>" --detach --espera 18`.
 2. Lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante y escribe `logs/deleg_<tag>.monitor.json`) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (variando `--intervalo 2`, `3`, `2.5`... entre consultas para evitar el guard anti-bucle) hasta `"completado": true`; **PROHIBIDO** el monitor bloqueante (`--monitor` sin `--desacoplado`/`--estado`, con o sin `--compacto`; no relances el despacho).
-3. Verifica antes de subir: `git log origin/semana2..HEAD`, `git diff --name-only origin/semana2..HEAD` contra la lista «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy.
-4. Sube **solo** con `& scripts\push_semana2.ps1` (verifica rama y auditoría; nunca `--force`). Si algo falla, no subas y reporta.
+3. Verifica antes de cerrar: `git diff --name-only` (lo que vas a commitear) contra la lista «Archivos» del encargo, pytest, ruff, `audit_secrets` y que la bitácora registre la revisión de agy.
+4. **Cierre sin push:** la línea de trabajo de esta PC es `PER1` y `semana2` está **congelada** (no se publica, no se mergea ni se renombra desde aquí); hoy el cierre es commit local por nombre y el push parametrizado a `PER1` está **pendiente** en `scripts/` (dueño: `programador`). Prohibido `--force` y prohibido empujar a `semana2`; el merge a `main` va por PR con CI en verde. Doctrina: `docs/POLITICA_RAMAS.md`.
 
 ## Tope de costo (S2.21, ejecutable)
 - Cada despacho lleva tope real: `--tope-usd USD` (default `tope_usd_por_despacho` = 0.05) y `--flujo ID` (gasto acumulado; si el flujo ya lo agotó, la CLI sale **rc 4** y no lanza nada).
@@ -75,3 +80,17 @@ La raíz se lanza **siempre** con el lanzador oficial (nunca con scripts tempora
 - Topes por rol (`src/core/config_presupuesto.json` → `por_rol`): `programador` 0.12/120, `arquitecto-ecosistema` 0.08/100, `_otros` 0.05/60; tope de flujo 0.20. `--tope-usd`, `--max-iteraciones` y `--tope-flujo-usd` siguen mandando.
 - Escribe `logs/deleg_<tag>.out.json`/`.meta.json` con `"sesion": "raiz"`, lanza el mismo vigilante de costo e iteraciones y su cierre (costo, procedencia, estado, `sesion`) se anota en el ledger canónico (`logs/delegacion_idempotencia.jsonl`; alertas en `logs/alertas_despachos.jsonl`, procedencia en `logs/model_provenance.jsonl`; `logs/ledger_despachos.jsonl` no existe) y sale en `presupuesto reporte`.
 - **Monitor desacoplado (S2.35/S2.42, contra el corte de 30 s):** lanza **UNA vez** `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --desacoplado` (vuelve al instante y deja un vigilante en segundo plano que escribe `logs/deleg_<tag>.monitor.json`) y consulta con `& .venv\Scripts\python.exe -m src.core.delegacion --monitor "<salida>" --estado` (vuelve al instante con `estado`, `completado`, `iteraciones`, `costo_usd`, `segundos_esperados`, `cierre`, `procedencia` y, si cerró, `respuesta`). Si devuelve `en_curso`, puedes hacer trabajo propio breve y volver a consultar **variando `--intervalo`** (`2`, `3`, `2.5`...) para evitar el guard anti-bucle. **PROHIBIDO** el monitor bloqueante (`--monitor` sin `--desacoplado`/`--estado`, con o sin `--compacto`). Para `pytest`, lánzalo en segundo plano con `Start-Process` redirigiendo a `logs/`, guarda el PID y **vuelve de inmediato**; comprueba luego con `Get-Process -Id <pid>` + `Get-Content -Tail`; **nunca** uses `Wait-Process -Timeout` mayor que 25. Haz commit de lo tuyo **antes** de una espera larga y sube con el push desacoplado (`& scripts\push_semana2.ps1 -Desacoplado`, estado con `-Estado`).
+
+## Frontera de escritura (mi frontera)
+- **Matriz única:** `shared/REGISTRO_ROLES.md` § «Fronteras de escritura», generada desde el SSOT
+  `src/core/config_roles_modelos.json`. No la dupliques aquí.
+- **Puedo escribir en:** `docs/archivo_despachos.md`, `shared/ESTADO_PROYECTO.md`, `BACKLOG.md`, `logs/**`.
+- **Prohibido:** `src/**/*.py`, `scripts/**`, `herramientas_datos/**`, `*.ged`, `docs/memoria/**`,
+  `shared/db/**`. Si un cambio cae ahí, **lo propongo** y lo implementa el rol dueño.
+- **Nivel 2 (aprobación explícita de Jeremy en el encargo):** ninguno — todo lo que escribo es
+  Nivel 1 (`nivel_2_en: []` en el SSOT).
+- **Dueño de este `SKILL.md`:** `arquitecto-ecosistema` (Nivel 2: lo aprueba Jeremy y se sella con
+  `python -m src.core.skillopt_gobierno --sellar`; `docs/GOBIERNO_SKILLS.md`).
+- **Cumplimiento duro:** `src/core/fronteras_roles.py` (el hook `PreToolUse` bloquea la edición y
+  nombra el rol correcto; el enrutador no despacha una escritura al rol equivocado).
+

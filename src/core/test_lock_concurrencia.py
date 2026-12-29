@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import subprocess
+import threading
 import time
 
 from src.core import delegacion, ledger, presupuesto, runner, sesion_raiz
@@ -24,6 +25,10 @@ class _PopenFalso:
             raise subprocess.TimeoutExpired(cmd="cline-cli", timeout=timeout)
         self.returncode = self._rc
         return self._rc
+
+    def poll(self):
+        """Como un `Popen` real: `None` mientras el hijo sigue vivo (`expira`)."""
+        return None if self._expira else self._rc
 
 
 def _aislar(monkeypatch, tmp_path):
@@ -165,6 +170,105 @@ def test_muerte_silenciosa_en_idempotencia_cierra_y_permite_reintento_sin_force(
     assert "fallido" in estados_clave
     assert "fallido" in ledger.ESTADOS_NO_BLOQUEANTES
     assert not ledger.ruta_lock_workspace().exists()
+
+
+def test_liberar_con_clave_o_pid_distinto_no_borra_el_lock_ajeno(monkeypatch, tmp_path):
+    """(c) Compare-and-delete: el lock ajeno solo se borra si coinciden clave Y pid."""
+    _panel, logs_dir = _aislar(monkeypatch, tmp_path)
+    ledger.adquirir_lock_workspace(
+        pid=11111, agent_id="programador", clave="clave_ajena", salida=logs_dir / "ajena.out.json"
+    )
+
+    assert ledger.liberar_lock_workspace(clave="otra_clave", pid=11111) is False
+    assert ledger.liberar_lock_workspace(clave="clave_ajena", pid=22222) is False
+    assert ledger.liberar_lock_workspace() is False  # sin criterios no se borra NADA
+    assert ledger.ruta_lock_workspace().exists()
+    assert ledger.leer_lock_workspace()["clave"] == "clave_ajena"
+
+    # Con la clave Y el pid del duenio si se libera.
+    assert ledger.liberar_lock_workspace(clave="clave_ajena", pid=11111) is True
+    assert not ledger.ruta_lock_workspace().exists()
+
+
+def test_dos_adquisiciones_concurrentes_solo_una_gana(monkeypatch, tmp_path):
+    """(d) La creacion exclusiva (`O_EXCL`) garantiza un solo duenio del lock."""
+    _panel, logs_dir = _aislar(monkeypatch, tmp_path)
+    monkeypatch.setattr(presupuesto, "pid_vivo", lambda _pid: True)  # ambos pids "vivos"
+    barrera = threading.Barrier(2)
+    resultados: list[tuple] = []
+
+    def competir(pid: int) -> None:
+        barrera.wait()  # arrancan a la vez: es una carrera real
+        try:
+            ledger.adquirir_lock_workspace(
+                pid=pid, agent_id="programador", clave=f"clave_{pid}", salida=logs_dir / f"d{pid}.out.json"
+            )
+            resultados.append(("gana", pid))
+        except ledger.WorkspaceOcupadoError as exc:
+            resultados.append(("bloqueado", pid, exc.pid_activo))
+
+    hilos = [threading.Thread(target=competir, args=(pid,)) for pid in (90001, 90002)]
+    for hilo in hilos:
+        hilo.start()
+    for hilo in hilos:
+        hilo.join(timeout=10)
+
+    ganadores = [r for r in resultados if r[0] == "gana"]
+    perdedores = [r for r in resultados if r[0] == "bloqueado"]
+    assert len(resultados) == 2, resultados
+    assert len(ganadores) == 1, resultados
+    assert len(perdedores) == 1, resultados
+    # El perdedor nombra al duenio real del lock; el archivo es del ganador.
+    assert perdedores[0][2] == ganadores[0][1]
+    assert ledger.leer_lock_workspace()["pid"] == ganadores[0][1]
+
+
+def test_el_fallback_de_bolsa_reverifica_el_lock_antes_de_lanzar(monkeypatch, tmp_path):
+    """(e) Dentro del bucle de fallback se re-verifica: un lock que aparece en medio aborta."""
+    _panel, logs_dir = _aislar(monkeypatch, tmp_path)
+    seleccion = {
+        "provider": "openrouter",
+        "model": "@preset/ejecutor-cohere-fp8",
+        "prioridad": "mid",
+        "motor": "cline",
+        "bolsa_id": "principal",
+    }
+    monkeypatch.setattr(
+        "src.core.bolsas_motores.iniciar_estado_fallback", lambda *a, **k: {"bolsas_saltadas": []}
+    )
+    monkeypatch.setattr("src.core.bolsas_motores.resolver_siguiente_bolsa", lambda *a, **k: (seleccion, None))
+    monkeypatch.setattr("src.core.bolsas_motores.preparar_ejecucion", lambda *a, **k: (["cline-cli"], {}, {}))
+    monkeypatch.setattr("src.core.bolsas_motores.registrar_procedencia_bolsa", lambda *a, **k: None)
+
+    lanzados: list[tuple] = []
+    monkeypatch.setattr(
+        "src.core.runner._despachar_en_segundo_plano", lambda *a, **k: lanzados.append(a) or {}
+    )
+
+    verificaciones = {"n": 0}
+
+    def _verificar():
+        """La 1a (antes del bucle) esta libre; la 2a (dentro del bucle) encuentra el lock."""
+        verificaciones["n"] += 1
+        if verificaciones["n"] == 1:
+            return None
+        return {
+            "completado": False,
+            "bloqueado_por_concurrencia": True,
+            "pid_activo": 424242,
+            "agent_id_activo": "programador",
+            "salida_activa": str(logs_dir / "otro.out.json"),
+            "motivo": "Workspace bloqueado por concurrencia (pid_activo=424242)",
+        }
+
+    monkeypatch.setattr("src.core.runner.verificar_lock_workspace", _verificar)
+
+    res = runner.lanzar_agente_rol("programador", "tarea con fallback", dry_run=False, detach=True)
+
+    assert verificaciones["n"] >= 2, "el bucle de fallback NO re-verifico el lock"
+    assert res["bloqueado_por_concurrencia"] is True
+    assert res["pid_activo"] == 424242
+    assert lanzados == [], "se lanzo un hijo sin re-verificar el lock dentro del bucle"
 
 
 def test_compatibilidad_lanzado_sin_pid_sigue_bloqueando_en_ventana(tmp_path):

@@ -17,6 +17,7 @@ _RAIZ = Path(__file__).resolve().parents[2]
 
 MAX_LINEAS_INDICE = 150
 MAX_LINEAS_AGENTS = 120
+MAX_REGLA_CORRECCION = 600
 
 ARCHIVOS_REQUERIDOS = (
     "AGENTS.md",
@@ -30,6 +31,12 @@ TIPOS_DECISION_REQUERIDOS = ("[ADR]", "[RECHAZADA]", "[CORRECCION]")
 
 _RE_ENV = re.compile(
     r"(?<![A-Za-z0-9_])\.env(?:\.[A-Za-z0-9_.-]+)?(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+_PATRON_COR_ENCABEZADO = re.compile(r"^###\s+\[CORRECCION\](?:\s|$)")
+_PATRON_SECCION_DEC = re.compile(r"^#{2,3}\s+")
+_PATRON_REGLA_LINEA = re.compile(
+    r"^(?:[-*]\s+)?(?:\*\*Regla:\*\*|\*\*Regla\*\*:|Regla:)\s*(.*)$",
     re.IGNORECASE,
 )
 
@@ -77,6 +84,35 @@ def _revisar_archivo_memoria(ruta: Path, rel: str) -> list[str]:
     return fallos
 
 
+def _revisar_reglas_decisiones(contenido: str, rel: str) -> list[str]:
+    """Valida que toda linea Regla: dentro de [CORRECCION] no supere MAX_REGLA_CORRECCION."""
+    fallos: list[str] = []
+    en_correccion = False
+    encabezado_actual = ""
+    for num, linea in enumerate(contenido.splitlines(), start=1):
+        limpia = linea.strip()
+        if _PATRON_COR_ENCABEZADO.match(limpia):
+            en_correccion = True
+            encabezado_actual = limpia
+            continue
+        if en_correccion and _PATRON_SECCION_DEC.match(limpia):
+            en_correccion = False
+            encabezado_actual = ""
+            continue
+        if not en_correccion:
+            continue
+        casado = _PATRON_REGLA_LINEA.match(limpia)
+        if not casado:
+            continue
+        texto_regla = casado.group(1).strip()
+        if len(texto_regla) > MAX_REGLA_CORRECCION:
+            fallos.append(
+                f"{rel}:{num}: la linea Regla: de '{encabezado_actual}' supera el tope "
+                f"de {MAX_REGLA_CORRECCION} caracteres ({len(texto_regla)})"
+            )
+    return fallos
+
+
 def verificar_memoria(raiz: Path | None = None) -> tuple[bool, list[str]]:
     """Ejecuta todas las comprobaciones de memoria persistente.
 
@@ -118,6 +154,7 @@ def verificar_memoria(raiz: Path | None = None) -> tuple[bool, list[str]]:
         for tipo in TIPOS_DECISION_REQUERIDOS:
             if tipo not in texto_dec:
                 fallos.append(f"docs/memoria/decisiones.md debe incluir al menos una entrada {tipo}")
+        fallos.extend(_revisar_reglas_decisiones(texto_dec, "docs/memoria/decisiones.md"))
 
     dir_memoria = base / "docs/memoria"
     if dir_memoria.is_dir():
