@@ -10,12 +10,12 @@
       "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
     },
     "arquitecto-ecosistema": {
-      "sha256": "41207d6d58c2dfbb75bd6b2fe68761615008a3072b1effb1d45d3e199502c215",
-      "origen": "manual:merge-yosi-20261223_1740-y-per1-b7a8768",
-      "aprobado_por": "Jeremy",
-      "fecha": "2026-12-29T00:11:52-05:00",
+      "sha256": "8296bde4d70f102bd279e6e81908e23a2d7b9e1f9a42a30a89e152620152a0cb",
+      "origen": "skillopt:20261229_0100_arquitecto-ecosistema",
+      "aprobado_por": null,
+      "fecha": "2026-12-29T01:08:43-05:00",
       "ref": null,
-      "nota": "Merge YOSI (propuesta 20261223_1740 aprobada por Jeremy) + PER1 (FinOps/higiene b7a8768 aprobada por Jeremy)"
+      "nota": "Politica de ramas por PC (YOSI/PER0) aprobada por Jeremy 29-dic-2026"
     },
     "consulta-genealogia": {
       "sha256": "e9687a469f5686101cd4512c257926a831d4f077853dd2833dc1c00bf25ce727",
@@ -34,12 +34,12 @@
       "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
     },
     "despachador": {
-      "sha256": "dfa41291694a29e15fb333336e6d53d1a94f6813c1ae8fe4fea85bf793810300",
-      "origen": "manual:revision-skills-500-26dic2026",
-      "aprobado_por": "Jeremy",
-      "fecha": "2026-12-26T22:23:17-05:00",
+      "sha256": "c3391cb5ff0cc6d15d9a4af986a24a1eec68bbe9401e8be265c1e96a48d60ae1",
+      "origen": "skillopt:20261229_0101_despachador",
+      "aprobado_por": null,
+      "fecha": "2026-12-29T01:08:44-05:00",
       "ref": null,
-      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+      "nota": "Politica de ramas por PC (YOSI/PER0) aprobada por Jeremy 29-dic-2026"
     },
     "documentador": {
       "sha256": "e2080a50fc992f952e7e44906dc4e9a5890c6568d7fd5221bf9934746d11a088",
@@ -66,12 +66,12 @@
       "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
     },
     "programador": {
-      "sha256": "f63be85acb38f16490ca6f4838ef336130d44279b8036eac9a277f8e689bc02c",
-      "origen": "manual:revision-skills-500-26dic2026",
-      "aprobado_por": "Jeremy",
-      "fecha": "2026-12-26T22:23:17-05:00",
+      "sha256": "07f394ff8ee978121815d19874708aa1b3425e49eabefdbf2b354644b237372b",
+      "origen": "skillopt:20261229_0102_programador",
+      "aprobado_por": null,
+      "fecha": "2026-12-29T01:08:45-05:00",
       "ref": null,
-      "nota": "Encargo encargo_skills_500_runbook (26-dic-2026): revision rol por rol de los 8 SKILL.md. Se aprueban los 3 cambios que estaban fuera de flujo (conteos:auto como Nivel 1 en admin-genealogia; PER1 con semana2 congelada en arquitecto-ecosistema; paso 0 Nivel/Dueno en despachador) y se aplican las correcciones del dictamen: rama PER1 y cierre sin push en programador y despachador; documentador reescrito (decia ser ingeniero de genealogia); rutas sys2_genealogia/ -> src/systems/genealogia/ en documentador y control-costos; rol inexistente investigador-genealogia -> consulta-genealogia en admin-genealogia; Nivel 2 y Dueno declarados en los 8. Doctrina: docs/GOBIERNO_SKILLS.md"
+      "nota": "Politica de ramas por PC (YOSI/PER0) aprobada por Jeremy 29-dic-2026"
     }
   }
 }
