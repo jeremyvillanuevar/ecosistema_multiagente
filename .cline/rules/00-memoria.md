@@ -35,6 +35,6 @@ Al comenzar una sesión de trabajo o diseño:
 ## 4. Cumplimiento duro (no solo en memoria)
 - La memoria orienta la conducta, pero **las reglas obligatorias se hacen cumplir en código y CI**:
   - `src/core/barrera_comandos.py` y `.cline/hooks/PreToolUse.py`: bloquean borrados masivos, reescritura de historia git, lectura de secretos y rutas prohibidas de genealogía.
-  - `src/core/memoria_check.py --check`: integrado en `.github/workflows/ci.yml` y `scripts/push_semana2.ps1`.
+  - `src/core/memoria_check.py --check`: integrado en `.github/workflows/ci.yml`, `scripts/push_rama_pc.ps1` y `scripts/sincronizar_pc.ps1 -Cierre`.
   - `src/core/candado_ssot.py`, `src/core/gen_indice_docs.py` y `src/systems/radar/audit_secrets.py`.
 - Ningún archivo dentro de `docs/memoria/` debe incluir rutas prohibidas literales ni patrones de credenciales.

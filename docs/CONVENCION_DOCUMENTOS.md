@@ -49,7 +49,7 @@ python -m src.core.gen_indice_docs
 python -m src.core.gen_indice_docs --check   # no escribe; rc 1 si falta una ficha o el índice está viejo
 ```
 
-El `--check` corre en el CI y en `scripts/push_semana2.ps1`: si falla, no se publica.
+El `--check` corre en el CI, en `scripts/push_rama_pc.ps1` y en `scripts/sincronizar_pc.ps1 -Cierre`: si falla, no se publica.
 
 ## 3. Exclusión
 

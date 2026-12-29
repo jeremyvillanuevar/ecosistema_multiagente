@@ -48,12 +48,12 @@ def test_pytest_ini_pone_la_raiz_en_pythonpath():
 # --- S2.15 (H-1/A1): el CI debe correr en la rama de trabajo y con los gates del SSOT ---
 
 
-def test_ci_dispara_en_main_y_semana2_y_el_pr_en_main():
+def test_ci_dispara_en_main_y_ramas_pc_y_el_pr_en_main():
     ci = yaml.safe_load((RAIZ / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     # PyYAML lee la clave `on` como el booleano True.
     on = ci.get("on", ci.get(True))
     assert on is not None
-    assert set(on["push"]["branches"]) == {"main", "semana2"}
+    assert set(on["push"]["branches"]) == {"main", "YOSI", "PER0"}
     assert on["pull_request"]["branches"] == ["main"]
 
 

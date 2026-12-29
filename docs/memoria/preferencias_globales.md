@@ -24,7 +24,7 @@ Esta capa separa las preferencias personales y transversales de Jeremy de las de
 
 ## 3. Delegación y flujo de ingeniería
 - **Delegar antes que editar a mano:** el arquitecto diseña, coordina, verifica y aprueba; el trabajo de edición e implementación se delega a `agy` o al rol `programador` por la vía oficial (`src.core.delegacion`).
-- **Rama y publicación:** la **única** rama de trabajo de esta PC es `PER1` (renombrada el 26-dic-2026 desde `feat/enrutamiento-validacion-usuario`); `semana2` —local y `origin/semana2`— pertenece a la laptop de YOSI y es **intocable** desde aquí (prohibido `push`, `merge`, `rename`, `delete`, `reset` o `rebase` sobre ella). Nunca `force-push`; merge a `main` solo con CI en verde y sin borrar la rama. Ojo: `scripts/push_semana2.ps1` aún exige que la rama actual sea `semana2`, así que el push parametrizado a `PER1` está pendiente en `scripts/**` (`programador`).
+- **Rama y publicación:** según `docs/POLITICA_RAMAS.md` (vigente desde el 29-dic-2026), `main` es la única rama principal y cada PC trabaja en su propia rama corta en mayúsculas (`YOSI`, `PER0`, ...; o `sesion/<slug>`). Las ramas `semana2`, `PER1` y `version-unificada` son **históricas** (no se trabaja ni se publica en ellas, pero no se borran). Nunca `force-push`; el relevo y la publicación pasan por `scripts/sincronizar_pc.ps1 -Inicio|-Cierre` y `scripts/push_rama_pc.ps1`; merge a `main` solo por PR con CI en verde y sin borrar ramas.
 
 ## 4. FinOps y llaves por propósito
 - **FinOps estricto:** respetar topes por rol y por flujo (`src/core/config_presupuesto.json`), medir costos reales y evitar gastos innecesarios.

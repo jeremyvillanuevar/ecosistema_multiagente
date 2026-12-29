@@ -1,9 +1,9 @@
 ---
 tipo: norma
 estado: vigente
-fecha: 2026-12-14
+fecha: 2026-12-29
 tema: Protocolos operativos del ecosistema
-resumen: Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bitacora y QA, y cierre con push guardado a semana2.
+resumen: Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bitacora y QA, y cierre con push guardado en la rama de la PC y PR a main.
 ---
 
 # PROTOCOLOS OPERATIVOS DEL ECOSISTEMA
@@ -13,7 +13,7 @@ resumen: Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bi
 Antes de ejecutar cualquier comando o cambio:
 1. **Leer el encargo:** abrir el archivo de encargo (o la orden directa de Jeremy) y, para ubicar documentos, el `INDICE.md` de la raíz (generado por `python -m src.core.gen_indice_docs`).
 2. **Cargar el contexto mínimo:** `shared/ontologia_ecosistema.md` (registro de activos) y `shared/REGISTRO_ROLES.md` (generado).
-3. **Confirmar la rama:** `git branch --show-current` debe decir `semana2`; si no, detenerse y reportar (no se cambia de rama).
+3. **Confirmar la rama:** `git branch --show-current` debe ser la rama de la PC (`YOSI`, `PER0` o nombre corto en mayúsculas) o `sesion/<slug>`; nunca `main`, `semana2`, `PER1` ni `version-unificada` (estas tres últimas son históricas). Al empezar en una PC, sincronizar con `scripts\sincronizar_pc.ps1 -Inicio`.
 4. **Validar Workspace:** estar en el directorio de trabajo del encargo (el hijo no hace `cd` a otra carpeta) y anotar la línea base con `& .venv\Scripts\python.exe -m pytest -q` y `& .venv\Scripts\python.exe -m ruff check .`.
 5. **Despacho (solo la sesión raíz):** un único salto con modelo forzado por rol: `python -m src.core.delegacion --agent <rol> --task-file "<ruta del encargo>" --detach --espera 18`, vigilado lanzando una vez `python -m src.core.delegacion --monitor "<salida>" --desacoplado` y consultando con `python -m src.core.delegacion --monitor "<salida>" --estado` (variando `--intervalo` entre consultas) hasta `"completado": true` (prohibido `--monitor` bloqueante sin `--desacoplado`/`--estado`). `MAX_DEPTH` es 1 y `ECOSISTEMA_DELEGATION_DEPTH` no se fija nunca a mano. PROHIBIDO delegar con `team_run_task`/`team_spawn_teammate`: heredan el modelo del padre y no fijan el del rol.
 
@@ -31,7 +31,7 @@ Durante la ejecución:
 ## 4. Protocolo de Cierre
 Al terminar:
 1. **Commit:** autor `Cline (agente IA de Jeremy Villanueva) <noreply@local>`, solo los archivos del encargo añadidos **por nombre** (`git add <archivo>`; nunca `git add -A` ni `git add .`).
-2. **Subida:** únicamente con `scripts\push_semana2.ps1`, que sube `origin semana2` tras las compuertas (auditoría de secretos, índice de documentos, pytest y ruff). Nunca a `main`, nunca `--force`.
+2. **Subida:** únicamente con `scripts\push_rama_pc.ps1` (o `scripts\sincronizar_pc.ps1 -Cierre`), que sube `origin <rama_pc>` tras las compuertas (auditoría de secretos, índices, memoria, pytest, ruff y árbol limpio). Nunca push directo a `main`, nunca a las históricas (`semana2`, `PER1`, `version-unificada`), nunca `--force`.
 3. **SSOT:** el SSOT sellado solo se vuelve a sellar por la vía del `arquitecto-ecosistema` con `candado_ssot --sellar`; el resto de roles no lo tocan.
 4. **Merge a `main`:** por pull request con el CI en verde.
 5. **Limpiar:** dejar el workspace ordenado para la siguiente tarea.

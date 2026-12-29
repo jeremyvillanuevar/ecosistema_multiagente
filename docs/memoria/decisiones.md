@@ -37,7 +37,7 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [ADR] ADR-004 · Reglas críticas en barrera ejecutiva y CI, no solo en prompts
 - **Estado:** vigente (S2.37–S2.44).
-- **Decisión:** las prohibiciones duras (secretos, reescritura git, genealogía, integridad de memoria e índice) se hacen cumplir en `src/core/barrera_comandos.py`, `.cline/hooks/PreToolUse.py`, `scripts/push_semana2.ps1` y `.github/workflows/ci.yml`.
+- **Decisión:** las prohibiciones duras (secretos, reescritura git, genealogía, integridad de memoria e índice) se hacen cumplir en `src/core/barrera_comandos.py`, `.cline/hooks/PreToolUse.py`, `scripts/push_rama_pc.ps1` y `.github/workflows/ci.yml`.
 
 ### [ADR] ADR-005 · Perímetro operativo validado y requisito previo para autonomía tipo xQc (17-dic-2026)
 - **Estado:** vigente.
@@ -162,8 +162,8 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Regla:** Acotar encargos de `programador` en pasos con margen bajo el tope de 120 iteraciones (dividiendo implementación, QA y cierre documental). Si un despacho corta sin `done`, no hace commit ni registra cierre automático: auditar `git status`, `docs/archivo_despachos.md` y `python -m src.core.salud` antes de relanzar o cerrar la entrega.
 
 ### [CORRECCION] COR-011 · Commitear el delta de contabilidad post-despacho antes del push y añadir archivos siempre por nombre
-- **Corrección:** patrón medido en F2 (19-dic-2026) y reconfirmado en F3 (20-dic-2026, `F2-H5` en `BACKLOG.md`): el cierre automático de un despacho actualiza `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md` **después** del commit del hijo, provocando que `scripts/push_semana2.ps1` aborte por cambios rastreados sin commit. Mientras `F2-H5` siga abierto, revisar `git status`, commitear explícitamente esa contabilidad antes de ejecutar el push y añadir siempre archivos **por nombre** verificando `git diff --cached --name-only` (nunca `git add -A`, para no arrastrar sidecars locales sin rastrear).
-- **Regla:** Mientras `F2-H5` siga abierto, antes de ejecutar `scripts/push_semana2.ps1`, revisar `git status` y commitear explícitamente el delta de contabilidad post-despacho en `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md`. Añadir archivos siempre por nombre verificando `git diff --cached --name-only`, nunca `git add -A`.
+- **Corrección:** patrón medido en F2 (19-dic-2026) y reconfirmado en F3 (20-dic-2026, `F2-H5` en `BACKLOG.md`): el cierre automático de un despacho actualiza `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md` **después** del commit del hijo, provocando que `scripts/push_rama_pc.ps1` aborte por cambios rastreados sin commit. Mientras `F2-H5` siga abierto, revisar `git status`, commitear explícitamente esa contabilidad antes de ejecutar el push y añadir siempre archivos **por nombre** verificando `git diff --cached --name-only` (nunca `git add -A`, para no arrastrar sidecars locales sin rastrear).
+- **Regla:** Mientras `F2-H5` siga abierto, antes de ejecutar `scripts/push_rama_pc.ps1`, revisar `git status` y commitear explícitamente el delta de contabilidad post-despacho en `docs/archivo_despachos.md` y `shared/ESTADO_PROYECTO.md`. Añadir archivos siempre por nombre verificando `git diff --cached --name-only`, nunca `git add -A`.
 
 ### [CORRECCION] COR-012 · `agy` headless no puede aprobar comandos: `--mode auto` no es lo mismo que permisos
 - **Corrección:** medido el 26-dic-2026 con `agy` 1.6.4 en este Windows, hay **dos capas** y solo una rompe el despacho:
@@ -173,6 +173,7 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Consecuencia:** un despacho por `agy` solo devuelve respuesta no vacía si la tarea no ejecuta comandos (leer archivos y razonar). Para roles que corren `pytest`/`ruff`/`git` la única vía headless es `command(*)` (decisión de gobernanza, requiere `[ADR]`) o pasar `--settings` con la lista exacta de comandos (hoy `construir_comando_agy` no pasa `--settings`).
 - **Por qué se quema la bolsa en cada intento:** `src/core/bolsas_motores.py:1005-1019` clasifica el fallo como `acciones_denegadas_headless`, pero `:1073-1078` salta a la bolsa siguiente **sin** persistir bloqueo; solo la rama de error de cuota (`:1058-1071`) llama a `bloquear_bolsa`. Por eso cada despacho reintenta `agy-gemini`, falla, reintenta `agy-claude`, falla y cae a `openrouter`, sin `logs/agy_estado.json` que lo evite.
 - **Evidencia reproducible (sin despacho hijo):** `agy -p "responde solo: OK"` → `SUCCESS` con `response: "OK"`; `agy -p "Ejecuta en la terminal: echo HOLA..."` → `denied_actions: [{action: command}]`; `agy --settings '{"permissions":{"allow":["command(*)"]}}' -p "<mismo prompt>"` → `response: "HOLA"` sin `denied_actions`.
+- **Regla:** No depender de `agy` headless (`-p`) para tareas que ejecuten comandos (`pytest`/`ruff`/`git`) sin una lista explícita en `--settings` o una decisión `[ADR]` sobre `command(*)`; para esos despachos usar `openrouter` o revisar por qué falló `acciones_denegadas_headless` antes de reintentar.
 
 ## Criterio de promoción de correcciones a skill
 Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:
