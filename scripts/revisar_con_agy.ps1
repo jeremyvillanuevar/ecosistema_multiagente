@@ -9,10 +9,10 @@
   3. Ejecuta agy en modo plan, con sandbox, desde la carpeta temporal: solo ve revision.diff.
   4. Guarda los hallazgos en %TEMP%\agy_review\revision_agy.txt, los imprime y borra el diff.
 
-  Sin parametros revisa lo no subido: cambios contra origin/semana2 (incluye lo no commiteado y los archivos nuevos).
+  Sin parametros revisa lo no subido: cambios contra origin/main (si existe; si no, HEAD), incluyendo lo no commiteado y los archivos nuevos.
 
 .PARAMETER Commit          Revisa un solo commit (git show).
-.PARAMETER Rango           Revisa un rango, p. ej. 59fb0de..semana2 (git diff).
+.PARAMETER Rango           Revisa un rango, p. ej. origin/main..HEAD (git diff).
 .PARAMETER Contexto        Objetivo de la tarea en 1-2 frases (sin secretos); ayuda al revisor.
 .PARAMETER Excluir         Pathspecs extra a excluir, separados por ;
 .PARAMETER MaxCaracteres   Tope del diff (default 150000); si lo pasa, codigo 9.
@@ -158,8 +158,8 @@ function Invoke-Revision {
             $partes = @(& $git diff --no-color $Rango -- . @excl 2>$null)
             if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: git no pudo calcular el rango '$Rango'."; return }
         } else {
-            & $git rev-parse --verify --quiet origin/semana2 2>$null | Out-Null
-            $base = if ($LASTEXITCODE -eq 0) { 'origin/semana2' } else { 'HEAD' }
+            & $git rev-parse --verify --quiet origin/main 2>$null | Out-Null
+            $base = if ($LASTEXITCODE -eq 0) { 'origin/main' } else { 'HEAD' }
             $modo = "cambios contra $base (incluye lo no commiteado y archivos nuevos)"
             $partes = @(& $git diff --no-color $base -- . @excl 2>$null)
             if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: git diff contra $base fallo."; return }

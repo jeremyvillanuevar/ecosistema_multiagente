@@ -16,7 +16,7 @@ runbooks; `docs/runbooks/RUNBOOK_USUARIO.md` §6 enlaza aquí como única fuente
 
 ```text
 [ ] a) Prerrequisitos instalados: git, Python 3.13+, agy, Cline (VS Code / Cline CLI), gh CLI
-[ ] b) Repo clonado y rama elegida (version-unificada / main una vez fusionada)
+[ ] b) Repo clonado desde main y rama de la PC creada (ej. YOSI, PER0 o <NOMBRE_PC>)
 [ ] c) .venv creado e instalado desde requirements.txt
 [ ] d) .env copiado desde la carpeta privada externa y rutas locales verificadas por PC
 [ ] e) Archivos de Cline presentes y MCP ecosistema-despacho registrado (4 tools autoApprove)
@@ -45,15 +45,21 @@ Instala o confirma la disponibilidad de estas herramientas en la PC nueva:
 ```powershell
 git clone <URL_DEL_REPO> Ecosistema_Multiagente
 Set-Location "<RUTA_REPO>"
-git checkout version-unificada   # o `main` una vez fusionada
+git switch -c <NOMBRE_PC>        # patron ^[A-Z][A-Z0-9]{1,15}$, ej. YOSI o PER0
+git push -u origin <NOMBRE_PC>
 ```
 
-**Política de ramas (resumen):**
+**Política de ramas y relevo entre PCs (resumen, `docs/POLITICA_RAMAS.md`):**
 
-- `version-unificada`: línea de unificación actual mientras se consolida el despliegue; pasa a
-  `main` por PR con CI en verde una vez fusionada.
-- `PER1` / `YOSI`: líneas de trabajo por PC/entorno según `docs/POLITICA_RAMAS.md`.
-- `semana2`: histórica y congelada; no se trabaja ni se hace push ahí.
+- `main`: única rama principal; solo entra por PR con CI en verde (`gh pr merge --merge`, sin
+  borrar ramas). Nunca push directo ni `--force`.
+- Cada PC trabaja en su propia rama corta en mayúsculas: hoy `YOSI` (laptop `YOSI-LAPTOP`) y
+  `PER0` (PC `PER02400091`).
+- `semana2`, `PER1` y `version-unificada`: **históricas**; no se trabaja ni se publica en ellas,
+  pero no se borran.
+- Relevo entre PCs: al empezar `.\scripts\sincronizar_pc.ps1 -Inicio` (`git fetch` + traer
+  `origin/main` a la rama de la PC); al terminar `.\scripts\sincronizar_pc.ps1 -Cierre` (checks +
+  push con `scripts/push_rama_pc.ps1` + PR a `main`, sin merge automático).
 - Usa un commit por trabajo cerrado, `git add` por nombre de archivo y nunca `--force`.
 
 ---

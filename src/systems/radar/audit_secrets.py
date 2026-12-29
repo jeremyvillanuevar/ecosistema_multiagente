@@ -92,6 +92,6 @@ def audit() -> bool:
 
 
 if __name__ == "__main__":
-    # Gate real (H-2): los consumidores (push_semana2.ps1, run_security_audit) deciden por el
+    # Gate real (H-2): los consumidores (push_rama_pc.ps1, sincronizar_pc.ps1, run_security_audit) deciden por el
     # codigo de salida. Sin sys.exit, la auditoria "siempre pasaba".
     sys.exit(1 if audit() else 0)

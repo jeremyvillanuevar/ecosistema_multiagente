@@ -32,9 +32,13 @@ _VERSIONES_PROTOCOLO = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 _VERSION_DEFECTO = "2025-06-18"
 _TIMEOUT_MIN, _TIMEOUT_MAX, _TIMEOUT_DEFAULT = 1, 3300, 1500
 _POLITICAS_VALIDAS = ("cascada", "solo-bolsa", "openrouter")
-# Herramientas autoaprobadas en Cline: el despacho por MCP no debe pedir clic (aprobado por
-# Jeremy el 27-dic-2026, hora Lima). Fuente unica: `despliegue_ambiente --check` la verifica.
-AUTO_APPROVE: tuple[str, ...] = ("estado_bolsas", "despachar_y_esperar")
+# Herramientas autoaprobadas en Cline: fuente unica de verdad (las 4 tools de despacho).
+AUTO_APPROVE: tuple[str, ...] = (
+    "estado_bolsas",
+    "despachar_y_esperar",
+    "despachar_async",
+    "estado_despacho",
+)
 _MAX_RESPUESTA_CHARS, _MAX_MOTIVO_CHARS = 6000, 500
 # Cola del archivo de evidencia que se lee si el resultado no trae `stdout` (el dictamen esta al final).
 _MAX_LECTURA_SALIDA = 2_000_000
@@ -737,6 +741,7 @@ def _ejecutar_despachar_async(args: dict[str, Any]) -> dict[str, Any]:
         }
         if decision_dict is not None:
             meta["enrutamiento"] = decision_dict
+            meta["aviso_fallback"] = bool(aviso_fallback)
         _escribir_json_atomico(carpeta / "meta.json", meta)
     except Exception as exc:  # noqa: BLE001
         if proc is not None and proc.poll() is None:
@@ -837,8 +842,12 @@ def _cerrar_despacho_async(
     agent = str(meta.get("agent") or "")
     resultado_deleg = _parsear_resultado_delegacion(texto_out)
     resumen: dict[str, Any] = {}
+    enrutamiento_meta = meta.get("enrutamiento") if isinstance(meta.get("enrutamiento"), dict) else None
+    aviso_fallback_meta = bool(meta.get("aviso_fallback"))
     if resultado_deleg is not None:
-        resumen = _armar_resumen_despacho(resultado_deleg, agent, elapsed_s, None, False, redactar_linea)
+        resumen = _armar_resumen_despacho(
+            resultado_deleg, agent, elapsed_s, enrutamiento_meta, aviso_fallback_meta, redactar_linea
+        )
         respuesta = resumen.get("respuesta")
         traza = resultado_deleg.get("traza_validacion_cascada")
     else:
@@ -1060,7 +1069,16 @@ def instalar_en_cline(ruta_config: Path | None = None) -> int:
         ruta_backup = destino.with_name(f"{destino.name}.bak_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
         shutil.copy2(destino, ruta_backup)
 
-    datos["mcpServers"] = {**dict(datos.get("mcpServers") or {}), _NOMBRE_SERVIDOR: entrada}
+    previos_servidores = dict(datos.get("mcpServers") or {})
+    previo_actual = previos_servidores.get(_NOMBRE_SERVIDOR)
+    previo_auto = previo_actual.get("autoApprove") if isinstance(previo_actual, dict) else []
+    fusion_auto: list[str] = []
+    for fuente in (previo_auto if isinstance(previo_auto, list) else [], AUTO_APPROVE):
+        for item in fuente:
+            if isinstance(item, str) and item not in fusion_auto:
+                fusion_auto.append(item)
+    entrada["autoApprove"] = fusion_auto
+    datos["mcpServers"] = {**previos_servidores, _NOMBRE_SERVIDOR: entrada}
     destino.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
     try:

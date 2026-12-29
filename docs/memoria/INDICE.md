@@ -50,7 +50,7 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Las reglas obligatorias de sesión raíz (cierre de memoria, ejecución en serie, `--espera 18`, reintento sin fallback, hora Lima y ledgers reales) viven explícitas en `.clinerules` (`COR-008`).
     - Regenerar `INDICE.md` con `gen_indice_docs` después de `git add` de archivos `.md` nuevos y verificar `--check` antes del commit (`COR-009`).
     - Acotar encargos de `programador` con margen bajo el tope de 120 iteraciones; si muere sin `done` no hace commit ni escribe en `docs/archivo_despachos.md`, auditar `git status`, `archivo_despachos.md` y `salud` antes de cerrar (`COR-010`).
-    - Commitear el delta de contabilidad post-despacho (`archivo_despachos.md` y `ESTADO_PROYECTO.md`) antes de `push_semana2.ps1` y añadir siempre archivos por nombre verificando `git diff --cached --name-only` (`COR-011`).
+    - Commitear el delta de contabilidad post-despacho (`archivo_despachos.md` y `ESTADO_PROYECTO.md`) antes de `push_rama_pc.ps1` y añadir siempre archivos por nombre verificando `git diff --cached --name-only` (`COR-011`).
     - Promover a skill/regla permanente las correcciones recurrentes (2+ ocurrencias).
 
 ## (c) Archivo histórico

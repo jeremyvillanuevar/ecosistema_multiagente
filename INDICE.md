@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 118 documentos con ficha, 34 excluidos de la ficha.
+Total: 121 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -13,13 +13,13 @@ Total: 118 documentos con ficha, 34 excluidos de la ficha.
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
 | [.cline/rules/00-memoria.md](.cline/rules/00-memoria.md) | Protocolo de memoria persistente (Modo Nexo) | Regla de carga al inicio, consolidacion bajo demanda al cierre con memoria_consolidador, tope de 150 lineas y enforcement en barrera y CI. |
-| [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md) | Bucle autonomo de Cline (encargo, pruebas, push) | Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a PER1 (semana2 congelada). |
+| [.cline/rules/flujo_autonomo.md](.cline/rules/flujo_autonomo.md) | Bucle autonomo de Cline (encargo, pruebas, push) | Reglas del flujo autonomo: leer encargo, implementar, pytest/ruff, revision con agy, commit y push con guarda a la rama de la PC (YOSI/PER0; semana2, PER1 y version-unificada son historicas). |
 | [docs/CONVENCION_DOCUMENTOS.md](docs/CONVENCION_DOCUMENTOS.md) | Convencion de fichas e indice de documentos | Todo .md rastreado lleva ficha YAML; INDICE.md se genera con gen_indice_docs; exclusiones con motivo. |
 | [docs/GOBIERNO_SKILLS.md](docs/GOBIERNO_SKILLS.md) | Gobierno de SKILL.md via SkillOpt (flujo y compuerta) | Un SKILL.md solo cambia por propuesta evaluada y aprobada; el sello de procedencia y la compuerta de CI cierran la edicion manual. |
-| [docs/POLITICA_RAMAS.md](docs/POLITICA_RAMAS.md) | Politica de ramas (una rama por sesion) | main es la principal; PER1 la linea de esta PC; semana2 congelada; una rama por sesion en su worktree y cierre con arbol limpio. |
+| [docs/POLITICA_RAMAS.md](docs/POLITICA_RAMAS.md) | Politica de ramas por PC y relevo entre PCs | main es la unica rama principal; cada PC trabaja en su rama corta en mayusculas (YOSI, PER0); semana2, PER1 y version-unificada son historicas; relevo con sincronizar_pc.ps1. |
 | [docs/memoria/archivo/README.md](docs/memoria/archivo/README.md) | Politica de archivo historico de memoria | Criterios y procedimiento para compactar decisiones historicas cuando INDICE.md se acerque a 150 lineas sin perder invariantes. |
 | [docs/memoria/preferencias_globales.md](docs/memoria/preferencias_globales.md) | Preferencias globales de Jeremy (Modo Nexo) | Preferencias duraderas de comunicacion, autonomia, delegacion, FinOps y limites operativos locales aplicables en todas las sesiones. |
-| [shared/PROTOCOLOS_OPERATIVOS.md](shared/PROTOCOLOS_OPERATIVOS.md) | Protocolos operativos del ecosistema | Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bitacora y QA, y cierre con push guardado a semana2. |
+| [shared/PROTOCOLOS_OPERATIVOS.md](shared/PROTOCOLOS_OPERATIVOS.md) | Protocolos operativos del ecosistema | Protocolos reales: inicio con encargo e INDICE.md, despacho forzado, bitacora y QA, y cierre con push guardado en la rama de la PC y PR a main. |
 | [shared/guardrails/GENEALOGIA.md](shared/guardrails/GENEALOGIA.md) | Guardrails de genealogia | Reglas inquebrantables del proyecto genealogico: sin FamilySearch, sin gen.py, backup y privacidad. |
 | [src/skills/consulta-genealogia/GUARDRAILS.md](src/skills/consulta-genealogia/GUARDRAILS.md) | Guardrails del agente genealogista | Reglas de seguridad del rol genealogia: sin FamilySearch, sin gen.py y verificacion manual. |
 | [src/skills/despachador/PROTOCOLOS.md](src/skills/despachador/PROTOCOLOS.md) | Protocolos del rol Admin | Reglas de despacho y operativa del rol despachador (identidad, arranque y desafio). |
@@ -37,7 +37,7 @@ Total: 118 documentos con ficha, 34 excluidos de la ficha.
 | [docs/investigacion/API_FAMILYSEARCH_EVALUACION.md](docs/investigacion/API_FAMILYSEARCH_EVALUACION.md) | API oficial de FamilySearch - expediente tecnico | Hechos verificados de la FamilySearch Developer Platform (OAuth 2.0/PKCE, User Tree vs Records, throttling), patron recomendado (§8) y puntos que solo el usuario puede verificar en el portal. |
 | [docs/memoria/INDICE.md](docs/memoria/INDICE.md) | Indice de memoria persistente del proyecto | Indice compacto (<= 150 lineas) que separa preferencias globales de Jeremy, memoria del proyecto (ADR, rechazadas, correcciones) y archivo historico. |
 | [docs/memoria/decisiones.md](docs/memoria/decisiones.md) | Registro de decisiones ADR, rechazadas y correcciones | Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CORRECCION], incluyendo criterio de promocion a skill. |
-| [docs/runbooks/RUNBOOK_USUARIO.md](docs/runbooks/RUNBOOK_USUARIO.md) | Runbook del usuario (desplegar, lanzar, vigilar y cerrar) | Guia canonica end-to-end para migrar o levantar el ecosistema en Windows, lanzar y vigilar encargos por MCP o CLI, leer codigos de salida y cerrar sin push a semana2. |
+| [docs/runbooks/RUNBOOK_USUARIO.md](docs/runbooks/RUNBOOK_USUARIO.md) | Runbook del usuario (desplegar, lanzar, vigilar y cerrar) | Guia canonica end-to-end para migrar o levantar el ecosistema en Windows, lanzar y vigilar encargos por MCP o CLI, leer codigos de salida y cerrar en la rama de la PC con PR a main. |
 | [docs/skills_portados/revisar-google-sheet-via-csv.md](docs/skills_portados/revisar-google-sheet-via-csv.md) | Skill: revisar Google Sheets via CSV local | Patron FinOps para auditar Google Sheets exportando a CSV temporal, inspeccion ligera y calculos deterministas en Python, y lectura puntual de formulas. |
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
 | [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 20-dic-2026: MVP en main, roadmap S2.11-S2.45 (F3 cerrado con la compuerta del paso 0 positiva: el alias del preset se resuelve contra la API de OpenRouter) y bloques A-E cerrados. |
@@ -114,6 +114,9 @@ Total: 118 documentos con ficha, 34 excluidos de la ficha.
 | [docs/propuestas_skills/36q_arquitecto_esperas.md](docs/propuestas_skills/36q_arquitecto_esperas.md) | Propuesta skill arquitecto-ecosistema (esperas y lectura) | Propuesta (NO aplicada) para SKILL.md de arquitecto-ecosistema: monitor desacoplado/--estado, evitar relecturas, pytest con Start-Process y anotar avance antes de esperar. |
 | [shared/skillopt/propuestas/20261216_0034_programador/resumen.md](shared/skillopt/propuestas/20261216_0034_programador/resumen.md) | Propuesta SkillOpt programador (20261216_0034) | SkillOpt programador: antes 9.0 -> despues 8.5 (US$ 0.0029). Pendiente. |
 | [shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/resumen.md](shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/resumen.md) | Propuesta SkillOpt arquitecto-ecosistema (20261223_1740) | Propuesta manual dirigida (NO aplicada) para SKILL.md de arquitecto-ecosistema: proporcionalidad y anti-deriva (amenaza real, cruce con BACKLOG.md, deseado vs observado). Pendiente. |
+| [shared/skillopt/propuestas/20261229_0100_arquitecto-ecosistema/resumen.md](shared/skillopt/propuestas/20261229_0100_arquitecto-ecosistema/resumen.md) | Propuesta SkillOpt arquitecto-ecosistema (20261229_0100) | Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de arquitecto-ecosistema. APLICADA y aprobada por Jeremy el 29-dic-2026. |
+| [shared/skillopt/propuestas/20261229_0101_despachador/resumen.md](shared/skillopt/propuestas/20261229_0101_despachador/resumen.md) | Propuesta SkillOpt despachador (20261229_0101) | Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de despachador. APLICADA y aprobada por Jeremy el 29-dic-2026. |
+| [shared/skillopt/propuestas/20261229_0102_programador/resumen.md](shared/skillopt/propuestas/20261229_0102_programador/resumen.md) | Propuesta SkillOpt programador (20261229_0102) | Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de programador. APLICADA y aprobada por Jeremy el 29-dic-2026. |
 
 ## Historico
 
@@ -190,6 +193,9 @@ Total: 118 documentos con ficha, 34 excluidos de la ficha.
 | `shared/REGISTRO_ROLES.md` | generado por src.core.gen_registro_roles (paridad exacta en test_paridad_roles_modelos) |
 | `shared/skillopt/propuestas/20261216_0034_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
 | `shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
+| `shared/skillopt/propuestas/20261229_0100_arquitecto-ecosistema/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
+| `shared/skillopt/propuestas/20261229_0101_despachador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
+| `shared/skillopt/propuestas/20261229_0102_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
 | `src/skills/admin-genealogia/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/arquitecto-ecosistema/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md` | leido como texto por test_config_ssot (candado genealogico) |

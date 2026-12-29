@@ -28,7 +28,7 @@ Lectura obligatoria al iniciar sesión para Cline (`arquitecto-ecosistema` y sub
 1. **Al iniciar:** lee este archivo y `docs/memoria/INDICE.md` (y `decisiones.md` antes de proponer arquitectura, modelos o herramientas).
 2. **Al cerrar entrega:** ejecuta consolidación bajo demanda (nunca daemon):
    `& .venv\Scripts\python.exe -m src.core.memoria_consolidador --resumen "<resumen>"`
-3. **Antes de cada push (rama de trabajo `PER1`; `semana2` es intocable desde esta PC):** ejecuta la compuerta completa (incluida en `scripts/push_semana2.ps1`):
+3. **Antes de cada push (rama de la PC: `YOSI`, `PER0`, ...; `semana2`, `PER1` y `version-unificada` son históricas):** ejecuta la compuerta completa (incluida en `scripts/push_rama_pc.ps1` y `scripts/sincronizar_pc.ps1 -Cierre`):
    - `& .venv\Scripts\python.exe -m src.core.memoria_check --check`
    - `& .venv\Scripts\python.exe -m src.core.gen_indice_docs --check`
    - `& .venv\Scripts\python.exe -m src.systems.radar.audit_secrets`

@@ -77,9 +77,11 @@ python -m src.core.skillopt_gobierno --sellar --todos --ref HEAD \
 5. El **registro de lecciones** es coherente: ids `L<nnn>` únicos, `estado` válido, `pendiente`
    sin revisor y revisada con revisor + `fecha_revision`.
 
-Exit code 2 si algo falla (fail-closed). Corre en CI; su cableado en
-`scripts/push_semana2.ps1` queda como pendiente para `programador` (esa ruta no es de
-`arquitecto-ecosistema`).
+Exit code 2 si algo falla (fail-closed). Corre en CI y en
+`scripts/sincronizar_pc.ps1 -Cierre` (que ya ejecuta `skillopt_gobierno --check`). El
+cableado directo en `scripts/push_rama_pc.ps1` (el envoltorio heredado
+`scripts/push_semana2.ps1` solo delega ahí) queda pendiente si se requiere correrlo también
+en pushes fuera de `-Cierre`.
 
 ## 6. Reparto de autoridad: SkillOpt es el **vehículo**, no el que aprueba
 
@@ -113,7 +115,7 @@ porque son decisiones de gobernanza, no conductas medibles. Se sellan con
 | Rol | Cambio | Veredicto | Por qué |
 | :--- | :--- | :--- | :--- |
 | `admin-genealogia` | Nivel 1 incluye el bloque `<!-- conteos:auto -->` (dato derivado, sin aprobación); Nivel 2 = prosa de `AGENTS.md`/`decisiones.md` **fuera** de los marcadores | **Aprobado** | Es ADR-011 aplicado: el conteo es dato derivado del `.ged` y lo escribe un script; pedir aprobación para un número generado es fricción sin juicio. |
-| `arquitecto-ecosistema` | Rama de trabajo `PER1`; `semana2` **intocable** (sin push/merge/rename/delete/reset/rebase); merge a `main` solo con CI verde | **Aprobado** | Es la política de ramas vigente (`docs/POLITICA_RAMAS.md`); el texto anterior mandaba a publicar en `semana2`, que está congelada. |
+| `arquitecto-ecosistema` | Rama de trabajo `PER1`; `semana2` **intocable** (sin push/merge/rename/delete/reset/rebase); merge a `main` solo con CI verde | **Aprobado** | Registro histórico del 26-dic-2026: entonces la política vigente usaba `PER1`. Desde el 29-dic-2026 la política vigente (`docs/POLITICA_RAMAS.md`) usa ramas por PC (`YOSI`, `PER0`, ...) y trata `semana2`, `PER1` y `version-unificada` como históricas. |
 | `despachador` | Paso 0 del modo encargo: anotar `Nivel:` y `Dueño:`; Nivel 2 sin aprobación explícita ⇒ detenerse y preguntar | **Aprobado** | Es la regla 8 de `.clinerules` hecha operativa en el único rol que abre encargos. |
 
 ## 8. El límite de 500 líneas por módulo del despacho

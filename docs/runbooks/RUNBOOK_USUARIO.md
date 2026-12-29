@@ -1,9 +1,9 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-28
+fecha: 2026-12-29
 tema: Runbook del usuario (desplegar, lanzar, vigilar y cerrar)
-resumen: Guia canonica end-to-end para migrar o levantar el ecosistema en Windows, lanzar y vigilar encargos por MCP o CLI, leer codigos de salida y cerrar sin push a semana2.
+resumen: Guia canonica end-to-end para migrar o levantar el ecosistema en Windows, lanzar y vigilar encargos por MCP o CLI, leer codigos de salida y cerrar en la rama de la PC con PR a main.
 ---
 
 # Runbook del usuario: lanzar, vigilar y cerrar un encargo
@@ -88,11 +88,10 @@ Un hijo puede tardar más que el corte de ~30 s del shell de Cline Desktop. Hay 
 **preferida** (§3.1, tool MCP) y el **respaldo** (§3.2, CLI). Las dos dejan el mismo rastro en
 `logs/` (§5.1).
 
-### 3.1 Vía preferida: la tool MCP `despachar_y_esperar`
+### 3.1 Vía preferida: servidor MCP `ecosistema-despacho`
 
 Si el servidor MCP `ecosistema-despacho` está disponible en la sesión (lo instala y lo verifica
-`python -m src.core.despliegue_ambiente`, §6), el despacho se hace con la tool
-**`despachar_y_esperar`** (`task`, `agent`, `timeout_s`), que está autoaprobada:
+`python -m src.core.despliegue_ambiente`, §6), la regla única es: con el MCP ecosistema-despacho disponible, usar despachar_async + estado_despacho para despachos largos (vuelve al instante con dispatch_id) y despachar_y_esperar para tareas cortas; CLI delegacion como respaldo.
 
 - la espera ocurre **dentro de la llamada**, en Python (`detach=False`): no hay sondeo, ni
   `--monitor`, ni keep-alive; la tool devuelve el veredicto con `completado`, `estado`, `respuesta`
@@ -185,8 +184,9 @@ Los emite `src/core/delegacion.py::_main`. La sesión raíz usa los **mismos nú
 
 ### 5.2 Cómo se cierra
 
-1. **Rama:** se trabaja en `PER1` (la línea de esta PC). `semana2` está **congelada**: no se
-   publica, no se mergea, no se renombra.
+1. **Rama:** se trabaja en la rama de tu PC (`YOSI`, `PER0` o nombre corto en mayúsculas
+   `^[A-Z][A-Z0-9]{1,15}$`). `semana2`, `PER1` y `version-unificada` son **históricas**: no se
+   trabaja ni se publica en ellas, pero no se borran.
 2. **Commit por nombre:** `git add <archivo>` uno por uno; nunca `-A` ni `.`. Un commit = un trabajo
    cerrado. Sin `--force`, sin `reset --hard`, sin reescribir historia.
 3. **Compuerta** antes de publicar (todas en verde):
@@ -199,8 +199,10 @@ Los emite `src/core/delegacion.py::_main`. La sesión raíz usa los **mismos nú
    & .venv\Scripts\python.exe -m ruff check .
    ```
 
-4. **Sin push a `semana2`.** El paso a `main` va por **PR con CI en verde**
-   (`gh pr merge --merge`, sin borrar la rama).
+4. **Publicación y relevo entre PCs:** sube con `.\scripts\push_rama_pc.ps1` o cierra el relevo
+   con `.\scripts\sincronizar_pc.ps1 -Cierre` (checks + push + PR a `main`, sin merge). El paso a
+   `main` va siempre por **PR con CI en verde** (`gh pr merge --merge`, sin borrar ramas).
+   Al empezar en una PC ejecuta `.\scripts\sincronizar_pc.ps1 -Inicio`.
 5. **Árbol limpio** al cerrar (`git status --porcelain` vacío). Si hay trabajo de otra sesión en el
    árbol, **no se commitea**: se reporta.
 
@@ -218,8 +220,8 @@ cero vive en [`shared/RUNBOOK_REDESPLIEGUE.md`](../../shared/RUNBOOK_REDESPLIEGU
 Resumen rápido:
 
 1. Instala prerrequisitos (`git`, Python 3.13+, `agy`, Cline, `gh`).
-2. Clona el repositorio, elige rama (`version-unificada` / `main`) y crea `.venv` desde
-   `requirements.txt`.
+2. Clona el repositorio desde `main`, crea tu rama de PC (`git switch -c <NOMBRE_PC>` y
+   `git push -u origin <NOMBRE_PC>`) y crea `.venv` desde `requirements.txt`.
 3. Ejecuta el bootstrap con tu `.env` privado externo:
 
    ```powershell

@@ -1,15 +1,24 @@
-"""Pruebas de la politica de ramas (una rama por sesion) y del arbol limpio (sin red)."""
+"""Pruebas de la politica de ramas por PC y del arbol limpio (sin red)."""
 
 from __future__ import annotations
 
 import pytest
 
+from src.core import git_bin
 from src.core import politica_ramas as pol
 
 
 def test_nombres_permitidos_no_reportan_fallos():
-    for rama in ("main", "PER1", "sesion/2026-12-26-gobierno", "sesion/a"):
+    for rama in ("main", "YOSI", "PER0", "OFICINA2", "sesion/2026-12-29-ramas", "sesion/a"):
         assert pol.evaluar_nombre(rama) == [], rama
+
+
+def test_ramas_historicas_se_rechazan():
+    for rama in ("semana2", "PER1", "version-unificada"):
+        fallos = pol.evaluar_nombre(rama)
+        assert len(fallos) == 1, rama
+        assert "historica" in fallos[0], rama
+        assert "PC" in fallos[0], rama
 
 
 def test_rama_por_tarea_se_rechaza():
@@ -18,14 +27,25 @@ def test_rama_por_tarea_se_rechaza():
     assert "sesion/<slug>" in fallos[0]
 
 
-def test_semana2_esta_congelada_desde_esta_pc():
-    fallos = pol.evaluar_nombre("semana2")
-    assert len(fallos) == 1
-    assert "congelada" in fallos[0]
-
-
 def test_head_desacoplado_se_reporta():
     assert pol.evaluar_nombre("") != []
+    assert pol.evaluar_nombre("HEAD") != []
+
+
+def test_resolver_git_delega_en_git_bin_y_respeta_env(tmp_path, monkeypatch):
+    falso = tmp_path / "git-falso.exe"
+    falso.write_text("", encoding="utf-8")
+    monkeypatch.setattr(git_bin.shutil, "which", lambda _name: None)
+    assert git_bin.ruta_git(entorno={git_bin.ENV_GIT: str(falso)}) == str(falso)
+    assert pol.resolver_git(entorno={git_bin.ENV_GIT: str(falso)}) == str(falso)
+
+
+def test_resolver_git_ignora_env_si_archivo_no_existe(tmp_path, monkeypatch):
+    inexistente = tmp_path / "no-existe-git.exe"
+    llamado = []
+    monkeypatch.setattr(git_bin, "ruta_git", lambda entorno=None: llamado.append(entorno) or "ok")
+    assert pol.resolver_git(entorno={git_bin.ENV_GIT: str(inexistente)}) == "ok"
+    assert llamado == [{git_bin.ENV_GIT: str(inexistente)}]
 
 
 def test_arbol_limpio_no_reporta_fallos():
@@ -55,7 +75,7 @@ def test_verificar_ok_con_estado_inyectado():
 
 
 def test_verificar_falla_si_el_arbol_tiene_cambios():
-    resultado = pol.verificar(rama="PER1", porcelana=" M src/core/x.py\n")
+    resultado = pol.verificar(rama="YOSI", porcelana=" M src/core/x.py\n")
     assert resultado["ok"] is False
     assert any("sin commitear" in fallo for fallo in resultado["fallos"])
 
@@ -74,13 +94,13 @@ def test_git_sin_binario_levanta_error(monkeypatch):
 
 
 def test_cli_check_rc_0_con_arbol_limpio(monkeypatch, capsys):
-    monkeypatch.setattr(pol, "leer_rama", lambda **_k: "PER1")
+    monkeypatch.setattr(pol, "leer_rama", lambda **_k: "PER0")
     monkeypatch.setattr(pol, "leer_arbol", lambda **_k: "")
     assert pol.main(["--check"]) == 0
     assert "Politica de ramas OK" in capsys.readouterr().out
 
 
-def test_cli_check_rc_2_con_rama_congelada(monkeypatch, capsys):
+def test_cli_check_rc_2_con_rama_historica(monkeypatch, capsys):
     monkeypatch.setattr(pol, "leer_rama", lambda **_k: "semana2")
     monkeypatch.setattr(pol, "leer_arbol", lambda **_k: "")
     assert pol.main(["--check"]) == 2
@@ -88,6 +108,6 @@ def test_cli_check_rc_2_con_rama_congelada(monkeypatch, capsys):
 
 
 def test_cli_rama_imprime_la_rama_actual(monkeypatch, capsys):
-    monkeypatch.setattr(pol, "leer_rama", lambda **_k: "PER1")
+    monkeypatch.setattr(pol, "leer_rama", lambda **_k: "YOSI")
     assert pol.main(["--rama"]) == 0
-    assert capsys.readouterr().out.strip() == "PER1"
+    assert capsys.readouterr().out.strip() == "YOSI"
