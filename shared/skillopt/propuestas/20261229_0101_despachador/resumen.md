@@ -3,12 +3,12 @@ tipo: propuesta
 estado: vigente
 fecha: 2026-12-29
 tema: Propuesta SkillOpt despachador (20261229_0101)
-resumen: Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de despachador. Pendiente de aprobacion.
+resumen: Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de despachador. APLICADA y aprobada por Jeremy el 29-dic-2026.
 ---
 
 # Propuesta SkillOpt — `despachador`
 
-- **Estado:** aprobada (Jeremy, 2026-12-29T01:08:32-05:00)
+- **Estado:** APLICADA y aprobada por Jeremy el 29-dic-2026 (2026-12-29T01:08:32-05:00)
 - **Fecha (Lima):** 2026-12-29T01:01:00-05:00
 - **Rol:** `despachador`
 - **Origen:** manual dirigido (agy) por encargo de Jeremy 29-dic-2026: politica de ramas por PC
@@ -30,4 +30,4 @@ No se modifica `## MODELO REQUERIDO (Directiva de Spawn)` ni ninguna otra secci�
 & .venv\Scripts\python.exe -m src.systems.skillopt.aplicar --propuesta shared\skillopt\propuestas\20261229_0101_despachador --aprobado-por Jeremy
 ```
 
-No aplicada en esta entrega (requiere aprobación explícita de Jeremy).
+APLICADA y aprobada por Jeremy el 29-dic-2026.

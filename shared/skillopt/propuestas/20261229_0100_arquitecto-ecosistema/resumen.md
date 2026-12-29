@@ -3,12 +3,12 @@ tipo: propuesta
 estado: vigente
 fecha: 2026-12-29
 tema: Propuesta SkillOpt arquitecto-ecosistema (20261229_0100)
-resumen: Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de arquitecto-ecosistema. Pendiente de aprobacion.
+resumen: Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de arquitecto-ecosistema. APLICADA y aprobada por Jeremy el 29-dic-2026.
 ---
 
 # Propuesta SkillOpt — `arquitecto-ecosistema`
 
-- **Estado:** aprobada (Jeremy, 2026-12-29T01:08:31-05:00)
+- **Estado:** APLICADA y aprobada por Jeremy el 29-dic-2026 (2026-12-29T01:08:31-05:00)
 - **Fecha (Lima):** 2026-12-29T01:00:00-05:00
 - **Rol:** `arquitecto-ecosistema`
 - **Origen:** manual dirigido (agy) por encargo de Jeremy 29-dic-2026: politica de ramas por PC
@@ -30,4 +30,4 @@ No se modifica `## MODELO REQUERIDO (Directiva de Spawn)` ni ninguna otra secci�
 & .venv\Scripts\python.exe -m src.systems.skillopt.aplicar --propuesta shared\skillopt\propuestas\20261229_0100_arquitecto-ecosistema --aprobado-por Jeremy
 ```
 
-No aplicada en esta entrega (requiere aprobación explícita de Jeremy).
+APLICADA y aprobada por Jeremy el 29-dic-2026.

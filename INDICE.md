@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 118 documentos con ficha, 34 excluidos de la ficha.
+Total: 121 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -114,6 +114,9 @@ Total: 118 documentos con ficha, 34 excluidos de la ficha.
 | [docs/propuestas_skills/36q_arquitecto_esperas.md](docs/propuestas_skills/36q_arquitecto_esperas.md) | Propuesta skill arquitecto-ecosistema (esperas y lectura) | Propuesta (NO aplicada) para SKILL.md de arquitecto-ecosistema: monitor desacoplado/--estado, evitar relecturas, pytest con Start-Process y anotar avance antes de esperar. |
 | [shared/skillopt/propuestas/20261216_0034_programador/resumen.md](shared/skillopt/propuestas/20261216_0034_programador/resumen.md) | Propuesta SkillOpt programador (20261216_0034) | SkillOpt programador: antes 9.0 -> despues 8.5 (US$ 0.0029). Pendiente. |
 | [shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/resumen.md](shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/resumen.md) | Propuesta SkillOpt arquitecto-ecosistema (20261223_1740) | Propuesta manual dirigida (NO aplicada) para SKILL.md de arquitecto-ecosistema: proporcionalidad y anti-deriva (amenaza real, cruce con BACKLOG.md, deseado vs observado). Pendiente. |
+| [shared/skillopt/propuestas/20261229_0100_arquitecto-ecosistema/resumen.md](shared/skillopt/propuestas/20261229_0100_arquitecto-ecosistema/resumen.md) | Propuesta SkillOpt arquitecto-ecosistema (20261229_0100) | Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de arquitecto-ecosistema. APLICADA y aprobada por Jeremy el 29-dic-2026. |
+| [shared/skillopt/propuestas/20261229_0101_despachador/resumen.md](shared/skillopt/propuestas/20261229_0101_despachador/resumen.md) | Propuesta SkillOpt despachador (20261229_0101) | Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de despachador. APLICADA y aprobada por Jeremy el 29-dic-2026. |
+| [shared/skillopt/propuestas/20261229_0102_programador/resumen.md](shared/skillopt/propuestas/20261229_0102_programador/resumen.md) | Propuesta SkillOpt programador (20261229_0102) | Actualizacion minima de politica de ramas por PC (YOSI/PER0, historicas y push_rama_pc.ps1) en SKILL.md de programador. APLICADA y aprobada por Jeremy el 29-dic-2026. |
 
 ## Historico
 
@@ -190,6 +193,9 @@ Total: 118 documentos con ficha, 34 excluidos de la ficha.
 | `shared/REGISTRO_ROLES.md` | generado por src.core.gen_registro_roles (paridad exacta en test_paridad_roles_modelos) |
 | `shared/skillopt/propuestas/20261216_0034_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
 | `shared/skillopt/propuestas/20261223_1740_arquitecto-ecosistema/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
+| `shared/skillopt/propuestas/20261229_0100_arquitecto-ecosistema/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
+| `shared/skillopt/propuestas/20261229_0101_despachador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
+| `shared/skillopt/propuestas/20261229_0102_programador/SKILL.propuesto.md` | propuesta SkillOpt de SKILL.md (system prompt propuesto, sin ficha YAML) |
 | `src/skills/admin-genealogia/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/arquitecto-ecosistema/SKILL.md` | system prompt del rol (src.core.delegacion) |
 | `src/skills/consulta-genealogia/ESPECIFICACION_DATOS.md` | leido como texto por test_config_ssot (candado genealogico) |
