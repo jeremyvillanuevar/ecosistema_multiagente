@@ -34,6 +34,9 @@ def python_falso(tmp_path, monkeypatch):
 def _config_coherente(tmp_path: Path, capsys) -> Path:
     config = tmp_path / "cline_mcp_settings.json"
     assert mcp_despacho.instalar_en_cline(config) == 0
+    datos = json.loads(config.read_text(encoding="utf-8"))
+    datos["mcpServers"][NOMBRE]["autoApprove"] = list(despliegue_ambiente.HERRAMIENTAS_AUTO_APPROVE)
+    config.write_text(json.dumps(datos, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     capsys.readouterr()
     return config
 
@@ -519,6 +522,110 @@ def test_env_origen_respaldo_variable_entorno(tmp_path, capsys, python_falso, mo
     assert "copiado" in salida_aplicar
     assert "desde-env" not in salida_aplicar
     assert str(carpeta_origen) not in salida_aplicar
+
+
+# --- autoApprove (4 tools), archivos_cline y preservacion de rutas locales ---
+
+
+def test_check_falla_si_falta_alguna_de_las_4_tools_auto_approve(tmp_path, capsys, python_falso):
+    config = _config_coherente(tmp_path, capsys)
+    datos = json.loads(config.read_text(encoding="utf-8"))
+    datos["mcpServers"][NOMBRE]["autoApprove"] = ["estado_bolsas", "despachar_y_esperar"]
+    config.write_text(json.dumps(datos), encoding="utf-8")
+
+    rc = despliegue_ambiente._main(["--check", "--ruta-config", str(config)])
+    salida = capsys.readouterr().out
+    assert rc != 0
+    assert "mcp_auto_approve" in salida
+    assert "despachar_async" in salida
+    assert "estado_despacho" in salida
+
+
+def test_aplicar_asegura_4_tools_auto_approve_y_preserva_extras(tmp_path, capsys, python_falso):
+    config = tmp_path / "cline_mcp_settings.json"
+    config.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    NOMBRE: {
+                        "command": "viejo",
+                        "autoApprove": ["mi_tool_personalizada", "estado_bolsas"],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rc = despliegue_ambiente._main(["--aplicar", "--ruta-config", str(config)])
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    datos = json.loads(config.read_text(encoding="utf-8"))
+    auto = datos["mcpServers"][NOMBRE]["autoApprove"]
+    assert "mi_tool_personalizada" in auto
+    for tool in despliegue_ambiente.HERRAMIENTAS_AUTO_APPROVE:
+        assert tool in auto, tool
+
+
+def test_archivos_cline_completo_y_faltantes_informativo(tmp_path):
+    raiz = tmp_path / "repo_cline"
+    raiz.mkdir()
+
+    incompleto = despliegue_ambiente._verificar_archivos_cline(raiz=raiz)
+    assert incompleto["paso"] == "archivos_cline"
+    assert incompleto["ok"] is False
+    assert incompleto["informativo"] is True
+    for nombre in (".clinerules", ".clineignore", ".cline/rules/", ".cline/hooks/PreToolUse.py"):
+        assert nombre in incompleto["detalle"], nombre
+
+    (raiz / ".clinerules").write_text("", encoding="utf-8")
+    (raiz / ".clineignore").write_text("", encoding="utf-8")
+    (raiz / ".cline" / "rules").mkdir(parents=True)
+    (raiz / ".cline" / "hooks").mkdir(parents=True)
+    (raiz / ".cline" / "hooks" / "PreToolUse.py").write_text("", encoding="utf-8")
+
+    completo = despliegue_ambiente._verificar_archivos_cline(raiz=raiz)
+    assert completo["paso"] == "archivos_cline"
+    assert completo["ok"] is True
+    assert completo["informativo"] is True
+
+
+def test_aplicar_env_forzar_preserva_rutas_locales_vacias_en_origen(tmp_path):
+    destino = tmp_path / "repo" / ".env"
+    destino.parent.mkdir(parents=True)
+    destino.write_text(
+        "OPENROUTER_API_KEY=llave_vieja\n"
+        "GENEALOGIA_ROOT=C:\\Local\\Root\n"
+        "GENEALOGIA_DIR=C:\\Local\\Dir\n"
+        "GENEALOGIA_REPO_DIR=C:\\Local\\Repo\n",
+        encoding="utf-8",
+    )
+    origen = tmp_path / "drive" / ".env"
+    origen.parent.mkdir(parents=True)
+    origen.write_text(
+        "OPENROUTER_API_KEY=llave_nueva_secreta\n"
+        "GENEALOGIA_ROOT=\n"
+        "GENEALOGIA_DIR=C:\\Origen\\Dir\n"
+        "GDRIVEAPIJSON=dummy_json_val\n",
+        encoding="utf-8",
+    )
+
+    paso = despliegue_ambiente.aplicar_env_origen(origen, destino=destino, forzar=True)
+    assert paso["ok"] is True
+    assert "sobrescrito" in paso["detalle"]
+    assert "GENEALOGIA_ROOT" in paso["detalle"]
+    assert "GENEALOGIA_REPO_DIR" in paso["detalle"]
+    assert "GENEALOGIA_DIR" not in paso["detalle"]
+    # Nunca imprime valores ni rutas
+    for prohibido in ("llave_nueva_secreta", "llave_vieja", "dummy_json_val", "C:\\Local\\Root", "C:\\Local\\Repo"):
+        assert prohibido not in paso["detalle"]
+
+    contenido = destino.read_text(encoding="utf-8")
+    assert "OPENROUTER_API_KEY=llave_nueva_secreta" in contenido
+    assert "GENEALOGIA_ROOT=C:\\Local\\Root" in contenido
+    assert "GENEALOGIA_DIR=C:\\Origen\\Dir" in contenido
+    assert "GENEALOGIA_REPO_DIR=C:\\Local\\Repo" in contenido
+    assert "GDRIVEAPIJSON=dummy_json_val" in contenido
 
 
 

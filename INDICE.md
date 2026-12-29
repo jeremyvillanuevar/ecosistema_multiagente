@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 118 documentos con ficha, 36 excluidos de la ficha.
+Total: 118 documentos con ficha, 34 excluidos de la ficha.
 
 ## Vigente
 
@@ -46,7 +46,7 @@ Total: 118 documentos con ficha, 36 excluidos de la ficha.
 | [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
 | [shared/RUNBOOK_MODELO_SESION_RAIZ.md](shared/RUNBOOK_MODELO_SESION_RAIZ.md) | Modelo de la sesion raiz de Cline Desktop (preset fp8) | Como dejar la sesion raiz de Cline Desktop en @preset/ejecutor-cohere-fp8: donde vive el modelo, los pasos de la UI, la via sancionada que lo fuerza y como verificarlo sin tocar ~/.cline. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
-| [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook: redespliegue del entorno (puntero canonico) | Puntero a la unica fuente canonica de despliegue y migracion de ambiente en docs/runbooks/RUNBOOK_USUARIO.md seccion 6. |
+| [shared/RUNBOOK_REDESPLIEGUE.md](shared/RUNBOOK_REDESPLIEGUE.md) | Runbook unico de despliegue en una PC nueva | Guia unica paso a paso para levantar Ecosistema_Multiagente en una PC Windows nueva (prerrequisitos, repo, .venv, .env, Cline y MCP, buzon Telegram opcional y verificacion final). |
 | [shared/RUNBOOK_SKILLOPT.md](shared/RUNBOOK_SKILLOPT.md) | Runbook SkillOpt y juez agy seleccionable | Como importar y revisar lecciones, generar propuestas de SKILL.md evaluadas en clones, aplicarlas con aprobacion humana y usar el juez agy con calibracion Haiku. |
 | [shared/ontologia_ecosistema.md](shared/ontologia_ecosistema.md) | Ontologia del ecosistema (registro de activos) | Registro de activos con rutas relativas y mapa de navegacion del ecosistema multiagente. |
 | [src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md](src/core/docs/ARQUITECTURA_CIRCUITO_DELEGACION.md) | Arquitectura del circuito de delegacion | Enrutamiento mas cortacircuito anti-spawn: como se despacha un rol con su modelo forzado y sin re-entrada. |
@@ -184,8 +184,6 @@ Total: 118 documentos con ficha, 36 excluidos de la ficha.
 | `.cline/skills/openrouter/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
 | `.cline/skills/python-pytest-ruff/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
 | `.cline/skills/sqlite/SKILL.md` | frontmatter propio de la herramienta Cline (name == carpeta) |
-| `INDICE.md` | generado por src.core.gen_indice_docs; no se edita a mano |
-| `INDICE.md` | generado por src.core.gen_indice_docs; no se edita a mano |
 | `INDICE.md` | generado por src.core.gen_indice_docs; no se edita a mano |
 | `README.md` | punto de entrada del repositorio; la tarea 20 indica no tocarlo |
 | `shared/RADAR_TECNOLOGICO.md` | tabla editada y leida por la etapa 4 del radar (artefacto derivado) |

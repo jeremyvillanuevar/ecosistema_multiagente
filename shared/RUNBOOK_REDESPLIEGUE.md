@@ -1,37 +1,214 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-28
-tema: Runbook: redespliegue del entorno (puntero canonico)
-resumen: Puntero a la unica fuente canonica de despliegue y migracion de ambiente en docs/runbooks/RUNBOOK_USUARIO.md seccion 6.
+fecha: 2026-12-29
+tema: Runbook unico de despliegue en una PC nueva
+resumen: Guia unica paso a paso para levantar Ecosistema_Multiagente en una PC Windows nueva (prerrequisitos, repo, .venv, .env, Cline y MCP, buzon Telegram opcional y verificacion final).
 ---
 
-# RUNBOOK · Redespliegue del Ecosistema Multiagente
+# RUNBOOK · Despliegue completo en una PC nueva
 
-> **Fuente canónica única:** el procedimiento completo end-to-end para migrar o levantar el
-> ecosistema en una laptop o PC Windows nueva vive en
-> [`docs/runbooks/RUNBOOK_USUARIO.md` §6 — Despliegue en un ambiente nuevo](../docs/runbooks/RUNBOOK_USUARIO.md#6-despliegue-en-un-ambiente-nuevo).
+Este documento es el **único punto de entrada paso a paso** para desplegar
+`Ecosistema_Multiagente` en una PC Windows nueva desde cero. No dupliques estos pasos en otros
+runbooks; `docs/runbooks/RUNBOOK_USUARIO.md` §6 enlaza aquí como única fuente de verdad.
 
-Este archivo se mantiene como **puntero corto** para no romper enlaces históricos desde otros
-documentos (`shared/PROTOCOLOS_OPERATIVOS.md`, `shared/RUNBOOK_BUZON_ORDENES.md`,
-`shared/RUNBOOK_PUBLICACION_GITHUB.md`). **No dupliques pasos aquí.**
+## Checklist rápida
 
-## Resumen de principios (SSOT de entorno)
+```text
+[ ] a) Prerrequisitos instalados: git, Python 3.13+, agy, Cline (VS Code / Cline CLI), gh CLI
+[ ] b) Repo clonado y rama elegida (version-unificada / main una vez fusionada)
+[ ] c) .venv creado e instalado desde requirements.txt
+[ ] d) .env copiado desde la carpeta privada externa y rutas locales verificadas por PC
+[ ] e) Archivos de Cline presentes y MCP ecosistema-despacho registrado (4 tools autoApprove)
+[ ] f) Tarea programada opcional EcosistemaBuzonOrdenes evaluada (SOLO 1 PC a la vez)
+[ ] g) Verificación final completa en verde (incl. prueba humo del servidor MCP)
+```
 
-- El **código** vive en Git; el entorno virtual (`.venv/`) es **local y desechable** y se recrea
-  desde `requirements.txt` (Python **3.14 recomendado**, **3.13+ aceptado**; verificar con
-  `py -0p`).
-- Los **secretos** y rutas locales viven en `.env` (copiado desde `.env.example`, siempre fuera de
-  Git). Nunca uses rutas hardcodeadas de un equipo particular.
-- Las credenciales de CLI/IDE (`agy login`, `cline auth`) viven fuera del repositorio y se
-  configuran por equipo.
-- El diagnóstico y registro del servidor MCP `ecosistema-despacho` se ejecutan con:
+---
+
+## a) Prerrequisitos
+
+Instala o confirma la disponibilidad de estas herramientas en la PC nueva:
+
+| Herramienta | Verificación | Notas |
+| :--- | :--- | :--- |
+| `git` | `git --version` | Configura identidad local con `git config user.name` y `git config user.email`. |
+| Python 3.13+ | `py -0p` | Recomendado Python 3.14 (alineado con CI y `ruff.toml`); 3.13+ aceptado. |
+| `agy` (Antigravity CLI) | `agy --version` | Tras instalar, autentica con `agy login`. El script `despliegue_ambiente --aplicar` agrega `%LOCALAPPDATA%\agy\bin` al `PATH` del usuario si falta. |
+| Cline (VS Code / Cline CLI) | `cline --version` | Tras instalar, autentica con `cline auth` (interactivo; sin pasar llaves por línea de comando). |
+| `gh` CLI | `gh --version` | Necesario para revisar/fusionar PRs (`gh auth login`). |
+
+---
+
+## b) Clonar el repositorio y elegir rama
 
 ```powershell
-& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --check
+git clone <URL_DEL_REPO> Ecosistema_Multiagente
+Set-Location "<RUTA_REPO>"
+git checkout version-unificada   # o `main` una vez fusionada
+```
+
+**Política de ramas (resumen):**
+
+- `version-unificada`: línea de unificación actual mientras se consolida el despliegue; pasa a
+  `main` por PR con CI en verde una vez fusionada.
+- `PER1` / `YOSI`: líneas de trabajo por PC/entorno según `docs/POLITICA_RAMAS.md`.
+- `semana2`: histórica y congelada; no se trabaja ni se hace push ahí.
+- Usa un commit por trabajo cerrado, `git add` por nombre de archivo y nunca `--force`.
+
+---
+
+## c) Crear `.venv` e instalar dependencias
+
+El entorno virtual `.venv/` es **local y desechable** (no se versiona ni se copia entre PCs).
+
+```powershell
+py -3.14 -m venv .venv   # o `py -3.13 -m venv .venv` si usas 3.13
+& .venv\Scripts\python.exe -m pip install --upgrade pip
+& .venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+---
+
+## d) Configurar `.env` desde la carpeta privada externa
+
+Los **secretos compartidos** (llaves LLM, Telegram, Google Drive API / rclone) viven en un
+`.env` maestro en una carpeta privada externa (Drive sin compartir), nunca en Git.
+
+Ejecuta el bootstrap indicando la carpeta (o archivo) donde reside ese `.env`:
+
+```powershell
+& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --aplicar --env-origen "<RUTA_CARPETA_PRIVADA_ENV>"
+```
+
+- También puedes definir `ECOSISTEMA_ENV_ORIGEN` con la ruta a la carpeta o al archivo `.env`.
+- Por defecto, si `.env` ya existe en la raíz del repo, **no** se sobrescribe.
+- Con `--forzar-env` sí se sobrescribe con los secretos del origen, **preservando** los valores
+  locales de las rutas específicas por PC si el `.env` de origen las trae vacías:
+  - `GENEALOGIA_ROOT`
+  - `GENEALOGIA_DIR`
+  - `GENEALOGIA_REPO_DIR`
+- Configura esas tres rutas **por PC** (rutas cortas, límite Windows `MAX_PATH < 260`) para no
+  mezclar letras de unidad entre equipos.
+- Si prefieres crearlo manualmente, copia `.env.example` a `.env` y completa las claves locales
+  (incluyendo la sección opcional `GDRIVEAPIJSON`, `GDRIVEAPICLIENTID`, `GDRIVEAPISECRET`).
+- **Seguridad:** nunca commitees `.env`, nunca compartas la carpeta privada y nunca imprimas
+  valores de `.env` en consola, logs o chats. Política de llaves: `shared/RUNBOOK_LLAVES_POR_PROPOSITO.md`.
+
+---
+
+## e) Archivos de Cline y servidor MCP `ecosistema-despacho`
+
+### Archivos de Cline versionados en el repo
+
+Al clonar el repositorio ya quedan disponibles (y `despliegue_ambiente --check` los reporta en el
+paso informativo `archivos_cline`):
+
+- `.clinerules` — reglas raíz de enrutamiento, seguridad y vía de despacho obligatoria.
+- `.clineignore` — exclusiones para el contexto de Cline.
+- `.cline/rules/` — reglas de memoria y flujo autónomo (`00-memoria.md`, `flujo_autonomo.md`).
+- `.cline/hooks/PreToolUse.py` — hook fail-closed de barrera de comandos.
+- `.cline/skills/` — habilidades locales de Cline para el ecosistema.
+
+### Registro del servidor MCP
+
+Al ejecutar:
+
+```powershell
 & .venv\Scripts\python.exe -m src.core.despliegue_ambiente --aplicar
 ```
 
-Para la checklist completa (Ecosistema, buzón de Telegram en solo 1 PC, carpeta sincronizada de
-corpus externo, repo companion y autenticación local), sigue
-[`docs/runbooks/RUNBOOK_USUARIO.md` §6](../docs/runbooks/RUNBOOK_USUARIO.md#6-despliegue-en-un-ambiente-nuevo).
+se registra (o actualiza de forma idempotente) la entrada `ecosistema-despacho` en:
+
+```text
+%USERPROFILE%\.cline\data\settings\cline_mcp_settings.json
+```
+
+con `autoApprove` asegurando las **4 herramientas** (sin perder otras herramientas que el usuario
+ya tuviera aprobadas):
+
+- `estado_bolsas`
+- `despachar_y_esperar`
+- `despachar_async`
+- `estado_despacho`
+
+Referencia sin rutas personales: [`docs/runbooks/cline_mcp_settings.example.json`](../docs/runbooks/cline_mcp_settings.example.json).
+
+---
+
+## f) Tarea programada opcional `EcosistemaBuzonOrdenes` (buzón Telegram)
+
+> **Advertencia crítica:** activa el buzón de Telegram en **SOLO 1 PC a la vez**. Si dos equipos
+> corren long-polling con el mismo token, Telegram devuelve `409 Conflict` y ambos pierden
+> mensajes. **No se crea automáticamente** durante `despliegue_ambiente --aplicar`.
+
+Si decides activar el buzón en **esta** PC (con `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`
+configurados en `.env`), puedes usar el script helper o registrar la tarea manualmente:
+
+```powershell
+# Opción recomendada (idempotente, desde la raíz del repo):
+.\scripts\registrar_buzon_autoarranque.ps1 -Registrar
+.\scripts\registrar_buzon_autoarranque.ps1 -Estado
+```
+
+Comando equivalente directo en PowerShell (`Register-ScheduledTask` al iniciar sesión, sin
+elevación de privilegios):
+
+```powershell
+$RutaRepo = "<RUTA_REPO>"
+$PythonVenv = Join-Path $RutaRepo ".venv\Scripts\python.exe"
+$Accion = New-ScheduledTaskAction `
+    -Execute $PythonVenv `
+    -Argument "-m src.core.buzon_ordenes iniciar" `
+    -WorkingDirectory $RutaRepo
+$Disparador = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$Ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+$Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+
+Register-ScheduledTask `
+    -TaskName "EcosistemaBuzonOrdenes" `
+    -Action $Accion `
+    -Trigger $Disparador `
+    -Settings $Ajustes `
+    -Principal $Principal `
+    -Description "Buzon de ordenes del Ecosistema Multiagente (Telegram + cola local)" `
+    -Force
+```
+
+Antes de migrar el buzón a otra PC, desregístralo en la anterior con
+`.\scripts\registrar_buzon_autoarranque.ps1 -Quitar` (ver `shared/RUNBOOK_BUZON_ORDENES.md`).
+
+---
+
+## g) Checklist de verificación final
+
+Ejecuta estas comprobaciones desde la raíz del repo:
+
+```powershell
+& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --check
+& .venv\Scripts\python.exe -m pytest -q
+& .venv\Scripts\python.exe -m ruff check src
+& .venv\Scripts\python.exe -m src.core.candado_ssot --check
+& .venv\Scripts\python.exe -m src.core.skillopt_gobierno --check
+& .venv\Scripts\python.exe -m src.core.gen_indice_docs --check
+```
+
+**Prueba humo del servidor MCP** (verifica respuesta JSON-RPC `tools/list` sin lanzar agentes):
+
+```powershell
+'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | & .venv\Scripts\python.exe -m src.core.mcp_despacho
+```
+
+Debe devolver una línea JSON con las 4 herramientas: `despachar_y_esperar`, `estado_bolsas`,
+`despachar_async` y `estado_despacho`.
+
+### Pasos de autenticación local (por PC)
+
+```powershell
+agy login
+cline auth
+gh auth login
+```
+
+Al dar de baja un equipo anterior, revoca las claves de API asociadas a ese equipo en tu
+proveedor.

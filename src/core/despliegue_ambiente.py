@@ -5,10 +5,12 @@ Verifica y aplica los requisitos de arranque de una maquina nueva:
 1. existe el interprete del `.venv` del repo (`<raiz>/.venv/Scripts/python.exe`);
 2. la entrada MCP `ecosistema-despacho` esta instalada y es coherente con
    `src.core.mcp_despacho.construir_entrada_cline()` (comando, args, cwd, timeout,
-   `disabled` y `autoApprove` que incluye `despachar_y_esperar`);
-3. `agy_exe`: el ejecutable de `agy` se localiza con la MISMA resolucion que el despacho
+   `disabled` y `autoApprove` que incluye las 4 herramientas de despacho);
+3. `archivos_cline` (informativo): presencia de `.clinerules`, `.clineignore`, `.cline/rules/`
+   y `.cline/hooks/PreToolUse.py` en la raiz del repo;
+4. `agy_exe`: el ejecutable de `agy` se localiza con la MISMA resolucion que el despacho
    (`roles_repo.encontrar_agy`: PATH o `<perfil>\\AppData\\Local\\agy\\bin\\agy.exe`);
-4. `agy_en_path`: su carpeta esta en el PATH **del usuario** (`HKCU\\Environment`, leido del
+5. `agy_en_path`: su carpeta esta en el PATH **del usuario** (`HKCU\\Environment`, leido del
    registro, nunca del shell).
 
 Los pasos 3 y 4 son INFORMATIVOS: sin `agy` el despacho por `openrouter` funciona, asi que no
@@ -28,9 +30,11 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -38,6 +42,18 @@ from typing import Any
 _ROOT = Path(__file__).resolve().parents[2]
 NOMBRE_SERVIDOR = "ecosistema-despacho"
 HERRAMIENTA_CLAVE = "despachar_y_esperar"
+HERRAMIENTAS_AUTO_APPROVE: tuple[str, ...] = (
+    "estado_bolsas",
+    "despachar_y_esperar",
+    "despachar_async",
+    "estado_despacho",
+)
+ARCHIVOS_CLINE_ESPERADOS: tuple[str, ...] = (
+    ".clinerules",
+    ".clineignore",
+    ".cline/rules",
+    ".cline/hooks/PreToolUse.py",
+)
 _TIMEOUT_IMPORT_S = 120
 # Instalacion de agy en el perfil del usuario, derivada de `Path.home()` (nunca de una variable
 # del shell: la barrera F2 prohibe leer el entorno desde este modulo).
@@ -110,10 +126,66 @@ def _verificar_env_origen(origen: Path) -> dict[str, Any]:
     )
 
 
+_RE_LINEA_ENV = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+
+
+def _valor_env_sin_comillas(crudo: str) -> str:
+    valor = crudo.strip()
+    if len(valor) >= 2 and valor[0] == valor[-1] and valor[0] in ("'", '"'):
+        valor = valor[1:-1].strip()
+    return valor
+
+
+def _fusionar_rutas_locales_en_env(contenido_origen: str, rutas_locales: Mapping[str, str]) -> tuple[str, list[str]]:
+    """Preserva rutas locales por PC si el `.env` de origen las trae vacias o ausentes.
+
+    Nunca registra ni devuelve los valores, solo los nombres de las claves preservadas.
+    """
+    if not rutas_locales:
+        return contenido_origen, []
+    claves_objetivo = set(rutas_locales)
+    claves_en_origen_con_valor: set[str] = set()
+    lineas_origen = contenido_origen.splitlines()
+    nuevas_lineas: list[str] = []
+    preservadas: list[str] = []
+    for linea in lineas_origen:
+        coincidencia = _RE_LINEA_ENV.match(linea)
+        if not coincidencia:
+            nuevas_lineas.append(linea)
+            continue
+        clave, resto = coincidencia.group(1), coincidencia.group(2)
+        if clave not in claves_objetivo:
+            nuevas_lineas.append(linea)
+            continue
+        valor_origen = _valor_env_sin_comillas(resto)
+        if valor_origen:
+            claves_en_origen_con_valor.add(clave)
+            nuevas_lineas.append(linea)
+        else:
+            nuevas_lineas.append(f"{clave}={rutas_locales[clave]}")
+            if clave not in preservadas:
+                preservadas.append(clave)
+    for clave, valor_local in rutas_locales.items():
+        if clave not in claves_en_origen_con_valor and clave not in preservadas:
+            nuevas_lineas.append(f"{clave}={valor_local}")
+            preservadas.append(clave)
+    if not preservadas:
+        return contenido_origen, []
+    salto = "\r\n" if "\r\n" in contenido_origen else "\n"
+    final = salto.join(nuevas_lineas)
+    if contenido_origen.endswith(("\r\n", "\n")):
+        final += salto
+    return final, preservadas
+
+
 def aplicar_env_origen(
     origen: Path, *, destino: Path | None = None, forzar: bool = False
 ) -> dict[str, Any]:
-    """Copia `.env` desde `origen` hacia el repo sin imprimir contenido ni sobrescribir sin `forzar`."""
+    """Copia `.env` desde `origen` hacia el repo sin imprimir contenido ni sobrescribir sin `forzar`.
+
+    Con `forzar=True` sobre un `.env` ya existente, preserva las rutas locales
+    (`CLAVES_RUTAS_EXTERNAS`) que el origen traiga vacias o no incluya.
+    """
     ruta_destino = Path(destino) if destino is not None else ruta_dotenv()
     if not origen.is_file():
         return _paso("env_copia", False, "origen no encontrado: no se copio .env", informativo=True)
@@ -125,8 +197,23 @@ def aplicar_env_origen(
             "omitido: .env ya existe en el repo (usa --forzar-env para sobrescribir)",
         )
     try:
+        if origen.resolve() == ruta_destino.resolve():
+            return _paso("env_copia", True, "omitido: el origen y el destino son el mismo archivo")
+    except OSError:
+        pass
+    rutas_locales = _leer_claves_rutas_dotenv(ruta_destino) if existia else {}
+    preservadas: list[str] = []
+    try:
         ruta_destino.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(origen, ruta_destino)
+        if existia and rutas_locales:
+            contenido_origen = origen.read_text(encoding="utf-8", errors="replace")
+            contenido_final, preservadas = _fusionar_rutas_locales_en_env(contenido_origen, rutas_locales)
+            if preservadas:
+                ruta_destino.write_text(contenido_final, encoding="utf-8")
+            else:
+                shutil.copy2(origen, ruta_destino)
+        else:
+            shutil.copy2(origen, ruta_destino)
     except shutil.SameFileError:
         return _paso("env_copia", True, "omitido: el origen y el destino son el mismo archivo")
     except OSError as exc:
@@ -137,7 +224,8 @@ def aplicar_env_origen(
             informativo=True,
         )
     if existia:
-        return _paso("env_copia", True, "copiado: .env sobrescrito desde el origen (--forzar-env)")
+        extra = f"; rutas locales preservadas: {', '.join(preservadas)}" if preservadas else ""
+        return _paso("env_copia", True, f"copiado: .env sobrescrito desde el origen (--forzar-env){extra}")
     return _paso("env_copia", True, "copiado: .env creado desde el origen")
 
 
@@ -212,7 +300,27 @@ def _verificar_rutas_externas(
     return _paso(
         "rutas_externas",
         False,
-        f"{resumen}; configuralas en .env (ver docs/runbooks/RUNBOOK_USUARIO.md seccion 6)",
+        f"{resumen}; configuralas en .env (ver shared/RUNBOOK_REDESPLIEGUE.md)",
+        informativo=True,
+    )
+
+
+def _verificar_archivos_cline(*, raiz: Path | None = None) -> dict[str, Any]:
+    """Paso informativo `archivos_cline`: presencia de configuracion versionada de Cline."""
+    base = Path(raiz) if raiz is not None else _ROOT
+    faltantes: list[str] = []
+    for rel in ARCHIVOS_CLINE_ESPERADOS:
+        objetivo = base / rel
+        existe = objetivo.is_dir() if rel == ".cline/rules" else objetivo.is_file()
+        if not existe:
+            faltantes.append(rel + ("/" if rel == ".cline/rules" else ""))
+    if not faltantes:
+        etiquetas = ", ".join(rel + ("/" if rel == ".cline/rules" else "") for rel in ARCHIVOS_CLINE_ESPERADOS)
+        return _paso("archivos_cline", True, f"presentes: {etiquetas}", informativo=True)
+    return _paso(
+        "archivos_cline",
+        False,
+        f"faltantes en la raiz del repo: {', '.join(faltantes)}",
         informativo=True,
     )
 
@@ -450,9 +558,67 @@ def _verificar_entrada(ruta: Path, entrada: dict[str, Any]) -> list[dict[str, An
         _paso("mcp_disabled", actual.get("disabled") is False, f"disabled={actual.get('disabled')!r} (esperado False)")
     )
     auto = actual.get("autoApprove")
-    auto_ok = isinstance(auto, list) and HERRAMIENTA_CLAVE in auto
-    pasos.append(_paso("mcp_auto_approve", auto_ok, f"autoApprove={auto!r} debe incluir '{HERRAMIENTA_CLAVE}'"))
+    if isinstance(auto, list):
+        faltantes = [h for h in HERRAMIENTAS_AUTO_APPROVE if h not in auto]
+        auto_ok = not faltantes
+        detalle_auto = (
+            f"autoApprove={auto!r} incluye las {len(HERRAMIENTAS_AUTO_APPROVE)} herramientas esperadas"
+            if auto_ok
+            else f"autoApprove={auto!r} faltan: {', '.join(faltantes)}"
+        )
+    else:
+        auto_ok = False
+        detalle_auto = f"autoApprove={auto!r} debe ser lista con: {', '.join(HERRAMIENTAS_AUTO_APPROVE)}"
+    pasos.append(_paso("mcp_auto_approve", auto_ok, detalle_auto))
     return pasos
+
+
+def _leer_auto_approve_actual(ruta: Path) -> list[str]:
+    """Lee las herramientas previas en `autoApprove` de `ecosistema-despacho` sin fallar."""
+    datos, motivo = _cargar_config(ruta)
+    if motivo is not None or not datos:
+        return []
+    servidores = datos.get("mcpServers") or {}
+    actual = servidores.get(NOMBRE_SERVIDOR) if isinstance(servidores, dict) else None
+    auto = actual.get("autoApprove") if isinstance(actual, dict) else None
+    if not isinstance(auto, list):
+        return []
+    return [item for item in auto if isinstance(item, str)]
+
+
+def _asegurar_auto_approve(ruta: Path, previos: list[str]) -> bool:
+    """Asegura las 4 herramientas en `autoApprove` conservando entradas previas del usuario."""
+    datos, motivo = _cargar_config(ruta)
+    if motivo is not None or not datos:
+        return False
+    servidores = datos.get("mcpServers")
+    actual = servidores.get(NOMBRE_SERVIDOR) if isinstance(servidores, dict) else None
+    if not isinstance(actual, dict):
+        return False
+    fusionado: list[str] = []
+    for fuente in (previos, actual.get("autoApprove") or [], HERRAMIENTAS_AUTO_APPROVE):
+        if not isinstance(fuente, (list, tuple)):
+            continue
+        for item in fuente:
+            if isinstance(item, str) and item not in fusionado:
+                fusionado.append(item)
+    if actual.get("autoApprove") == fusionado:
+        return True
+    actual["autoApprove"] = fusionado
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=ruta.parent, prefix=".tmp_mcp_", suffix=".json", delete=False
+        ) as tf:
+            tf.write(json.dumps(datos, ensure_ascii=False, indent=2) + "\n")
+            tmp_path = Path(tf.name)
+        os.replace(tmp_path, ruta)
+    except OSError:
+        return False
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    return True
 
 
 def _verificar_import() -> dict[str, Any]:
@@ -488,11 +654,13 @@ def verificar(
     ruta_env: Path | None = None,
     entorno: dict[str, str] | None = None,
     env_origen: str | Path | None = None,
+    raiz: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Chequeo completo (solo lectura): interprete, agy, .env, rutas externas, MCP e importacion."""
+    """Chequeo completo (solo lectura): interprete, Cline, agy, .env, rutas externas, MCP e importacion."""
     ruta = _resolver_ruta(ruta_config)
     pasos = [
         _verificar_python(),
+        _verificar_archivos_cline(raiz=raiz),
         _verificar_agy_exe(),
         _verificar_agy_en_path(),
         _verificar_dotenv(ruta_env=ruta_env),
@@ -534,6 +702,7 @@ def aplicar(
     else:
         from src.core.mcp_despacho import instalar_en_cline
 
+        previos_auto_approve = _leer_auto_approve_actual(ruta)
         buffer = io.StringIO()
         try:
             with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
@@ -541,8 +710,17 @@ def aplicar(
         except Exception as exc:  # noqa: BLE001 - se reporta como paso fallido
             pasos.append(_paso("instalar_mcp", False, f"{type(exc).__name__}: {exc}"))
         else:
-            detalle = " ".join(buffer.getvalue().split()) or f"instalar_en_cline devolvio rc {rc}"
-            pasos.append(_paso("instalar_mcp", rc == 0, detalle))
+            if rc == 0 and not _asegurar_auto_approve(ruta, previos_auto_approve):
+                pasos.append(
+                    _paso(
+                        "instalar_mcp",
+                        False,
+                        "no se pudo actualizar autoApprove con las 4 herramientas esperadas",
+                    )
+                )
+            else:
+                detalle = " ".join(buffer.getvalue().split()) or f"instalar_en_cline devolvio rc {rc}"
+                pasos.append(_paso("instalar_mcp", rc == 0, detalle))
     pasos.append(aplicar_agy_en_path())
     pasos.extend(
         verificar(

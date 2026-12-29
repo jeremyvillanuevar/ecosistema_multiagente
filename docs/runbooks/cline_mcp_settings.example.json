@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "ecosistema-despacho": {
+      "command": "<RUTA_REPO>\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "src.core.mcp_despacho"
+      ],
+      "cwd": "<RUTA_REPO>",
+      "timeout": 1800,
+      "disabled": false,
+      "autoApprove": [
+        "estado_bolsas",
+        "despachar_y_esperar",
+        "despachar_async",
+        "estado_despacho"
+      ]
+    }
+  }
+}
