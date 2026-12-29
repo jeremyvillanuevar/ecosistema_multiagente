@@ -39,15 +39,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from src.core.mcp_despacho import AUTO_APPROVE as HERRAMIENTAS_AUTO_APPROVE
+
 _ROOT = Path(__file__).resolve().parents[2]
 NOMBRE_SERVIDOR = "ecosistema-despacho"
 HERRAMIENTA_CLAVE = "despachar_y_esperar"
-HERRAMIENTAS_AUTO_APPROVE: tuple[str, ...] = (
-    "estado_bolsas",
-    "despachar_y_esperar",
-    "despachar_async",
-    "estado_despacho",
-)
 ARCHIVOS_CLINE_ESPERADOS: tuple[str, ...] = (
     ".clinerules",
     ".clineignore",

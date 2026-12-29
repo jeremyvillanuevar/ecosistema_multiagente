@@ -8,7 +8,7 @@ resumen: Propuesta manual dirigida (NO aplicada) para SKILL.md de arquitecto-eco
 
 # Propuesta SkillOpt — `arquitecto-ecosistema`
 
-- **Estado:** aprobada (Jeremy, 2026-12-23T18:43:41-05:00)
+- **Estado:** APLICADA (commit 30fec8c; aprobada por Jeremy, 2026-12-23T18:43:41-05:00)
 - **Fecha (Lima):** 2026-12-23T17:40:00-05:00
 - **Rol:** `arquitecto-ecosistema`
 - **Origen:** propuesta manual dirigida por Nexo a pedido de Jeremy (23-dic-2026), redactada por `agy` (`gemini-4-hydrogen-high`). No fue generada por `skillopt.proponer`.

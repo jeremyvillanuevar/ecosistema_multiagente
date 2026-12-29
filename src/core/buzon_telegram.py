@@ -220,14 +220,6 @@ def largo_maximo() -> int:
     return largo_parte_maximo()
 
 
-def _recortar(texto, maximo) -> str:
-    """Trunca a `maximo` caracteres EN TOTAL (la marca cuenta dentro del techo, no lo desborda)."""
-    maximo = int(maximo or 0)
-    if maximo <= 0 or len(texto) <= maximo:
-        return texto
-    return texto[: max(0, maximo - len(MARCA_TRUNCADO))] + MARCA_TRUNCADO
-
-
 # --------------------------------------------------------------------------------- long polling
 
 
@@ -370,20 +362,6 @@ def _enviar_real(texto):  # pragma: no cover - solo se usa con red real
     return enviar_mensaje_telegram(texto)
 
 
-def _punto_de_corte(texto, presupuesto) -> int:
-    """Indice donde cortar `texto` sin pasar de `presupuesto` (salto de linea > espacio > duro)."""
-    ventana = texto[:presupuesto]
-    # Un salto de linea muy temprano daria partes casi vacias (gastan `max_partes_respuesta`):
-    # solo se corta ahi si aprovecha al menos la mitad del presupuesto.
-    posicion = ventana.rfind("\n")
-    if posicion > 0 and posicion >= presupuesto // 2:
-        return posicion + 1  # el separador se queda al final de la parte
-    posicion = ventana.rfind(" ")
-    if posicion > 0:
-        return posicion + 1
-    return presupuesto
-
-
 def _entero_positivo(valor, defecto) -> int:
     """Entero positivo de `valor`; `defecto` si es None, no numerico o no positivo."""
     if valor is None or isinstance(valor, bool):
@@ -393,49 +371,6 @@ def _entero_positivo(valor, defecto) -> int:
     except (TypeError, ValueError, OverflowError):
         return int(defecto)
     return numero if numero > 0 else int(defecto)
-
-
-def partir_texto(texto, maximo=None, partes_maximas=None) -> list:
-    """Parte `texto` en trozos de `maximo` caracteres (numerados `1/N` si hay mas de uno).
-
-    Reglas (S2.32; Telegram rechaza mas de 4096 caracteres por mensaje):
-
-    - El corte prefiere el ultimo SALTO DE LINEA, luego el ultimo ESPACIO, y solo si no hay,
-      corta duro. Las partes se concatenan sin perder caracteres: el texto se puede reconstruir
-      quitando la numeracion, asi que no se pierde contenido al dividir.
-    - El presupuesto de cada parte descuenta la numeracion (`N/M `), de modo que NINGUNA parte
-      supera `maximo`.
-    - Si hicieran falta mas de `partes_maximas` partes, se envia ese maximo y la ULTIMA parte
-      termina con la marca de truncado (`…[truncado]`), que cuenta dentro del limite.
-    - Texto vacio => lista vacia (no hay nada que enviar).
-    """
-    maximo = _entero_positivo(maximo, largo_parte_maximo())
-    partes_maximas = _entero_positivo(partes_maximas, max_partes())
-    reserva = len(f"{partes_maximas}/{partes_maximas} ")
-    # Se respeta el tope pedido (acotado al limite de Telegram); solo se garantiza el espacio
-    # minimo para la numeracion y la marca de truncado.
-    minimo = reserva + len(MARCA_TRUNCADO) + 1
-    maximo = max(minimo, min(maximo, LIMITE_TELEGRAM))
-    presupuesto = maximo - reserva
-    resto = ("" if texto is None else str(texto)).strip()
-    if not resto:
-        return []
-    partes = []
-    while resto:
-        if len(resto) <= presupuesto:
-            partes.append(resto)
-            break
-        corte = _punto_de_corte(resto, presupuesto)
-        partes.append(resto[:corte])
-        resto = resto[corte:]
-    if len(partes) > partes_maximas:
-        partes = partes[:partes_maximas]
-        ultima = partes[-1].rstrip()
-        partes[-1] = ultima[: max(0, presupuesto - len(MARCA_TRUNCADO))].rstrip() + MARCA_TRUNCADO
-    if len(partes) > 1:
-        total = len(partes)
-        partes = [f"{indice}/{total} {parte}" for indice, parte in enumerate(partes, 1)]
-    return partes
 
 
 def enviar(texto, enviar_fn=None, maximo=None) -> bool:

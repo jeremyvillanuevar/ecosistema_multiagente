@@ -8,9 +8,8 @@ resumen: Propuesta para incorporar reglas de ingenieria FinOps e higiene de back
 
 # Propuesta SkillOpt — `arquitecto-ecosistema`: FinOps e Higiene Operativa
 
-> **Estado:** propuesta documental lista para aplicar cuando se abra ventana de sellado de
-> skills (`src/core/skillopt_gobierno.py --sellar`). **NO edita** `src/skills/arquitecto-ecosistema/SKILL.md`
-> ni archivos sellados.
+> **Estado:** APLICADA (commit 30fec8c). Propuesta documental incorporada en
+> `src/skills/arquitecto-ecosistema/SKILL.md` (no se modifica desde este documento).
 
 ## Contexto
 Al comparar el contrato vigente de `arquitecto-ecosistema` frente al contrato operativo de

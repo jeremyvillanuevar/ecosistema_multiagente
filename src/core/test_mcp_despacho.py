@@ -472,7 +472,12 @@ def test_instalar_cline_nuevo_merge_backup_e_invalido(tmp_path, capsys):
     datos1 = json.loads(destino_nuevo.read_text(encoding="utf-8"))
     assert "ecosistema-despacho" in datos1["mcpServers"]
     assert datos1["mcpServers"]["ecosistema-despacho"]["timeout"] == 1800
-    assert datos1["mcpServers"]["ecosistema-despacho"]["autoApprove"] == ["estado_bolsas", "despachar_y_esperar"]
+    assert datos1["mcpServers"]["ecosistema-despacho"]["autoApprove"] == [
+        "estado_bolsas",
+        "despachar_y_esperar",
+        "despachar_async",
+        "estado_despacho",
+    ]
 
     # 2) Merge sobre archivo existente conservando otras claves y otros servidores + backup
     destino_merge = tmp_path / "cline_mcp_settings.json"
@@ -518,7 +523,68 @@ def test_imprimir_config_cline(capsys):
     assert Path(srv["cwd"]) == _ROOT.resolve()
     assert srv["timeout"] == 1800
     assert srv["disabled"] is False
-    assert srv["autoApprove"] == ["estado_bolsas", "despachar_y_esperar"]
+    assert srv["autoApprove"] == [
+        "estado_bolsas",
+        "despachar_y_esperar",
+        "despachar_async",
+        "estado_despacho",
+    ]
+
+
+def test_instalar_cline_fusiona_auto_approve_sin_perder_entradas_previas(tmp_path, capsys):
+    destino = tmp_path / "cline_mcp_settings.json"
+    original = {
+        "mcpServers": {
+            "ecosistema-despacho": {
+                "command": "viejo",
+                "autoApprove": ["mi_tool_custom", "estado_bolsas"],
+            }
+        }
+    }
+    destino.write_text(json.dumps(original), encoding="utf-8")
+    assert mcp_despacho.instalar_en_cline(destino) == 0
+    capsys.readouterr()
+    datos = json.loads(destino.read_text(encoding="utf-8"))
+    auto = datos["mcpServers"]["ecosistema-despacho"]["autoApprove"]
+    assert auto == [
+        "mi_tool_custom",
+        "estado_bolsas",
+        "despachar_y_esperar",
+        "despachar_async",
+        "estado_despacho",
+    ]
+
+
+def test_cerrar_despacho_async_conserva_enrutamiento_y_aviso_fallback(tmp_path):
+    carpeta = tmp_path / "d1"
+    carpeta.mkdir()
+    log_out = carpeta / "stdout.log"
+    log_err = carpeta / "stderr.log"
+    payload = {
+        "agent_id": "arquitecto-ecosistema",
+        "completado": True,
+        "returncode": 0,
+        "stdout": "dictamen final",
+    }
+    log_out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    log_err.write_text("", encoding="utf-8")
+    decision = {"rol": "arquitecto-ecosistema", "metodo": "fallback", "puntaje": 0.1}
+    meta = {
+        "dispatch_id": "d1_test_01",
+        "pid": 12345,
+        "agent": "arquitecto-ecosistema",
+        "bolsa": "openrouter",
+        "log_stdout": str(log_out),
+        "log_stderr": str(log_err),
+        "enrutamiento": decision,
+        "aviso_fallback": True,
+    }
+    final = mcp_despacho._cerrar_despacho_async(
+        carpeta, meta, rc=0, elapsed_s=1.2, forzar_timeout=False
+    )
+    assert final["estado"] == "completado"
+    assert final["enrutamiento"] == decision
+    assert final["aviso_fallback"] is True
 
 
 def test_e2e_subprocess_stdio(tmp_path):

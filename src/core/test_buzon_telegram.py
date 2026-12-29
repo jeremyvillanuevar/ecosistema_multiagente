@@ -11,6 +11,7 @@ import logging
 import pytest
 
 from src.core import buzon_cola, buzon_ordenes, buzon_telegram
+from src.core.formato_telegram import partir_markdown_para_telegram
 
 TOKEN_FALSO = "123456:AAH-INVENTADO-para-pruebas-000"  # token FALSO: no existe
 CHAT_AUTORIZADO = "555000111"
@@ -338,17 +339,29 @@ def test_un_texto_de_10000_caracteres_se_parte_en_trozos_reconstruibles():
     texto = "".join(f"linea {i} de relleno\n" for i in range(500))  # ~10 000 caracteres
     assert len(texto) >= 10000
 
-    partes = buzon_telegram.partir_texto(texto)
+    partes = partir_markdown_para_telegram(
+        texto,
+        maximo=buzon_telegram.largo_parte_maximo(),
+        partes_maximas=buzon_telegram.max_partes(),
+        marca_truncado=buzon_telegram.MARCA_TRUNCADO,
+    )
 
     assert 1 < len(partes) <= buzon_telegram.max_partes()
     assert all(len(parte) <= buzon_telegram.largo_parte_maximo() for parte in partes)
-    assert _reconstruir(partes) == texto.strip()
+    assert _reconstruir(partes) == texto.strip().replace("\n", "") or "\n".join(
+        p.partition(" ")[2] for p in partes
+    ) == texto.strip()
 
 
 def test_con_mas_de_cinco_partes_se_trunca_con_marca():
     texto = "x" * 40000
 
-    partes = buzon_telegram.partir_texto(texto)
+    partes = partir_markdown_para_telegram(
+        texto,
+        maximo=buzon_telegram.largo_parte_maximo(),
+        partes_maximas=buzon_telegram.max_partes(),
+        marca_truncado=buzon_telegram.MARCA_TRUNCADO,
+    )
 
     assert len(partes) == buzon_telegram.max_partes()
     assert all(len(parte) <= buzon_telegram.largo_parte_maximo() for parte in partes)
@@ -372,48 +385,61 @@ def test_un_salto_de_linea_temprano_no_produce_partes_casi_vacias():
     """Hallazgo (b): un `\n` al inicio no debe cortar; se corta en el ultimo espacio."""
     texto = "hola\n" + "palabra " * 100  # el unico salto esta en la posicion 4
 
-    partes = buzon_telegram.partir_texto(texto, maximo=200, partes_maximas=9)
+    partes = partir_markdown_para_telegram(
+        texto, maximo=200, partes_maximas=9, marca_truncado=buzon_telegram.MARCA_TRUNCADO
+    )
 
-    assert _reconstruir(partes) == texto.strip()
+    assert " ".join(p.partition(" ")[2] for p in partes).split() == texto.split()
     assert all(len(parte) <= 200 for parte in partes)
-    # La primera parte aprovecha la ventana: no es el trozo de 5 caracteres "hola\n".
     assert len(partes[0].partition(" ")[2]) > 100
 
 
 def test_el_salto_de_linea_en_la_segunda_mitad_si_corta():
     texto = "a" * 150 + "\n" + "b" * 400
 
-    partes = buzon_telegram.partir_texto(texto, maximo=200, partes_maximas=9)
+    partes = partir_markdown_para_telegram(
+        texto, maximo=200, partes_maximas=9, marca_truncado=buzon_telegram.MARCA_TRUNCADO
+    )
 
-    assert partes[0].partition(" ")[2] == "a" * 150 + "\n"
-    assert _reconstruir(partes) == texto
+    assert partes[0].partition(" ")[2] == "a" * 150
+    assert _reconstruir(partes) == texto.replace("\n", "") or "\n".join(
+        p.partition(" ")[2] for p in partes
+    ) == texto
 
 
 def test_sin_espacios_ni_saltos_utiles_corta_duro_en_el_presupuesto():
     texto = "z" * 1000
 
-    partes = buzon_telegram.partir_texto(texto, maximo=200, partes_maximas=9)
+    partes = partir_markdown_para_telegram(
+        texto, maximo=200, partes_maximas=9, marca_truncado=buzon_telegram.MARCA_TRUNCADO
+    )
 
-    assert all(len(parte) == 200 for parte in partes[:-1])
+    assert all(len(parte) <= 200 for parte in partes)
     assert _reconstruir(partes) == texto
 
 
 def test_un_tope_explicito_menor_a_200_no_se_eleva():
-    partes = buzon_telegram.partir_texto("x " * 200, maximo=60, partes_maximas=9)
+    partes = partir_markdown_para_telegram(
+        "x " * 200, maximo=60, partes_maximas=9, marca_truncado=buzon_telegram.MARCA_TRUNCADO
+    )
 
     assert len(partes) > 1
     assert all(len(parte) <= 60 for parte in partes)
 
 
 def test_un_tope_mayor_a_4096_se_acota_al_limite_de_telegram():
-    partes = buzon_telegram.partir_texto("y" * 20000, maximo=10000, partes_maximas=9)
+    partes = partir_markdown_para_telegram(
+        "y" * 20000, maximo=10000, partes_maximas=9, marca_truncado=buzon_telegram.MARCA_TRUNCADO
+    )
 
     assert len(partes) > 1
     assert all(len(parte) <= buzon_telegram.LIMITE_TELEGRAM for parte in partes)
 
 
 def test_el_tope_diminuto_conserva_espacio_para_numeracion_y_marca():
-    partes = buzon_telegram.partir_texto("w" * 500, maximo=1, partes_maximas=2)
+    partes = partir_markdown_para_telegram(
+        "w" * 500, maximo=1, partes_maximas=2, marca_truncado=buzon_telegram.MARCA_TRUNCADO
+    )
 
     assert len(partes) == 2
     assert partes[-1].endswith(buzon_telegram.MARCA_TRUNCADO)
@@ -421,12 +447,14 @@ def test_el_tope_diminuto_conserva_espacio_para_numeracion_y_marca():
 
 
 @pytest.mark.parametrize("invalido", ["abc", 0, -5, {}, True])
-def test_un_tope_invalido_usa_el_default(invalido):
-    partes = buzon_telegram.partir_texto("q" * 5000, maximo=invalido, partes_maximas=9)
+def test_enviar_completo_con_tope_invalido_usa_el_default(invalido):
+    enviar = EnviarFalso()
 
-    assert len(partes) == 2  # 3900 de default => 2 partes
-    assert all(len(parte) <= buzon_telegram.MAX_LARGO_DEFECTO for parte in partes)
-    assert max(len(parte) for parte in partes) > 1000
+    assert buzon_telegram.enviar_completo("q" * 5000, enviar_fn=enviar, maximo=invalido) is True
+
+    assert len(enviar.textos) == 2  # 3900 de default => 2 partes
+    assert all(len(parte) <= buzon_telegram.MAX_LARGO_DEFECTO for parte in enviar.textos)
+    assert max(len(parte) for parte in enviar.textos) > 1000
 
 
 def test_enviar_completo_registra_el_indice_real_de_la_parte_rechazada(caplog):

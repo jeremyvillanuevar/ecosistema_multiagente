@@ -177,3 +177,13 @@ def test_error_http_devuelve_false_y_no_imprime_el_token(monkeypatch, capsys):
     salida = capsys.readouterr().out
     assert "500" in salida
     assert "token-secreto-de-prueba" not in salida
+
+
+def test_titulos_con_html_se_escapan_en_el_mensaje(db, monkeypatch):
+    enviados = _capturar_envios(monkeypatch)
+    _insertar(db, "Alerta <script> & modelo > v2", 1)
+
+    assert notificador_telegram.notificar_nuevos_reportes() == 1
+    assert len(enviados) == 1
+    assert "Alerta &lt;script&gt; &amp; modelo &gt; v2" in enviados[0]
+    assert "<script>" not in enviados[0]

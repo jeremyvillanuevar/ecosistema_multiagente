@@ -1,3 +1,4 @@
+import html
 import os
 import sqlite3
 from datetime import datetime
@@ -108,7 +109,7 @@ def notificar_nuevos_reportes() -> int:
             encabezado = "🚀 <b>Radar de IA: Reportes nuevos hoy:</b>"
             if len(lotes) > 1:
                 encabezado = f"🚀 <b>Radar de IA: Reportes nuevos hoy ({numero}/{len(lotes)}):</b>"
-            lista_reportes = "\n".join([f"- {titulo}" for _url_hash, titulo in lote])
+            lista_reportes = "\n".join([f"- {html.escape(str(titulo))}" for _url_hash, titulo in lote])
 
             if not enviar_mensaje_telegram(f"{encabezado}\n{lista_reportes}"):
                 # Sin confirmacion de Telegram no se marca nada y no se siguen gastando envios.
