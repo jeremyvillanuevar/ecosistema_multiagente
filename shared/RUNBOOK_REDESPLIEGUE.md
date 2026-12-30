@@ -1,7 +1,7 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-29
+fecha: 2026-12-30
 tema: Runbook unico de despliegue en una PC nueva
 resumen: Guia unica paso a paso para levantar Ecosistema_Multiagente en una PC Windows nueva (prerrequisitos, repo, .venv, .env, Cline y MCP, buzon Telegram opcional y verificacion final).
 ---
@@ -20,8 +20,9 @@ runbooks; `docs/runbooks/RUNBOOK_USUARIO.md` §6 enlaza aquí como única fuente
 [ ] c) .venv creado e instalado desde requirements.txt
 [ ] d) .env copiado desde la carpeta privada externa y rutas locales verificadas por PC
 [ ] e) Archivos de Cline presentes y MCP ecosistema-despacho registrado (4 tools autoApprove)
-[ ] f) Tarea programada opcional EcosistemaBuzonOrdenes evaluada (SOLO 1 PC a la vez)
-[ ] g) Verificación final completa en verde (incl. prueba humo del servidor MCP)
+[ ] f) Tarea programada opcional EcosistemaBuzonOrdenes evaluada (sin autoarranque; SOLO 1 PC a la vez)
+[ ] g) Repo privado opcional de código genealogia-familiar preparado (--con-genealogia, opt-in)
+[ ] h) Verificación final completa en verde (incl. prueba humo del servidor MCP)
 ```
 
 ---
@@ -167,12 +168,18 @@ definidos en `.env`), añade `--con-bot-telegram` a `--aplicar`:
 & .venv\Scripts\python.exe -m src.core.despliegue_ambiente --aplicar --con-bot-telegram
 ```
 
-- Es **idempotente**: registra la tarea de Windows `EcosistemaBuzonOrdenes` con trigger al iniciar
-  sesión del usuario actual (`Interactive`, `RunLevel Limited`), directorio de trabajo = raíz del
-  repo y acción idéntica a la existente:
-  `powershell.exe -NoProfile -WindowStyle Hidden -Command "& '<RUTA_REPO>\.venv\Scripts\python.exe' -m src.core.buzon_ordenes iniciar"`.
-- Si la tarea **ya existe**, `--con-bot-telegram` la **actualiza y reinicia** para que cargue el
-  código nuevo.
+- Es **idempotente**: registra la tarea de Windows `EcosistemaBuzonOrdenes` **sin trigger de inicio
+  de sesión** (`Interactive`, `RunLevel Limited`, sin elevación), directorio de trabajo = raíz del
+  repo, acción idéntica a la existente:
+  `powershell.exe -NoProfile -WindowStyle Hidden -Command "& '<RUTA_REPO>\.venv\Scripts\python.exe' -m src.core.buzon_ordenes iniciar"`,
+  y la **inicia explícitamente** en ese momento.
+- **Ya NO arranca sola al iniciar sesión** (commit `628ecb6`). Esto evita conflictos `409 Conflict`
+  entre PCs. El control entre equipos se hace en el relevo:
+  - `scripts\sincronizar_pc.ps1 -Inicio` **habilita e inicia** la tarea en la PC actual (si existe).
+  - `scripts\sincronizar_pc.ps1 -Cierre` la **detiene y deshabilita** al final del cierre (tras
+    verificar y subir).
+- Si la tarea **ya existe**, `--con-bot-telegram` la **actualiza y reinicia** (sin trigger de inicio
+  de sesión) para que cargue el código nuevo.
 - `--con-bot-telegram` solo es válido junto con `--aplicar`. Fuera de Windows se reporta de forma
   informativa sin modificar nada.
 
@@ -188,8 +195,9 @@ Disable-ScheduledTask -TaskName EcosistemaBuzonOrdenes
 ### Reiniciar y verificar
 
 ```powershell
-# Reiniciar manualmente para cargar código nuevo:
+# Reiniciar manualmente para cargar código nuevo (la tarea no arranca sola al iniciar sesión):
 Stop-ScheduledTask -TaskName EcosistemaBuzonOrdenes
+Enable-ScheduledTask -TaskName EcosistemaBuzonOrdenes
 Start-ScheduledTask -TaskName EcosistemaBuzonOrdenes
 
 # Verificar estado en Windows:
@@ -206,7 +214,7 @@ Get-ScheduledTaskInfo -TaskName EcosistemaBuzonOrdenes | Select-Object LastRunTi
 Si prefieres gestionar la tarea sin `despliegue_ambiente`:
 
 ```powershell
-.\scripts\registrar_buzon_autoarranque.ps1 -Registrar
+.\scripts\registrar_buzon_autoarranque.ps1 -Registrar   # registra sin trigger de inicio de sesión
 .\scripts\registrar_buzon_autoarranque.ps1 -Estado
 .\scripts\registrar_buzon_autoarranque.ps1 -Quitar
 ```
@@ -215,7 +223,41 @@ Más detalle operativo en `shared/RUNBOOK_BUZON_ORDENES.md`.
 
 ---
 
-## g) Checklist de verificación final
+## g) Repo privado opcional de código `genealogia-familiar` (`--con-genealogia`)
+
+Al desplegar una PC que también necesite el repo privado de código
+`jeremyvillanuevar/genealogia-familiar`, usa el flag **opt-in** `--con-genealogia` (commit
+`de4705d`):
+
+```powershell
+# Aplicar (opt-in):
+& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --aplicar --con-genealogia
+
+# Solo lectura (no clona, no pull, no edita .env):
+& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --check --con-genealogia
+
+# Cambiar la ruta de destino:
+& .venv\Scripts\python.exe -m src.core.despliegue_ambiente --aplicar --con-genealogia --genealogia-repo-dir "C:\Proyectos\genealogia-familiar"
+```
+
+**Qué hace `--aplicar --con-genealogia`:**
+
+- Si la carpeta de destino **no existe**, clona `jeremyvillanuevar/genealogia-familiar` en
+  `C:\Proyectos\genealogia-familiar` (o en la ruta indicada con `--genealogia-repo-dir`).
+- Si la carpeta **ya existe**, ejecuta `git pull --ff-only`; **no toca nada** si hay cambios locales
+  o si la carpeta no es un repositorio git.
+- Crea el entorno virtual (`.venv`) e instala dependencias **solo si** el repo tiene
+  `requirements.txt` o `pyproject.toml` (hoy no tiene).
+- Fija `GENEALOGIA_REPO_DIR` en el `.env` de la PC **solo si falta o está vacía**; **nunca
+  sobrescribe** un valor existente.
+
+> **Privacidad:** `jeremyvillanuevar/genealogia-familiar` es **solo código** y debe mantenerse con
+> **0 datos familiares en GitHub**. Los datos genealógicos viven exclusivamente en Drive / carpeta
+> local (definida por `GENEALOGIA_ROOT` en `.env`).
+
+---
+
+## h) Checklist de verificación final
 
 Ejecuta estas comprobaciones desde la raíz del repo:
 

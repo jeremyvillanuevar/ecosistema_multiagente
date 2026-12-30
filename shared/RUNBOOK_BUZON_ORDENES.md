@@ -1,9 +1,9 @@
 ---
 tipo: referencia
 estado: vigente
-fecha: 2026-12-16
+fecha: 2026-12-30
 tema: Runbook: buzon residente de ordenes (Telegram y consola)
-resumen: Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico.
+resumen: Como se encolan, atienden y responden las ordenes por Telegram (long polling, replies e hilos) y por consola, con sus topes, tarea programada sin autoarranque controlada por relevo y diagnostico.
 
 ---
 
@@ -75,6 +75,23 @@ compacto:
 - La regla de genealogía no cambia: `consulta-genealogia` responde solo «cerrado, ver localmente».
 - El **acuse** de recibo sigue siendo un mensaje corto («recibido, en cola»).
 
+### 1.3 Respuestas como reply y memoria por hilo (Telegram)
+
+Desde el commit `5de92e4`, el bot soporta hilos de conversación mediante *replies* nativos de
+Telegram:
+
+- El bot responde siempre como **reply** (`reply_to_message_id`) al mensaje de Jeremy.
+- Si Jeremy responde (*reply*) a un mensaje del bot, se trata como **continuación** del mismo hilo:
+  se reconstruye la cadena de *replies* y se pasan al agente los últimos **≤ 6 intercambios** bajo
+  el encabezado `"Contexto de la conversación previa"`.
+- Un mensaje que **no es reply**, o un *reply* a un mensaje **no registrado**, inicia una
+  **conversación nueva** sin memoria previa.
+- El mapeo local de mensajes e hilos se guarda en **`logs/buzon_hilos.json`** (ignorado por git),
+  acotado a **200 registros**.
+- El contexto inyectado se trunca a **6000 caracteres totales** y **1500 caracteres por mensaje**.
+- El **tope diario USD no cambia** (sigue aplicando el mismo `tope_diario_usd` de
+  `config_buzon.json`).
+
 
 ## 2. Variables de entorno
 
@@ -136,17 +153,21 @@ orden queda `bloqueada` y no se llama al despachador. `roles_no_despachables` es
 SSOT que el buzón no lanza aunque el enrutamiento los elija; una lista ausente o vacía vuelve al
 default del código (nunca relaja la regla).
 
-## 5. Autoarranque (Programador de tareas)
+## 5. Tarea programada y control en el relevo (sin autoarranque)
 
 ```powershell
-scripts\registrar_buzon_autoarranque.ps1 -Registrar   # por defecto; idempotente (-Force)
+scripts\registrar_buzon_autoarranque.ps1 -Registrar   # por defecto; idempotente (-Force), sin trigger de inicio de sesión
 scripts\registrar_buzon_autoarranque.ps1 -Estado
 scripts\registrar_buzon_autoarranque.ps1 -Quitar
 ```
 
 - Nombre de tarea fijo: **`EcosistemaBuzonOrdenes`** (registrar dos veces **reemplaza**, no duplica).
-- Disparador **al iniciar sesión el usuario actual**, `-RunLevel Limited` (**sin** privilegios
-  elevados), `-WorkingDirectory` en la raíz del repo y el python del `.venv`.
+- **Ya NO arranca sola al iniciar sesión** (commit `628ecb6`). Se registra sin disparador de inicio
+  de sesión, con `-RunLevel Limited` (**sin** privilegios elevados), `-WorkingDirectory` en la raíz
+  del repo y el python del `.venv`. Esto evita conflictos `409 Conflict` cuando se alterna entre PCs.
+- El ciclo de vida se controla con el relevo entre PCs:
+  - `scripts\sincronizar_pc.ps1 -Inicio` **habilita e inicia** la tarea en la PC actual (si existe).
+  - `scripts\sincronizar_pc.ps1 -Cierre` la **detiene y deshabilita** al final del cierre.
 - El buzón debe arrancar a **profundidad 0** (consola local o Programador de tareas), nunca como hijo
   de un despacho: con `ECOSISTEMA_DELEGATION_DEPTH > 0` se niega a arrancar (rc 2).
 
