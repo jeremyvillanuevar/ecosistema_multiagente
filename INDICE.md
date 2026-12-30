@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 121 documentos con ficha, 37 excluidos de la ficha.
+Total: 122 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -94,6 +94,7 @@ Total: 121 documentos con ficha, 37 excluidos de la ficha.
 | [docs/bitacora_cline/43_matriz_roles.md](docs/bitacora_cline/43_matriz_roles.md) | Matriz de competencias entre roles y su cumplimiento duro | Decide quién escribe qué por rol en el SSOT, lo hace cumplir en el hook PreToolUse y en el enrutador, con pruebas positivas y negativas. |
 | [docs/bitacora_cline/45_eventos_arbol_candado_api.md](docs/bitacora_cline/45_eventos_arbol_candado_api.md) | Eventos del arbol, candado por endpoint y API | Confirma con evidencia que el conversor legado esta roto y sin llamadores, propone el contrato de eventos con privacidad y disena el candado fail-closed por endpoint con topes duros. Nada de red. |
 | [docs/bitacora_cline/46_skillopt_gobierno_ramas.md](docs/bitacora_cline/46_skillopt_gobierno_ramas.md) | Gobierno de SKILL.md (SkillOpt) y politica de ramas | SkillOpt se salta con ediciones manuales; se anade sello de procedencia y compuerta en CI, y se decide una rama por sesion con main como principal. |
+| [docs/bitacora_cline/50_analisis_found.md](docs/bitacora_cline/50_analisis_found.md) | Analisis completo y durable de 0xBreadguy/found | Analisis verificable del repo 0xBreadguy/found (MIT, Bun/TS/Svelte/MoonBit), contraste con el veredicto del 26-dic-2026 y patrones portables a Python. |
 
 ### auditoria
 
