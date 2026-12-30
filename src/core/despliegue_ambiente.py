@@ -58,6 +58,9 @@ _SUBLLAVE_ENTORNO = "Environment"
 _NOMBRE_PATH = "Path"
 _MARCA_LOCALAPPDATA = "%localappdata%"
 CLAVES_RUTAS_EXTERNAS = ("GENEALOGIA_ROOT", "GENEALOGIA_DIR", "GENEALOGIA_REPO_DIR")
+GENEALOGIA_REPO_URL = "https://github.com/jeremyvillanuevar/genealogia-familiar.git"
+GENEALOGIA_REPO_DIR_DEFECTO = Path(r"C:\Proyectos\genealogia-familiar")
+CLAVE_GENEALOGIA_REPO_DIR = "GENEALOGIA_REPO_DIR"
 CLAVES_TELEGRAM: tuple[str, ...] = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
 NOMBRE_TAREA_BUZON = "EcosistemaBuzonOrdenes"
 ENV_ORIGEN_VAR = "ECOSISTEMA_ENV_ORIGEN"
@@ -598,6 +601,427 @@ def aplicar_tarea_buzon(
     )
 
 
+def _resolver_genealogia_repo_dir(genealogia_repo_dir: str | Path | None = None) -> Path:
+    """Resuelve la carpeta destino del repo de codigo `genealogia-familiar`."""
+    if genealogia_repo_dir is not None and str(genealogia_repo_dir).strip():
+        return Path(str(genealogia_repo_dir).strip())
+    return GENEALOGIA_REPO_DIR_DEFECTO
+
+
+def _es_repo_git(destino: Path) -> bool:
+    return (destino / ".git").exists()
+
+
+def _ejecutar_cmd(cmd: list[str], *, runner=None, timeout: int = 120, cwd: Path | None = None):
+    ejecutar = runner or subprocess.run
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout,
+        "check": False,
+    }
+    if cwd is not None:
+        kwargs["cwd"] = str(cwd)
+    return ejecutar(cmd, **kwargs)
+
+
+def _fijar_genealogia_repo_dir_env(
+    destino: Path, *, ruta_env: Path | None = None
+) -> dict[str, Any]:
+    """Fija `GENEALOGIA_REPO_DIR=<destino>` en `.env` solo si falta o esta vacia.
+
+    Nunca sobrescribe un valor existente ni toca o imprime otras claves.
+    """
+    ruta = Path(ruta_env) if ruta_env is not None else ruta_dotenv()
+    valor_nuevo = str(destino)
+    linea_nueva = f"{CLAVE_GENEALOGIA_REPO_DIR}={valor_nuevo}"
+
+    if not ruta.exists():
+        try:
+            ruta.parent.mkdir(parents=True, exist_ok=True)
+            with ruta.open("w", encoding="utf-8", newline="") as fh:
+                fh.write(linea_nueva + "\n")
+        except OSError as exc:
+            return _paso(
+                "genealogia_env",
+                False,
+                f"no se pudo crear {ruta.name} para fijar {CLAVE_GENEALOGIA_REPO_DIR} ({type(exc).__name__})",
+            )
+        return _paso(
+            "genealogia_env",
+            True,
+            f"{CLAVE_GENEALOGIA_REPO_DIR} definida en {ruta.name}: {valor_nuevo}",
+        )
+
+    try:
+        with ruta.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+            contenido = fh.read()
+    except OSError as exc:
+        return _paso(
+            "genealogia_env",
+            False,
+            f"no se pudo leer {ruta.name} ({type(exc).__name__})",
+        )
+
+    salto = "\r\n" if "\r\n" in contenido else "\n"
+    lineas = contenido.splitlines()
+    indice_objetivo: int | None = None
+    for idx, linea in enumerate(lineas):
+        coincidencia = _RE_LINEA_ENV.match(linea)
+        if not coincidencia:
+            continue
+        clave, resto = coincidencia.group(1), coincidencia.group(2)
+        if clave != CLAVE_GENEALOGIA_REPO_DIR:
+            continue
+        valor_actual = _valor_env_sin_comillas(resto)
+        if valor_actual:
+            return _paso(
+                "genealogia_env",
+                True,
+                f"sin cambios: {CLAVE_GENEALOGIA_REPO_DIR} ya estaba definida en {ruta.name}",
+            )
+        if indice_objetivo is None:
+            indice_objetivo = idx
+
+    if indice_objetivo is not None:
+        lineas[indice_objetivo] = linea_nueva
+        nuevo_contenido = salto.join(lineas) + (salto if contenido.endswith(("\r\n", "\n")) else "")
+        accion = "completada (estaba vacia)"
+    else:
+        prefijo_sep = ""
+        if contenido and not contenido.endswith(("\r\n", "\n")):
+            prefijo_sep = salto
+        nuevo_contenido = f"{contenido}{prefijo_sep}{linea_nueva}{salto}"
+        accion = "agregada"
+
+    try:
+        with ruta.open("w", encoding="utf-8", newline="") as fh:
+            fh.write(nuevo_contenido)
+    except OSError as exc:
+        return _paso(
+            "genealogia_env",
+            False,
+            f"no se pudo actualizar {ruta.name} ({type(exc).__name__})",
+        )
+    return _paso(
+        "genealogia_env",
+        True,
+        f"{CLAVE_GENEALOGIA_REPO_DIR} {accion} en {ruta.name}: {valor_nuevo}",
+    )
+
+
+def _archivo_dependencias_genealogia(destino: Path) -> Path | None:
+    req = destino / "requirements.txt"
+    if req.is_file():
+        return req
+    pyproj = destino / "pyproject.toml"
+    if pyproj.is_file():
+        return pyproj
+    return None
+
+
+def _ruta_python_venv_destino(destino: Path) -> Path:
+    if _es_windows():
+        return destino / ".venv" / "Scripts" / "python.exe"
+    return destino / ".venv" / "bin" / "python"
+
+
+def _preparar_venv_genealogia(destino: Path, *, runner=None) -> dict[str, Any]:
+    dep = _archivo_dependencias_genealogia(destino)
+    if dep is None:
+        return _paso(
+            "genealogia_venv",
+            True,
+            "sin dependencias declaradas (no se creo .venv)",
+            informativo=True,
+        )
+
+    venv_dir = destino / ".venv"
+    venv_py = _ruta_python_venv_destino(destino)
+    creado = False
+    if not venv_py.is_file():
+        try:
+            proc_venv = _ejecutar_cmd(
+                [sys.executable, "-m", "venv", str(venv_dir)],
+                runner=runner,
+                timeout=180,
+                cwd=destino,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return _paso(
+                "genealogia_venv",
+                False,
+                f"no se pudo crear .venv en {destino}: {type(exc).__name__}",
+            )
+        if proc_venv.returncode != 0:
+            return _paso(
+                "genealogia_venv",
+                False,
+                f"fallo al crear .venv en {destino} (rc {proc_venv.returncode})",
+            )
+        creado = True
+
+    if dep.name == "requirements.txt":
+        cmd_install = [str(venv_py), "-m", "pip", "install", "-r", str(dep)]
+    else:
+        cmd_install = [str(venv_py), "-m", "pip", "install", "-e", str(destino)]
+    try:
+        proc_inst = _ejecutar_cmd(cmd_install, runner=runner, timeout=300, cwd=destino)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return _paso(
+            "genealogia_venv",
+            False,
+            f"no se pudieron instalar dependencias desde {dep.name}: {type(exc).__name__}",
+        )
+    if proc_inst.returncode != 0:
+        return _paso(
+            "genealogia_venv",
+            False,
+            f"fallo al instalar dependencias desde {dep.name} (rc {proc_inst.returncode})",
+        )
+    estado = "creado" if creado else "existente"
+    return _paso(
+        "genealogia_venv",
+        True,
+        f".venv {estado} y dependencias instaladas desde {dep.name}",
+    )
+
+
+def _verificar_genealogia_repo(
+    destino: str | Path | None = None,
+    *,
+    ruta_env: Path | None = None,
+    entorno: Mapping[str, str] | None = None,
+    runner=None,
+) -> list[dict[str, Any]]:
+    """Chequeo solo lectura del repo `genealogia-familiar`, su `.venv` y `GENEALOGIA_REPO_DIR`."""
+    repo_dir = _resolver_genealogia_repo_dir(destino)
+    pasos: list[dict[str, Any]] = []
+
+    if not repo_dir.exists():
+        pasos.append(
+            _paso(
+                "genealogia_repo",
+                False,
+                f"no existe {repo_dir}; ejecuta --aplicar --con-genealogia",
+            )
+        )
+    elif not _es_repo_git(repo_dir):
+        pasos.append(
+            _paso(
+                "genealogia_repo",
+                False,
+                f"{repo_dir} existe pero no es un repositorio git",
+            )
+        )
+    else:
+        try:
+            proc_st = _ejecutar_cmd(
+                ["git", "-C", str(repo_dir), "status", "--porcelain"],
+                runner=runner,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            pasos.append(
+                _paso(
+                    "genealogia_repo",
+                    False,
+                    f"no se pudo consultar el estado git de {repo_dir}: {type(exc).__name__}",
+                )
+            )
+        else:
+            if proc_st.returncode != 0:
+                pasos.append(
+                    _paso(
+                        "genealogia_repo",
+                        False,
+                        f"error al consultar git status en {repo_dir} (rc {proc_st.returncode})",
+                    )
+                )
+            elif (proc_st.stdout or "").strip():
+                pasos.append(
+                    _paso(
+                        "genealogia_repo",
+                        False,
+                        f"repo presente en {repo_dir} con cambios locales pendientes",
+                    )
+                )
+            else:
+                atras_txt = ""
+                atras = 0
+                try:
+                    proc_rev = _ejecutar_cmd(
+                        ["git", "-C", str(repo_dir), "rev-list", "--count", "HEAD..@{u}"],
+                        runner=runner,
+                        timeout=30,
+                    )
+                    if proc_rev.returncode == 0:
+                        crudo = (proc_rev.stdout or "").strip()
+                        if crudo.isdigit():
+                            atras = int(crudo)
+                            if atras > 0:
+                                atras_txt = f" ({atras} commit(s) atras)"
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                if atras > 0:
+                    pasos.append(
+                        _paso(
+                            "genealogia_repo",
+                            False,
+                            f"repo presente en {repo_dir} (limpio, pero atrasado{atras_txt})",
+                        )
+                    )
+                else:
+                    pasos.append(
+                        _paso(
+                            "genealogia_repo",
+                            True,
+                            f"repo presente en {repo_dir} (limpio)",
+                        )
+                    )
+
+    dep = _archivo_dependencias_genealogia(repo_dir) if repo_dir.exists() else None
+    if dep is None:
+        pasos.append(
+            _paso(
+                "genealogia_venv",
+                True,
+                "sin dependencias declaradas",
+                informativo=True,
+            )
+        )
+    else:
+        venv_py = _ruta_python_venv_destino(repo_dir)
+        if venv_py.is_file():
+            pasos.append(_paso("genealogia_venv", True, f".venv presente para {dep.name}"))
+        else:
+            pasos.append(
+                _paso(
+                    "genealogia_venv",
+                    False,
+                    f"falta .venv en {repo_dir} (hay {dep.name}); ejecuta --aplicar --con-genealogia",
+                )
+            )
+
+    ruta = Path(ruta_env) if ruta_env is not None else ruta_dotenv()
+    estados = _leer_estado_claves_dotenv(ruta, (CLAVE_GENEALOGIA_REPO_DIR,), entorno=entorno)
+    estado = estados[CLAVE_GENEALOGIA_REPO_DIR]
+    pasos.append(
+        _paso(
+            "genealogia_env",
+            estado == "definida",
+            f"{CLAVE_GENEALOGIA_REPO_DIR}={estado}",
+        )
+    )
+    return pasos
+
+
+def aplicar_genealogia_repo(
+    destino: str | Path | None = None,
+    *,
+    ruta_env: Path | None = None,
+    runner=None,
+) -> list[dict[str, Any]]:
+    """Prepara el repo privado `genealogia-familiar` (opt-in, idempotente, sin sobrescribir)."""
+    repo_dir = _resolver_genealogia_repo_dir(destino)
+    if not repo_dir.exists():
+        try:
+            proc_clone = _ejecutar_cmd(
+                ["git", "clone", GENEALOGIA_REPO_URL, str(repo_dir)],
+                runner=runner,
+                timeout=180,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return [
+                _paso(
+                    "genealogia_repo",
+                    False,
+                    f"no se pudo clonar {GENEALOGIA_REPO_URL} en {repo_dir}: {type(exc).__name__}",
+                )
+            ]
+        if proc_clone.returncode != 0:
+            err = (proc_clone.stderr or proc_clone.stdout or "").strip().splitlines()
+            detalle_err = err[-1] if err else "sin detalle"
+            return [
+                _paso(
+                    "genealogia_repo",
+                    False,
+                    f"fallo al clonar {GENEALOGIA_REPO_URL} (rc {proc_clone.returncode}): {detalle_err}",
+                )
+            ]
+        paso_repo = _paso("genealogia_repo", True, f"repo clonado en {repo_dir}")
+    elif not _es_repo_git(repo_dir):
+        return [
+            _paso(
+                "genealogia_repo",
+                False,
+                f"{repo_dir} existe pero no es un repositorio git (no se modifico)",
+            )
+        ]
+    else:
+        try:
+            proc_st = _ejecutar_cmd(
+                ["git", "-C", str(repo_dir), "status", "--porcelain"],
+                runner=runner,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return [
+                _paso(
+                    "genealogia_repo",
+                    False,
+                    f"no se pudo consultar git status en {repo_dir}: {type(exc).__name__}",
+                )
+            ]
+        if proc_st.returncode != 0:
+            return [
+                _paso(
+                    "genealogia_repo",
+                    False,
+                    f"error al consultar git status en {repo_dir} (rc {proc_st.returncode})",
+                )
+            ]
+        if (proc_st.stdout or "").strip():
+            return [
+                _paso(
+                    "genealogia_repo",
+                    False,
+                    f"{repo_dir} tiene cambios locales pendientes; no se ejecuto pull",
+                )
+            ]
+        try:
+            proc_pull = _ejecutar_cmd(
+                ["git", "-C", str(repo_dir), "pull", "--ff-only"],
+                runner=runner,
+                timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return [
+                _paso(
+                    "genealogia_repo",
+                    False,
+                    f"no se pudo ejecutar pull --ff-only en {repo_dir}: {type(exc).__name__}",
+                )
+            ]
+        if proc_pull.returncode != 0:
+            err = (proc_pull.stderr or proc_pull.stdout or "").strip().splitlines()
+            detalle_err = err[-1] if err else "sin detalle"
+            return [
+                _paso(
+                    "genealogia_repo",
+                    False,
+                    f"pull --ff-only fallo en {repo_dir} (rc {proc_pull.returncode}): {detalle_err}",
+                )
+            ]
+        paso_repo = _paso("genealogia_repo", True, f"repo actualizado con pull --ff-only en {repo_dir}")
+
+    paso_venv = _preparar_venv_genealogia(repo_dir, runner=runner)
+    paso_env = _fijar_genealogia_repo_dir_env(repo_dir, ruta_env=ruta_env)
+    return [paso_repo, paso_venv, paso_env]
+
+
 def _verificar_rutas_externas(
     *, ruta_env: Path | None = None, entorno: dict[str, str] | None = None
 ) -> dict[str, Any]:
@@ -985,6 +1409,9 @@ def verificar(
     entorno: dict[str, str] | None = None,
     env_origen: str | Path | None = None,
     raiz: Path | None = None,
+    con_genealogia: bool = False,
+    genealogia_repo_dir: str | Path | None = None,
+    runner=None,
 ) -> list[dict[str, Any]]:
     """Chequeo completo (solo lectura): interprete, Cline, agy, .env, rutas, Telegram, MCP e importacion."""
     ruta = _resolver_ruta(ruta_config)
@@ -998,6 +1425,15 @@ def verificar(
         _verificar_telegram_env(ruta_env=ruta_env, entorno=entorno),
         _verificar_tarea_buzon(),
     ]
+    if con_genealogia:
+        pasos.extend(
+            _verificar_genealogia_repo(
+                destino=genealogia_repo_dir,
+                ruta_env=ruta_env,
+                entorno=entorno,
+                runner=runner,
+            )
+        )
     origen = _resolver_origen_env(env_origen, entorno=entorno)
     if origen is not None:
         pasos.append(_verificar_env_origen(origen, destino=ruta_env))
@@ -1021,6 +1457,9 @@ def aplicar(
     env_origen: str | Path | None = None,
     forzar_env: bool = False,
     con_bot_telegram: bool = False,
+    con_genealogia: bool = False,
+    genealogia_repo_dir: str | Path | None = None,
+    runner=None,
     ruta_env: Path | None = None,
     entorno: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -1057,6 +1496,14 @@ def aplicar(
     pasos.append(aplicar_agy_en_path())
     if con_bot_telegram:
         pasos.append(aplicar_tarea_buzon())
+    if con_genealogia:
+        pasos.extend(
+            aplicar_genealogia_repo(
+                destino=genealogia_repo_dir,
+                ruta_env=ruta_env,
+                runner=runner,
+            )
+        )
     pasos.extend(
         verificar(
             ruta,
@@ -1065,6 +1512,9 @@ def aplicar(
             ruta_env=ruta_env,
             entorno=entorno,
             env_origen=env_origen,
+            con_genealogia=con_genealogia,
+            genealogia_repo_dir=genealogia_repo_dir,
+            runner=runner,
         )
     )
     return pasos
@@ -1115,6 +1565,19 @@ def _main(argv: list[str] | None = None) -> int:
             f"{NOMBRE_TAREA_BUZON} (ejecutar en solo una PC a la vez)."
         ),
     )
+    parser.add_argument(
+        "--con-genealogia",
+        action="store_true",
+        help=(
+            "Opt-in (valido con --check y --aplicar): verifica o prepara el repo privado "
+            "de codigo genealogia-familiar y GENEALOGIA_REPO_DIR en .env."
+        ),
+    )
+    parser.add_argument(
+        "--genealogia-repo-dir",
+        default=None,
+        help=f"Ruta destino alternativa para genealogia-familiar (defecto: {GENEALOGIA_REPO_DIR_DEFECTO}).",
+    )
     args = parser.parse_args(argv)
     if args.con_bot_telegram and not args.aplicar:
         parser.error("--con-bot-telegram solo es valido junto con --aplicar")
@@ -1127,9 +1590,16 @@ def _main(argv: list[str] | None = None) -> int:
             env_origen=args.env_origen,
             forzar_env=args.forzar_env,
             con_bot_telegram=args.con_bot_telegram,
+            con_genealogia=args.con_genealogia,
+            genealogia_repo_dir=args.genealogia_repo_dir,
         )
     else:
-        pasos = verificar(ruta, env_origen=args.env_origen)
+        pasos = verificar(
+            ruta,
+            env_origen=args.env_origen,
+            con_genealogia=args.con_genealogia,
+            genealogia_repo_dir=args.genealogia_repo_dir,
+        )
     ok = all(paso["ok"] for paso in pasos if not paso.get("informativo"))
     if args.json:
         print(json.dumps({"ok": ok, "pasos": pasos}, ensure_ascii=False, indent=2))
