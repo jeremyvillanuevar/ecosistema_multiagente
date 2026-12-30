@@ -126,6 +126,11 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Evidencia verificada:** la variante uncensored **no existe** en OpenRouter; solo se sirve en OpenUncensored a **0.33/1.32 USD por 1M**, es decir **2.2x** el oficial alineado y **~7.3x** la entrada / **4.9x** la salida frente a nuestro preset. Además los guardrails, la allowlist y el SSOT sellado la bloquean, y los pesos comunitarios de **~763B** con GGUF de **207-282 GB** son inviables en local.
 - **Regla:** no volver a proponerla salvo evidencia nueva y medible (benchmark reproducible + aprobación de costo de Jeremy).
 
+### [RECHAZADA] REC-008 · Adoptar `0xBreadguy/found` como dependencia o runtime (26/29-dic-2026)
+- **Por qué se rechazó:** veredicto confirmado el 29-dic-2026 con evidencia durable en `docs/bitacora_cline/50_analisis_found.md` (restituye la evidencia previa de `logs/`, que fue purgada). Es versión `0.2.0` (46 commits) y acopla una toolchain ajena al ecosistema Python (Bun 1.3+, Svelte/MapLibre, Wrangler/Cloudflare Pages y MoonBit).
+- **Qué sí se adopta:** únicamente sus **patrones**, portados a Python sin añadir runtimes nuevos (proyección por lista blanca estricta, escáner de canarios sobre el artefacto final, manifiesto determinista con hashes, separación `public` vs `family` y núcleo puro sin I/O).
+- **Regla:** no adoptar `0xBreadguy/found` como dependencia ni introducir Bun/MoonBit; portar solo sus patrones a Python cuando Jeremy apruebe `ADR-012-CONTRATO`.
+
 ---
 
 ## Correcciones de conducta y operación (`[CORRECCION]`)
@@ -174,6 +179,10 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Por qué se quema la bolsa en cada intento:** `src/core/bolsas_motores.py:1005-1019` clasifica el fallo como `acciones_denegadas_headless`, pero `:1073-1078` salta a la bolsa siguiente **sin** persistir bloqueo; solo la rama de error de cuota (`:1058-1071`) llama a `bloquear_bolsa`. Por eso cada despacho reintenta `agy-gemini`, falla, reintenta `agy-claude`, falla y cae a `openrouter`, sin `logs/agy_estado.json` que lo evite.
 - **Evidencia reproducible (sin despacho hijo):** `agy -p "responde solo: OK"` → `SUCCESS` con `response: "OK"`; `agy -p "Ejecuta en la terminal: echo HOLA..."` → `denied_actions: [{action: command}]`; `agy --settings '{"permissions":{"allow":["command(*)"]}}' -p "<mismo prompt>"` → `response: "HOLA"` sin `denied_actions`.
 - **Regla:** No depender de `agy` headless (`-p`) para tareas que ejecuten comandos (`pytest`/`ruff`/`git`) sin una lista explícita en `--settings` o una decisión `[ADR]` sobre `command(*)`; para esos despachos usar `openrouter` o revisar por qué falló `acciones_denegadas_headless` antes de reintentar.
+
+### [CORRECCION] COR-013 · `found` no descarta todas las notas: publica `ReviewedText` verificable por hash
+- **Corrección:** en la verificación directa de `0xBreadguy/found` (`docs/bitacora_cline/50_analisis_found.md`, 29-dic-2026), `packages/core/src/privacy.ts` confirmó que `found` **no** elimina todas las notas; publica `stories` y `mysteries` como `ReviewedText` (texto + revisor + fecha + hash FNV-1a + estado) y descarta únicamente PII y datos de personas vivas.
+- **Regla:** Al citar o portar el patrón de privacidad de `found`, no asumir que borra todas las notas: el patrón es publicar solo texto revisado verificable por hash, pendiente de decisión de negocio de Jeremy para `ADR-012-CONTRATO`.
 
 ## Criterio de promoción de correcciones a skill
 Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:
