@@ -83,6 +83,14 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Nota de numeración:** `ADR-012` queda **libre** para el contrato de publicación (decisión distinta
   y todavía pendiente); no se registra aquí.
 
+### [ADR] ADR-013 · D1 — Personas sin fecha de nacimiento ni bautizo: fail-closed como marca privada (30-dic-2026)
+- **Estado:** vigente (decisión de negocio aprobada por Jeremy el 30-dic-2026; vinculada a `ADR-012` / `arbol-web/1`, sin declarar `ADR-012` vigente).
+- **Decisión:** opción 1, **fail-closed como marca, no como eliminación**. En el primer corte de exportación pública, toda persona sin `BIRT`/`CHR` (ni `BAPM`) y sin `DEAT` se **marca privada** (campo `privado`/visibilidad, con motivo). La marca únicamente la **oculta en la proyección/exportación PÚBLICA**; en entornos locales (app local, vistas familiares/privadas y el `.ged`) sigue **completamente visible** para Jeremy y no se borra ni se altera el registro ni el `.ged`.
+- **Apertura posterior:** caso por caso con el inventario B1 mediante una bandera explícita revisada por Jeremy (`revision_publicar`). Una persona con `RESN privacy` exige además confirmación explícita.
+- **Implementación de referencia:** `src/systems/genealogia/privacidad_d1.py` + `src/systems/genealogia/test_privacidad_d1.py` (commit `86a96c9`, `programador`).
+- **Pendiente (no incluido en esta tanda):** el exportador existente `exportar_arbol_web.py` del repo privado `genealogia-familiar` hoy publica a quien no tiene fechas si es ancestro a 3+ generaciones (regla §9, opción «por generación»). Alinear ese exportador con D1 es trabajo aparte de código de genealogía (`programador`) y **todavía no se hizo**.
+- **Nota de numeración:** `ADR-012` sigue **libre/pendiente** para el contrato de publicación; esta entrada registra únicamente la decisión D1 sin activar `ADR-012`.
+
 ---
 
 ## Decisiones propuestas (`[ADR]` en estado `propuesto`)
@@ -130,6 +138,13 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Por qué se rechazó:** veredicto confirmado el 29-dic-2026 con evidencia durable en `docs/bitacora_cline/50_analisis_found.md` (restituye la evidencia previa de `logs/`, que fue purgada). Es versión `0.2.0` (46 commits) y acopla una toolchain ajena al ecosistema Python (Bun 1.3+, Svelte/MapLibre, Wrangler/Cloudflare Pages y MoonBit).
 - **Qué sí se adopta:** únicamente sus **patrones**, portados a Python sin añadir runtimes nuevos (proyección por lista blanca estricta, escáner de canarios sobre el artefacto final, manifiesto determinista con hashes, separación `public` vs `family` y núcleo puro sin I/O).
 - **Regla:** no adoptar `0xBreadguy/found` como dependencia ni introducir Bun/MoonBit; portar solo sus patrones a Python cuando Jeremy apruebe `ADR-012-CONTRATO`.
+
+### [RECHAZADA] REC-009 · Arreglar `conversor_ged_json.py` (30-dic-2026)
+- **Por qué se rechazó (nota anti-resurrección, FS-05):** código muerto que se **retira**, no se arregla. La línea 24 tomaba el `xref` como etiqueta, escribía a `Reciclaje_Ecosistema/...` y no tenía llamadores.
+- **Ejecución:** `src/systems/genealogia/conversor_ged_json.py` fue retirado en commit dedicado `16f4358` con prueba anti-resurrección `src/systems/genealogia/test_conversor_retirado.py`.
+- **Numeración:** se usa `REC-009`, **no** `REC-008` (`REC-008` está ocupado por `0xBreadguy/found`).
+- **Referencias:** `docs/bitacora_cline/45_eventos_arbol_candado_api.md` §A.2 y `docs/memoria/adr-010_propuesto_habilitacion_api_familysearch.md` §8.
+- **Regla:** no restaurar ni arreglar `conversor_ged_json.py`.
 
 ---
 
