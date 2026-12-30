@@ -456,12 +456,12 @@ def _comando_registro_tarea_buzon(
         "if ($existia) { Stop-ScheduledTask -TaskName $nombre -ErrorAction SilentlyContinue }; "
         "$arg = \"-NoProfile -WindowStyle Hidden -Command `\"& '$py' -m src.core.buzon_ordenes iniciar`\"\"; "
         "$accion = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $repo; "
-        "$disparador = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
         "$ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; "
         "$principal = New-ScheduledTaskPrincipal -UserId \"$env:USERDOMAIN\\$env:USERNAME\" -LogonType Interactive -RunLevel Limited; "
-        "Register-ScheduledTask -TaskName $nombre -Action $accion -Trigger $disparador -Settings $ajustes "
+        "Register-ScheduledTask -TaskName $nombre -Action $accion -Settings $ajustes "
         "-Principal $principal -Description 'Buzon de ordenes del Ecosistema Multiagente (Telegram + cola local)' -Force | Out-Null; "
-        "if ($existia) { Start-ScheduledTask -TaskName $nombre; Write-Output 'ACTUALIZADA' } "
+        "Start-ScheduledTask -TaskName $nombre; "
+        "if ($existia) { Write-Output 'ACTUALIZADA' } "
         "else { Write-Output 'CREADA' }"
     )
     return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
@@ -592,12 +592,12 @@ def aplicar_tarea_buzon(
         return _paso(
             "tarea_buzon_telegram",
             True,
-            f"tarea {NOMBRE_TAREA_BUZON} actualizada y reiniciada (trigger al iniciar sesion)",
+            f"tarea {NOMBRE_TAREA_BUZON} actualizada y reiniciada (sin trigger de inicio de sesion)",
         )
     return _paso(
         "tarea_buzon_telegram",
         True,
-        f"tarea {NOMBRE_TAREA_BUZON} registrada (trigger al iniciar sesion, interactivo)",
+        f"tarea {NOMBRE_TAREA_BUZON} registrada e iniciada (sin trigger de inicio de sesion, interactivo)",
     )
 
 

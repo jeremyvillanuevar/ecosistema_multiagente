@@ -817,13 +817,17 @@ def test_aplicar_tarea_buzon_crear_actualizar_y_fuera_de_windows(tmp_path):
         raiz=tmp_path, ruta_python=py_falso, es_windows=True, runner=_runner_crear
     )
     assert p_creada["ok"] is True
-    assert "registrada" in p_creada["detalle"]
+    assert "registrada e iniciada" in p_creada["detalle"]
+    assert "sin trigger de inicio de sesion" in p_creada["detalle"]
     assert len(comandos_recibidos) == 1
     script_ps = comandos_recibidos[0][-1]
     assert "EcosistemaBuzonOrdenes" in script_ps
     assert "-NoProfile -WindowStyle Hidden -Command" in script_ps
     assert "src.core.buzon_ordenes iniciar" in script_ps
-    assert "-AtLogOn" in script_ps
+    assert "AtLogOn" not in script_ps
+    assert "-AtLogOn" not in script_ps
+    assert "-Trigger" not in script_ps
+    assert "Start-ScheduledTask" in script_ps
     assert "-LogonType Interactive" in script_ps
     assert "-WorkingDirectory $repo" in script_ps
 
@@ -835,6 +839,7 @@ def test_aplicar_tarea_buzon_crear_actualizar_y_fuera_de_windows(tmp_path):
     )
     assert p_actualizada["ok"] is True
     assert "actualizada y reiniciada" in p_actualizada["detalle"]
+    assert "sin trigger de inicio de sesion" in p_actualizada["detalle"]
 
 
 def test_con_bot_telegram_requiere_aplicar_y_es_opt_in(tmp_path, capsys, python_falso, monkeypatch):
