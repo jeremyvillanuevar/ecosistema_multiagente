@@ -22,17 +22,17 @@ def test_json_limpio_rc_cero(tmp_path: Path, capsys):
 
 
 def test_canario_en_valor_rc_no_cero_sin_filtrar_valor(tmp_path: Path, capsys):
-    token = "CANARIO_UNICO_9911"
+    canario = "CANARIO_UNICO_9911"
     ruta = tmp_path / "export_canario.json"
-    datos = {"personas": [{"id": "I001", "nota": f"texto {token} sensible"}]}
+    datos = {"personas": [{"id": "I001", "nota": f"texto {canario} sensible"}]}
     ruta.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
 
-    rc = main(["--json", str(ruta), "--canario", token])
+    rc = main(["--json", str(ruta), "--canario", canario])
     salida = capsys.readouterr().out
     assert rc != 0
     assert "tipo=canario" in salida
     assert "$.personas[0].nota" in salida
-    assert token not in salida
+    assert canario not in salida
 
 
 def test_canario_en_clave_y_lista_anidada():
