@@ -29,6 +29,7 @@ def entorno(tmp_path, monkeypatch):
     """
     monkeypatch.setenv("ECOSISTEMA_DB_BUZON", str(tmp_path / "buzon_ordenes.db"))
     monkeypatch.setenv("ECOSISTEMA_BUZON_PID", str(tmp_path / "buzon_ordenes.pid"))
+    monkeypatch.setenv(buzon_ordenes._ENV_HILOS, str(tmp_path / "buzon_hilos.json"))
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.delenv(buzon_telegram.ENV_BOT, raising=False)
     monkeypatch.delenv(buzon_telegram.ENV_CHAT, raising=False)
@@ -965,14 +966,17 @@ def test_una_pasada_descarta_el_backlog_y_arranca_despues(entorno, monkeypatch, 
     monkeypatch.setattr(buzon_telegram, "obtener_updates", obtener)
     monkeypatch.setattr(
         buzon_telegram,
-        "enviar",
-        lambda texto, enviar_fn=None, maximo=None: enviar(texto),
+        "enviar_con_id",
+        lambda texto, enviar_fn=None, maximo=None, reply_to_message_id=None: (enviar(texto), None),
     )
-    # S2.32: el cierre de una orden se responde con `enviar_completo` (texto partido en mensajes).
+    # S2.32: el cierre de una orden se responde con `enviar_completo_con_ids` (texto partido).
     monkeypatch.setattr(
         buzon_telegram,
-        "enviar_completo",
-        lambda texto, enviar_fn=None, maximo=None, partes_maximas=None: enviar(texto),
+        "enviar_completo_con_ids",
+        lambda texto, enviar_fn=None, maximo=None, partes_maximas=None, reply_to_message_id=None: (
+            enviar(texto),
+            [],
+        ),
     )
 
     rc = buzon_ordenes.main(["iniciar", "--una-pasada", "--simulado"])

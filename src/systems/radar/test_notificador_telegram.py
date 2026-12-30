@@ -187,3 +187,27 @@ def test_titulos_con_html_se_escapan_en_el_mensaje(db, monkeypatch):
     assert len(enviados) == 1
     assert "Alerta &lt;script&gt; &amp; modelo &gt; v2" in enviados[0]
     assert "<script>" not in enviados[0]
+
+
+def test_enviar_mensaje_telegram_con_reply_y_extrae_message_id(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token-de-prueba")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    capturado = {}
+
+    class _RespJson(_Respuesta):
+        def json(self):
+            return {"ok": True, "result": {"message_id": 777}}
+
+    def _post(url, json=None):
+        capturado["payload"] = json
+        return _RespJson(200)
+
+    monkeypatch.setattr(notificador_telegram.requests, "post", _post)
+
+    ok, msg_id = notificador_telegram.enviar_mensaje_telegram_con_id(
+        "hola", reply_to_message_id=42
+    )
+
+    assert ok is True
+    assert msg_id == 777
+    assert capturado["payload"]["reply_to_message_id"] == 42
