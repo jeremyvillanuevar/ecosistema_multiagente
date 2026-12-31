@@ -328,12 +328,13 @@ def _descubrir_archivos_sensibles(raiz: Path | None = None) -> tuple[list[str], 
 def reglas_write_file_protegidas(raiz: Path | None = None) -> list[str]:
     """Reglas `write_file(<ruta relativa>)` para `.env*` (primero) y los `SKILL.md` sellados.
 
-    Incluye siempre `.env`, `src/core/config_roles_modelos.json` y `shared/db`. Si el total excede
-    `_LIMITE_REGLAS_DINAMICAS` falla de forma segura (`ValueError`): nunca omite un `.env`.
+    Incluye siempre `.env`, `src/core/config_roles_modelos.json`, `shared/db` y `.agents` (el hook
+    nativo de agy: sin esta regla agy podria reescribir su propia barrera, encargo D). Si el total
+    excede `_LIMITE_REGLAS_DINAMICAS` falla de forma segura (`ValueError`): nunca omite un `.env`.
     """
     dotenv, skills = _descubrir_archivos_sensibles(raiz)
     protegidas: list[str] = []
-    for ruta in (".env", "src/core/config_roles_modelos.json", "shared/db", *dotenv):
+    for ruta in (".env", "src/core/config_roles_modelos.json", "shared/db", ".agents", *dotenv):
         if ruta not in protegidas:
             protegidas.append(ruta)
     reglas = [f"write_file({ruta})" for ruta in protegidas]
