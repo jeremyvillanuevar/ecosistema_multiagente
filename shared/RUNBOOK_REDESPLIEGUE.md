@@ -62,6 +62,9 @@ git push -u origin <NOMBRE_PC>
   `origin/main` a la rama de la PC); al terminar `.\scripts\sincronizar_pc.ps1 -Cierre` (checks +
   push con `scripts/push_rama_pc.ps1` + PR a `main`, sin merge automático).
 - Usa un commit por trabajo cerrado, `git add` por nombre de archivo y nunca `--force`.
+- El repo privado de código `genealogia-familiar` sigue el mismo esquema de relevo por PC; el
+  detalle operativo está en la subsección «Flujo de ramas de `genealogia-familiar`» de la
+  sección **g)** de este runbook.
 
 ---
 
@@ -254,6 +257,33 @@ Al desplegar una PC que también necesite el repo privado de código
 > **Privacidad:** `jeremyvillanuevar/genealogia-familiar` es **solo código** y debe mantenerse con
 > **0 datos familiares en GitHub**. Los datos genealógicos viven exclusivamente en Drive / carpeta
 > local (definida por `GENEALOGIA_ROOT` en `.env`).
+
+### Flujo de ramas de `genealogia-familiar`
+
+`main` es la **versión completa** del repo privado de código. Cada PC trabaja además en su propia
+rama, ambas publicadas en GitHub desde `b754b08`:
+
+- `PER0` → PC `PER02400091`.
+- `YOSI` → laptop `YOSI-LAPTOP`.
+
+**Para empezar a trabajar en una PC:** doble clic en `C:\Proyectos\genealogia-familiar\actualizar_app.bat`.
+El script hace `git fetch` + `git merge --ff-only origin/main` sobre la rama de esa PC, sin pisar
+cambios locales (si Git no puede completar el fast-forward, se detiene y avisa).
+
+**Al cerrar la jornada:** commit + push de la rama de la PC, PR de esa rama hacia `main` y merge
+normal con las pruebas en verde. Nunca `force-push`; nunca se borran ramas.
+
+**Detalle completo:** `docs/POLITICA_RAMAS.md` dentro del propio repo `genealogia-familiar`.
+
+**Primer arranque en una PC nueva:** después de
+`despliegue_ambiente --con-genealogia`, verifica que ese repo esté en la rama de la PC
+(`git branch --show-current`). `YOSI-LAPTOP` todavía está en `main` y debe cambiar a `YOSI` la
+próxima vez que se encienda. La rama `pc-per0-b144` es **solo un respaldo** de commits que ya están
+en `main`: no se trabaja en ella.
+
+**Dueño:** `Aula` es dueño de `genealogia-familiar` y de los merges del relevo `YOSI` <-> `PER0`
+para ambos repos (desde 30-dic-2026). `Nexo` es dueño de arquitectura/SSOT/FinOps/runbook/bot de
+Telegram.
 
 ---
 

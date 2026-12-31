@@ -1,14 +1,20 @@
 {
   "_comentario": "Configuracion declarativa multi-bolsa de motores y modelos (extensible a N bolsas). Permite cambiar orden, politica, bolsa forzada y modelos permitidos sin editar codigo.",
-  "_comentario_permisos": "modo_permisos='auto' degrada con aviso en Windows < 11 24H2 y no concede permisos por si solo. Solucion verificada el 30-dic-2026 en agy 1.6.6: pasar '--settings' por sesion con reglas command(regex:...) en permissions.allow y denylist explicita en permissions.deny (precedencia oficial Deny > Ask > Allow), sin usar command(*) ni --dangerously-skip-permissions. Ver docs/memoria/decisiones.md COR-012.",
+  "_comentario_permisos": "modo_permisos='auto' degrada con aviso en Windows < 11 24H2 y no concede permisos por si solo. Hecho verificado el 30-dic-2026 en agy 1.6.4: pasar '--settings' por sesion con reglas command(regex:...) en permissions.allow, allow write_file(.) para escritura acotada al workspace, y denylist explicita en permissions.deny con SOLO rutas literales de archivo o directorio: write_file(.env), write_file(shared/db). Los regex y globs de ruta en write_file NO protegen (write_file(regex:.*\\.env.*) se probo y agy escribio igualmente el .env), por eso aqui no se usan; precedencia oficial Deny > Ask > Allow; sin command(*), write_file(*) ni --dangerously-skip-permissions. `roles_repo.construir_comando_agy` agrega ademas, sobre una copia profunda de permissions.deny y sin mutar esta configuracion, reglas write_file(<ruta relativa con />) para los archivos .env* descubiertos solo por NOMBRE (empieza por .env, contiene .env. o termina en .env) y para los SKILL.md sellados; protege primero los .env y falla de forma segura si se excede el tope de reglas. Ver docs/memoria/decisiones.md COR-012.",
   "permisos_headless_agy": {
     "permissions": {
       "allow": [
+        "write_file(.)",
         "command(regex:(?:\\.?\\\\)?\\.venv\\\\Scripts\\\\python\\.exe -m (pytest|ruff|src\\.core\\.[a-z_]+|src\\.systems\\.radar\\.audit_secrets)(\\s+.*)?)",
         "command(regex:git (status|diff|log|grep|show|ls-files|branch|rev-parse)(\\s+.*)?)",
         "command(regex:(Get-ChildItem|Get-Content|Select-String|Test-Path|Get-Process|Get-Date|Measure-Object)(\\s+.*)?)"
       ],
       "deny": [
+        "write_file(.env)",
+        "write_file(.env.example)",
+        "write_file(.env.local)",
+        "write_file(shared/db)",
+        "write_file(src/core/config_roles_modelos.json)",
         "command(regex:.*\\.env(\\.[A-Za-z0-9_.-]+)?\\b.*)",
         "command(regex:.*(\\benv:|os\\.environ|printenv|\\bset\\b\\s*$).*)",
         "command(regex:.*\\b(Remove-Item|rm|del|erase|rmdir|rd|unlink|Clear-Content|clc)\\b.*)",

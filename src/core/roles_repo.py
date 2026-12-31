@@ -16,14 +16,30 @@ tests de roles.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
+import re
 import shutil
 from pathlib import Path
 
 # Raiz del proyecto (roles_repo.py esta en src/core/)
 _ROOT = Path(__file__).resolve().parents[2]
+
+# --- Rutas de las CLI (portables, sin rutas de usuario) -----------------------
+# Se leen del entorno del proceso, luego del `.env` del repo, y por ultimo el defecto.
+# En sistemas no Windows el defecto `%LOCALAPPDATA%\...` no expande y no existe: se cae al PATH.
+CLAVE_CLINE_CLI_PATH = "CLINE_CLI_PATH"
+CLINE_CLI_PATH_DEFECTO = r"%LOCALAPPDATA%\Cline\cline-cli.exe"
+CLAVE_AGY_CLI_PATH = "AGY_CLI_PATH"
+AGY_CLI_PATH_DEFECTO = r"%LOCALAPPDATA%\agy\bin\agy.exe"
+
+# Directorios que nunca se escanean al descubrir `.env*` del repo.
+_DIRS_IGNORADOS_ESCANEO = frozenset({".git", ".venv", "node_modules", "__pycache__"})
+# Tope defensivo de reglas dinamicas (evita un `--settings` gigantesco).
+_LIMITE_REGLAS_DINAMICAS = 200
+_RE_LINEA_DOTENV = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 
 
 # Registro de modelos por rol (espejo de la seccion "MODELO REQUERIDO" de cada SKILL.md)
@@ -66,17 +82,64 @@ def agregar_restriccion_env(task: str) -> str:
     return f"{base}\n\n{RESTRICCION_ENV_TAREA}" if base else RESTRICCION_ENV_TAREA
 
 
-def _ruta_cline_cli():
+def _leer_clave_dotenv(clave: str, ruta_env: Path | None = None) -> str | None:
+    """Lee SOLO `clave` del `.env` del repo (nunca lee, registra ni devuelve otras claves)."""
+    ruta = Path(ruta_env) if ruta_env is not None else _ROOT / ".env"
+    try:
+        if not ruta.is_file():
+            return None
+        with ruta.open("r", encoding="utf-8", errors="replace") as fh:
+            for linea in fh:
+                coincidencia = _RE_LINEA_DOTENV.match(linea)
+                if not coincidencia or coincidencia.group(1) != clave:
+                    continue
+                valor = coincidencia.group(2).strip()
+                if len(valor) >= 2 and valor[0] == valor[-1] and valor[0] in ("'", '"'):
+                    valor = valor[1:-1].strip()
+                return valor or None
+    except OSError:
+        return None
+    return None
+
+
+def valor_ruta_cli(clave: str, defecto: str, ruta_env: Path | None = None) -> str:
+    """Valor configurado para una CLI: entorno del proceso, `.env` del repo o defecto portable.
+
+    El valor se expande con `os.path.expandvars` (p. ej. `%LOCALAPPDATA%\\...`).
+    """
+    crudo = (os.environ.get(clave) or "").strip()
+    if not crudo:
+        crudo = _leer_clave_dotenv(clave, ruta_env) or ""
+    if not crudo:
+        crudo = defecto
+    return os.path.expandvars(crudo) if crudo else ""
+
+
+def _resolver_ejecutable_cli(
+    clave: str, defecto: str, nombre_path: str, ruta_env: Path | None = None
+) -> str | None:
+    """Resuelve una CLI: valor configurado si el archivo existe; si no, el PATH."""
+    candidato = valor_ruta_cli(clave, defecto, ruta_env)
+    if candidato:
+        ruta = Path(os.path.expanduser(candidato))
+        try:
+            if ruta.is_file():
+                return str(ruta)
+        except OSError:  # pragma: no cover - rutas invalidas en el SO
+            pass
+    return shutil.which(nombre_path)
+
+
+def _ruta_cline_cli(ruta_env: Path | None = None) -> str:
     """Localiza cline-cli.exe sin hardcodear el usuario ni la ruta absoluta.
 
-    Orden: 1) LOCALAPPDATA\\Cline\\cline-cli.exe  2) PATH.
+    Orden: 1) `CLINE_CLI_PATH` (entorno o `.env` del repo, expandido con expandvars),
+    2) `%LOCALAPPDATA%\\Cline\\cline-cli.exe`, 3) PATH, 4) el nombre pelado `cline-cli`.
     """
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        candidato = Path(local) / "Cline" / "cline-cli.exe"
-        if candidato.exists():
-            return str(candidato)
-    return "cline-cli"
+    return (
+        _resolver_ejecutable_cli(CLAVE_CLINE_CLI_PATH, CLINE_CLI_PATH_DEFECTO, "cline-cli", ruta_env)
+        or "cline-cli"
+    )
 
 
 def cargar_config_roles():
@@ -219,17 +282,112 @@ def construir_comando(agent_id, task, timeout=0, json_output=True, yolo=True):
 
 
 def encontrar_agy() -> str | None:
-    """Localiza el ejecutable de `agy` (%LOCALAPPDATA%\\agy\\bin\\agy.exe o PATH)."""
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        candidato = Path(local) / "agy" / "bin" / "agy.exe"
-        if candidato.exists():
-            return str(candidato)
-    return shutil.which("agy")
+    """Localiza el ejecutable de `agy`.
+
+    Orden: 1) `AGY_CLI_PATH` (entorno o `.env` del repo, expandido con expandvars),
+    2) `%LOCALAPPDATA%\\agy\\bin\\agy.exe`, 3) PATH.
+    """
+    return _resolver_ejecutable_cli(CLAVE_AGY_CLI_PATH, AGY_CLI_PATH_DEFECTO, "agy")
+
+
+def _es_nombre_dotenv(nombre: str) -> bool:
+    """`True` si el NOMBRE de archivo es un `.env*` (empieza por `.env`, contiene `.env.` o acaba en `.env`)."""
+    bajo = nombre.lower()
+    return bajo.startswith(".env") or ".env." in bajo or bajo.endswith(".env")
+
+
+def _descubrir_archivos_sensibles(raiz: Path | None = None) -> tuple[list[str], list[str]]:
+    """Descubre SOLO por NOMBRE (nunca por contenido) los `.env*` y los `SKILL.md` del repo.
+
+    Devuelve `(rutas_dotenv, rutas_skill)` relativas a `raiz` con separador `/` y ordenadas.
+    Omite `.git`, `.venv`, `node_modules` y `__pycache__`, y no sigue symlinks.
+    """
+    base = Path(raiz) if raiz is not None else _ROOT
+    dotenv: list[str] = []
+    skills: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d.lower() not in _DIRS_IGNORADOS_ESCANEO]
+        for nombre in filenames:
+            bajo = nombre.lower()
+            es_dotenv = _es_nombre_dotenv(nombre)
+            if not es_dotenv and bajo != "skill.md":
+                continue
+            ruta = Path(dirpath) / nombre
+            try:
+                if ruta.is_symlink():
+                    continue
+                relativa = ruta.relative_to(base).as_posix()
+            except (OSError, ValueError):  # pragma: no cover - SO sin symlinks / ruta fuera de base
+                continue
+            (dotenv if es_dotenv else skills).append(relativa)
+    return sorted(dotenv), sorted(skills)
+
+
+def reglas_write_file_protegidas(raiz: Path | None = None) -> list[str]:
+    """Reglas `write_file(<ruta relativa>)` para `.env*` (primero) y los `SKILL.md` sellados.
+
+    Incluye siempre `.env`, `src/core/config_roles_modelos.json` y `shared/db`. Si el total excede
+    `_LIMITE_REGLAS_DINAMICAS` falla de forma segura (`ValueError`): nunca omite un `.env`.
+    """
+    dotenv, skills = _descubrir_archivos_sensibles(raiz)
+    protegidas: list[str] = []
+    for ruta in (".env", "src/core/config_roles_modelos.json", "shared/db", *dotenv):
+        if ruta not in protegidas:
+            protegidas.append(ruta)
+    reglas = [f"write_file({ruta})" for ruta in protegidas]
+    if len(reglas) > _LIMITE_REGLAS_DINAMICAS:
+        raise ValueError(
+            f"demasiados .env para proteger ({len(reglas)} > {_LIMITE_REGLAS_DINAMICAS}): "
+            "no se puede construir --settings sin omitir un .env"
+        )
+    for ruta in skills:
+        regla = f"write_file({ruta})"
+        if regla in reglas:
+            continue
+        if len(reglas) >= _LIMITE_REGLAS_DINAMICAS:
+            raise ValueError(
+                f"demasiados archivos que proteger (> {_LIMITE_REGLAS_DINAMICAS} reglas): "
+                "no se puede construir --settings sin omitir protecciones"
+            )
+        reglas.append(regla)
+    return reglas
+
+
+def _permisos_con_protecciones(obj: dict) -> dict:
+    """Copia profunda de `obj` con las reglas `write_file` dinamicas agregadas a `permissions.deny`.
+
+    No muta `obj` (el original sigue intacto) y no duplica reglas ya presentes.
+    """
+    copia = copy.deepcopy(obj)
+    reglas = reglas_write_file_protegidas()
+    permisos = copia.get("permissions")
+    if permisos is None:
+        permisos = {}
+        copia["permissions"] = permisos
+    elif not isinstance(permisos, dict):
+        raise TypeError("settings_json para agy: 'permissions' debe ser un objeto JSON")
+    deny = permisos.get("deny")
+    if deny is None:
+        deny = []
+    elif not isinstance(deny, list):
+        raise TypeError("settings_json para agy: 'permissions.deny' debe ser una lista")
+    else:
+        deny = list(deny)
+    existentes = {str(regla).strip() for regla in deny}
+    for regla in reglas:
+        if regla not in existentes:
+            deny.append(regla)
+            existentes.add(regla)
+    permisos["deny"] = deny
+    return copia
 
 
 def _serializar_settings_agy(settings_json: dict | str | None) -> str | None:
-    """Valida (fail-closed) y serializa `--settings` para `agy` sin permitir `command(*)`."""
+    """Valida (fail-closed) y serializa `--settings` para `agy` sin permitir `command(*)`.
+
+    Ademas agrega a `permissions.deny` (copia profunda, sin mutar la entrada) las reglas
+    `write_file(<ruta>)` de los `.env*` y los SKILL.md del repo.
+    """
     if settings_json is None:
         return None
     if isinstance(settings_json, str):
@@ -258,7 +416,9 @@ def _serializar_settings_agy(settings_json: dict | str | None) -> str | None:
                 regla_s = str(regla).strip()
                 if regla_s == "command(*)" or "--dangerously-skip-permissions" in regla_s:
                     raise ValueError(f"Regla de permisos prohibida para agy headless: {regla_s}")
-    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    # Copia profunda + deny dinamico de `.env*` y SKILL.md: el original queda intacto.
+    protegido = _permisos_con_protecciones(obj)
+    return json.dumps(protegido, ensure_ascii=False, separators=(",", ":"))
 
 
 def construir_comando_agy(

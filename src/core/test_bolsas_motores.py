@@ -862,7 +862,9 @@ def test_construir_comando_agy_settings_regex_y_rechaza_command_asterisco():
     permisos = cfg_real["permisos_headless_agy"]["permissions"]
     for lista in (permisos["allow"], permisos["deny"]):
         for regla in lista:
-            assert regla.startswith("command(regex:") and regla.endswith(")")
+            if not regla.startswith("command(regex:"):
+                continue
+            assert regla.endswith(")")
             patron = regla[len("command(regex:") : -1]
             re.compile(patron)
 
@@ -881,6 +883,85 @@ def test_construir_comando_agy_settings_regex_y_rechaza_command_asterisco():
             "gemini-helium-low",
             settings_json={"permissions": {"allow": ["command(--dangerously-skip-permissions)"]}},
         )
+
+
+def test_construir_comando_agy_deny_dinamico_sin_mutar_ni_debilitar(tmp_path, monkeypatch):
+    """`--settings` conserva los allow/deny previos y suma write_file(.env*) y SKILL.md del repo."""
+    repo = tmp_path / "repo"
+    (repo / "src" / "skills" / "programador").mkdir(parents=True)
+    (repo / "src" / "core").mkdir(parents=True)
+    (repo / "shared" / "db").mkdir(parents=True)
+    (repo / "config").mkdir()
+    for directorio in (".git", ".venv", "node_modules", "__pycache__"):
+        (repo / directorio).mkdir()
+        # Ruido: dentro de estos directorios NADA se descubre.
+        (repo / directorio / ".env").write_text("", encoding="utf-8")
+    for nombre in (".env", ".env.example", ".env.local", ".env.bak-20261229"):
+        (repo / nombre).write_text("", encoding="utf-8")
+    (repo / "config" / "produccion.env").write_text("", encoding="utf-8")
+    (repo / "notas_env.md").write_text("", encoding="utf-8")
+    (repo / "src" / "skills" / "programador" / "SKILL.md").write_text("", encoding="utf-8")
+    (repo / "src" / "core" / "config_roles_modelos.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(roles_repo, "_ROOT", repo)
+
+    settings = json.loads(_CONFIG_REAL.read_text(encoding="utf-8"))["permisos_headless_agy"]
+    original = json.loads(json.dumps(settings))
+    cmd = roles_repo.construir_comando_agy(
+        "programador", "hola", "gemini-helium-low", settings_json=settings
+    )
+    crudo = cmd[cmd.index("--settings") + 1]
+    enviado = json.loads(crudo)
+    allow = enviado["permissions"]["allow"]
+    deny = enviado["permissions"]["deny"]
+
+    # Se conservan el allow write_file(.) y todos los allow/deny previos.
+    assert "write_file(.)" in allow
+    for regla in original["permissions"]["allow"]:
+        assert regla in allow
+    for regla in original["permissions"]["deny"]:
+        assert regla in deny
+
+    # Descubrimiento dinamico: .env*, SKILL.md y las rutas fijas, siempre relativas.
+    esperadas = (
+        ".env",
+        ".env.example",
+        ".env.local",
+        ".env.bak-20261229",
+        "config/produccion.env",
+        "shared/db",
+        "src/core/config_roles_modelos.json",
+        "src/skills/programador/SKILL.md",
+    )
+    for ruta in esperadas:
+        assert f"write_file({ruta})" in deny, ruta
+    for prohibida in (
+        "write_file(.git/.env)",
+        "write_file(.venv/.env)",
+        "write_file(node_modules/.env)",
+        "write_file(__pycache__/.env)",
+        "write_file(notas_env.md)",
+    ):
+        assert prohibida not in deny
+    assert len(deny) == len(set(deny))  # sin duplicados
+    assert settings == original  # no muta la configuracion original
+    assert str(tmp_path) not in crudo  # solo rutas relativas
+
+    # Nunca permisos peligrosos.
+    reglas = allow + deny
+    assert "command(*)" not in reglas
+    assert "write_file(*)" not in reglas
+    assert not any("--dangerously-skip-permissions" in regla for regla in reglas)
+
+    # Soporta `settings` como string y agrega deny aunque el JSON no lo traiga.
+    cmd_str = roles_repo.construir_comando_agy(
+        "programador",
+        "hola",
+        "gemini-helium-low",
+        settings_json=json.dumps({"permissions": {"allow": ["write_file(.)"]}}),
+    )
+    enviado_str = json.loads(cmd_str[cmd_str.index("--settings") + 1])
+    assert "write_file(.env)" in enviado_str["permissions"]["deny"]
+    assert "write_file(.env)" in roles_repo.reglas_write_file_protegidas(repo)
 
 
 @pytest.mark.parametrize(

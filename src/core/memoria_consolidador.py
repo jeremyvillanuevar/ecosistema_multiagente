@@ -36,7 +36,10 @@ _git_avisado = False
 
 
 def encontrar_agy() -> str | None:
-    """Localiza el ejecutable de `agy` (%LOCALAPPDATA%\\agy\\bin\\agy.exe o PATH)."""
+    """Localiza el ejecutable de `agy` con la MISMA resolucion que el despacho.
+
+    Reutiliza `roles_repo` (`AGY_CLI_PATH` del entorno o del `.env`, defecto portable y PATH).
+    """
     return roles_repo.encontrar_agy()
 
 

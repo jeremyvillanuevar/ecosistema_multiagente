@@ -75,8 +75,29 @@ function Cuota-Agotada([string]$texto) {
 
 function Resolver-Agy {
     # Ejecutable de agy con la MISMA resolucion que el despacho (`roles_repo.encontrar_agy`):
-    # PATH o %LOCALAPPDATA%\agy\bin\agy.exe. Antes, un agy instalado pero fuera del PATH se
-    # reportaba como si no existiera (27-dic-2026: agy 1.6.4 en LOCALAPPDATA, PATH sin el).
+    # 1) AGY_CLI_PATH del entorno del proceso o del .env del repo (nunca se imprime su contenido),
+    #    expandiendo variables y con el mismo valor por defecto del codigo;
+    # 2) el helper de Python; 3) PATH; 4) %LOCALAPPDATA%\agy\bin\agy.exe.
+    # Antes, un agy instalado pero fuera del PATH se reportaba como si no existiera
+    # (27-dic-2026: agy 1.6.4 en LOCALAPPDATA, PATH sin el).
+    $configurado = [string]$env:AGY_CLI_PATH
+    if ([string]::IsNullOrWhiteSpace($configurado)) {
+        $dotenv = Join-Path $Raiz '.env'
+        if (Test-Path -LiteralPath $dotenv) {
+            try {
+                $linea = Select-String -LiteralPath $dotenv -Pattern '^\s*(?:export\s+)?AGY_CLI_PATH\s*=' -ErrorAction Stop |
+                    Select-Object -First 1
+                if ($linea) {
+                    $configurado = ($linea.Line -replace '^\s*(?:export\s+)?AGY_CLI_PATH\s*=', '').Trim().Trim('"').Trim("'")
+                }
+            }
+            catch { $configurado = '' }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($configurado)) { $configurado = '%LOCALAPPDATA%\agy\bin\agy.exe' }
+    $expandido = [Environment]::ExpandEnvironmentVariables($configurado)
+    if (Test-Path -LiteralPath $expandido) { return $expandido }
+
     $py = Join-Path $Raiz '.venv\Scripts\python.exe'
     $ruta = ''
     if (Test-Path $py) {
