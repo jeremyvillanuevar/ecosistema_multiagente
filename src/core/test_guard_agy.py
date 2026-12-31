@@ -158,13 +158,20 @@ def test_escritura_fuera_del_repo_es_denegada(tmp_path):
     assert "fuera_del_repo" in motivo
 
 
-def test_sin_rol_se_comporta_como_la_barrera_de_cline(tmp_path):
-    """Sin `ECOSISTEMA_ROL_ACTUAL` no se inventa frontera (igual que el hook de Cline)."""
+def test_sin_rol_toda_escritura_es_denegada(tmp_path):
+    """Sin `ECOSISTEMA_ROL_ACTUAL` no hay frontera que aplicar: agy NO escribe (fail-closed)."""
     payload = _payload("write_file", {"Path": "docs/memoria/decisiones.md", "Content": "x"})
-    assert _decision(tmp_path, payload, rol=None)[0] == "allow"
-    # Pero los secretos siguen bloqueados por la barrera.
+    decision, motivo, _rc, _out = _decision(tmp_path, payload, rol=None)
+    assert decision == "deny"
+    assert "frontera_roles" in motivo and "ECOSISTEMA_ROL_ACTUAL" in motivo
+    # Control: una ruta que el rol si escribe, sin rol, tambien queda denegada.
+    permitida_con_rol = _payload("write_file", {"Path": "src/core/nuevo_modulo.py", "Content": "x"})
+    assert _decision(tmp_path, permitida_con_rol, rol=None)[0] == "deny"
+    assert _decision(tmp_path, permitida_con_rol, rol="programador")[0] == "allow"
+    # Pero los secretos siguen bloqueados por la barrera, con o sin rol.
     secreto = _payload("write_file", {"Path": ".env", "Content": "x"})
     assert _decision(tmp_path, secreto, rol=None)[0] == "deny"
+
 
 
 # --------------------------------------------------------------------------- 2. run_command
@@ -183,6 +190,11 @@ def test_sin_rol_se_comporta_como_la_barrera_de_cline(tmp_path):
         "git show HEAD",
         "git branch --show-current",
         "git rev-parse HEAD",
+        "ruff check .",
+        "ruff check src/core/guard_agy.py --no-cache",
+        "python -m ruff check .",
+        "py -3 -m ruff check src",
+        ".venv\\\\Scripts\\\\python.exe -m ruff check .",
     ],
 )
 def test_comandos_permitidos(tmp_path, comando):
@@ -212,6 +224,13 @@ def test_comandos_permitidos(tmp_path, comando):
         "git status `whoami`",
         "pytest -q %USERPROFILE%",
         "pytest -q\n git push",
+        "ruff check --fix .",
+        "ruff check --fix-only .",
+        "ruff check --unsafe-fixes .",
+        "ruff format .",
+        "ruff",
+        "python -m ruff format .",
+        ".venv\\\\Scripts\\\\python.exe -m ruff check --fix .",
     ],
 )
 def test_comandos_denegados(tmp_path, comando):
@@ -258,6 +277,18 @@ def test_lectura_permitida_y_lectura_de_secretos_denegada(tmp_path):
     assert _decision(tmp_path, permitida, rol="programador")[0] == "allow"
     secreto = _payload("read_file", {"Path": ".env"})
     assert _decision(tmp_path, secreto, rol="programador")[0] == "deny"
+
+
+@pytest.mark.parametrize(
+    "nombre", ["herramienta_nueva", "apply_patch", "run_terminal_cmd", "browser_action"]
+)
+def test_herramienta_no_reconocida_es_denegada(tmp_path, nombre):
+    """Solo se permite la lista explicita de lectura: una herramienta nueva no se auto-habilita."""
+    payload = _payload(nombre, {"Path": "src/core/x.py", "CommandLine": "pytest -q"})
+    decision, motivo, _rc, _out = _decision(tmp_path, payload, rol="programador")
+    assert decision == "deny"
+    assert "herramienta_no_reconocida" in motivo
+
 
 
 # --------------------------------------------------------------------------- 4. fail-closed

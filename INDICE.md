@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 127 documentos con ficha, 37 excluidos de la ficha.
+Total: 128 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -98,6 +98,7 @@ Total: 127 documentos con ficha, 37 excluidos de la ficha.
 | [docs/bitacora_cline/52_analisis_crewai.md](docs/bitacora_cline/52_analisis_crewai.md) | Analisis comparativo de CrewAI frente al Ecosistema | Analisis verificable de CrewAI (MIT, Python) frente al Ecosistema Multiagente: veredicto de no adopcion, patrones portables priorizados, ventajas propias y telemetria. |
 | [docs/bitacora_cline/54_opinion_experto_patrones.md](docs/bitacora_cline/54_opinion_experto_patrones.md) | Opinion experta sobre propuestas de patrones | Validacion de arquitecto-ecosistema sobre las propuestas inspiradas en CrewAI, con veredictos, riesgos y plan de implementacion. |
 | [docs/bitacora_cline/55_hueco_fronteras_escritura_agy.md](docs/bitacora_cline/55_hueco_fronteras_escritura_agy.md) | Cierre del hueco de fronteras de escritura en los despachos | El rol viaja siempre en el entorno del hijo (agy y cline) y el --settings de agy deja de conceder write_file(.) para derivar allow/deny literales del SSOT por rol, con pruebas. |
+| [docs/bitacora_cline/56_hooks_agy_barrera.md](docs/bitacora_cline/56_hooks_agy_barrera.md) | agy pasa por la barrera F2 mediante sus hooks nativos | agy pasa por la barrera F2 via .agents/hooks.json (PreToolUse) y recibe el contexto de workspace via SessionStart; default-deny por rol, ruff check permitido y pre-chequeo fail-closed. |
 
 ### auditoria
 

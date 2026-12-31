@@ -17,10 +17,13 @@ Capas propias de este adaptador (agy no tiene las de Cline):
   2. Nivel 2 (`nivel_2_en` del SSOT): se DENIEGA. No existe en el repo un mecanismo de aprobacion
      registrada de Nivel 2 (`fronteras_roles.evaluar_escritura` no lo mira) y el despacho headless
      de agy ya lo deniega con `--settings`, asi que agy no queda mas abierto que hoy.
-  3. `run_command` con lista blanca: `pytest`, `<python> -m pytest` y `git` de solo lectura. Se
-     deniega cualquier encadenamiento, redireccion o subexpresion.
+  3. `run_command` con lista blanca: `pytest`, `<python> -m pytest`, `ruff check` (sin `--fix` ni
+     `format`) y `git` de solo lectura. Se deniega cualquier encadenamiento, redireccion o
+     subexpresion.
   4. Herramientas que se saltarian la barrera (`invoke_subagent`, `define_subagent`,
      `call_mcp_tool`/`mcp_*`, y `manage_task` que no sea de consulta): denegadas.
+  5. Herramientas NO clasificadas: DENEGADAS. Solo se permite la lista explicita de herramientas
+     de lectura (`_HERRAMIENTAS_LECTURA`); una herramienta nueva de agy no se auto-habilita.
 
 Fail-closed DENTRO del adaptador: ante excepcion, payload invalido, herramienta de escritura sin
 ruta o import fallido se sale con codigo 0 y `{"decision": "deny", ...}` en stdout (los hooks de
@@ -92,6 +95,11 @@ _PROTEGIDAS_SIEMPRE = (
 # --- Lista blanca de comandos ---------------------------------------------------------------
 _VERBOS_PYTHON = frozenset({"python", "python3", "py"})
 _GIT_LECTURA = frozenset({"status", "diff", "log", "show", "rev-parse", "branch"})
+#: Unico subcomando de `ruff` permitido: `check` no escribe archivos.
+_RUFF_SUBCOMANDO = "check"
+#: Flags de `ruff` que ESCRIBEN (o reescriben) archivos: prohibidos en agy headless.
+_RUFF_FLAGS_ESCRITURA = ("--fix", "--fix-only", "--unsafe-fixes", "--add-noqa", "--output-file")
+
 #: Metacaracteres de cmd.exe/PowerShell que permiten encadenar, redirigir o expandir.
 _METACARACTERES_PROHIBIDOS = (";", "&", "|", ">", "<", "`", "$(", "\n", "\r", "%", "^", "!")
 
@@ -331,21 +339,29 @@ def _evaluar_escritura(
 
 
 def _frontera_por_defecto(relativa: str) -> tuple[bool, str | None, str | None]:
-    """Con rol, agy es DEFAULT-DENY de escritura: solo lo que cubre su `escribe_en`.
+    """agy es DEFAULT-DENY de escritura: sin rol tambien se deniega.
 
     `fronteras_roles.evaluar_escritura` no bloquea una ruta que no es de nadie (p. ej. un archivo
     NUEVO con extension que no casa con `src/**/*.py`), pero `agy` headless no tiene sesion
     supervisada: aqui se exige que la ruta este DENTRO de la frontera concedida, igual que el
-    default-deny de `--settings` (`politica_escritura_agy`). Sin rol no se inventa frontera y se
-    mantiene el comportamiento del hook de Cline.
+    default-deny de `--settings` (`politica_escritura_agy`).
+
+    Sin `ECOSISTEMA_ROL_ACTUAL` NO se inventa frontera: se deniega toda escritura. Antes se
+    permitia (se imitaba el hook de Cline), lo que dejaba a agy escribiendo sin rol conocido
+    --justo el caso en que la matriz no puede decidir--; el hook de Cline es interactivo y agy no.
     """
     _barrera_mod, fronteras = _barrera()
     rol = fronteras.rol_actual()
     if not rol:
-        return False, None, None
+        return (
+            True,
+            "frontera_roles",
+            "sin ECOSISTEMA_ROL_ACTUAL agy no escribe: no hay frontera que aplicar (fail-closed)",
+        )
     f = fronteras.frontera(rol)
     if f is None:
         return True, "frontera_roles", f"'{rol}' no esta en el SSOT: sin frontera de escritura"
+
     if fronteras.cubre(f, relativa) and not fronteras.prohibida(f, relativa):
         return False, None, None
     capaz = fronteras.roles_capaces([relativa], excluir=rol)
@@ -424,8 +440,34 @@ def _git_lectura(args: list[str]) -> tuple[bool, str | None, str | None]:
     return False, None, None
 
 
+def _ruff_check(args: list[str]) -> tuple[bool, str | None, str | None]:
+    """Solo `ruff check ...`, sin `--fix`/`format`: cualquier otra forma escribe archivos.
+
+    Alineado con el `allow` de `--settings` (`config_bolsas_motores.json`): el despacho ya
+    permite `-m ruff`; aqui se abre exactamente la misma puerta, nunca `ruff format` ni `--fix`.
+    """
+    if not args:
+        return True, "comando_no_permitido", "ruff sin subcomando (solo se permite 'ruff check')"
+    subcomando = args[0].lower()
+    if subcomando != _RUFF_SUBCOMANDO:
+        return (
+            True,
+            "comando_no_permitido",
+            f"'ruff {subcomando}' no esta permitido en agy (solo 'ruff check')",
+        )
+    for argumento in args[1:]:
+        bajo = argumento.lower()
+        if any(bajo == flag or bajo.startswith(flag + "=") for flag in _RUFF_FLAGS_ESCRITURA):
+            return (
+                True,
+                "comando_no_permitido",
+                f"'ruff check {argumento}' reescribe archivos: prohibido en agy headless",
+            )
+    return False, None, None
+
+
 def _lista_blanca(comando: str) -> tuple[bool, str | None, str | None]:
-    """Solo `pytest`, `<python> -m pytest` y `git` de solo lectura."""
+    """Solo `pytest`, `<python> -m pytest`, `ruff check` y `git` de solo lectura."""
     tokens = _tokenizar(comando)
     if not tokens:
         return True, "comando_no_permitido", "comando vacio"
@@ -433,18 +475,30 @@ def _lista_blanca(comando: str) -> tuple[bool, str | None, str | None]:
     resto = tokens[1:]
     if verbo == "pytest":
         return False, None, None
+    if verbo == "ruff":
+        return _ruff_check(resto)
     if verbo in _VERBOS_PYTHON or re.fullmatch(r"python3(?:\.\d+)?", verbo):
         resto = _sin_flags_version(resto)
-        if len(resto) >= 2 and resto[0].lower() == "-m" and resto[1].lower() == "pytest":
-            return False, None, None
-        return True, "comando_no_permitido", f"'{verbo}' solo se permite con '-m pytest'"
+        if len(resto) >= 2 and resto[0].lower() == "-m":
+            modulo = resto[1].lower()
+            if modulo == "pytest":
+                return False, None, None
+            if modulo == "ruff":
+                return _ruff_check(resto[2:])
+            return (
+                True,
+                "comando_no_permitido",
+                f"'{verbo} -m {modulo}' no esta permitido en agy (solo pytest y ruff check)",
+            )
+        return True, "comando_no_permitido", f"'{verbo}' solo se permite con '-m pytest|ruff check'"
     if verbo == "git":
         return _git_lectura(resto)
     return (
         True,
         "comando_no_permitido",
-        f"comando '{verbo}' no permitido en agy (solo pytest y git de lectura)",
+        f"comando '{verbo}' no permitido en agy (solo pytest, ruff check y git de lectura)",
     )
+
 
 
 def _menciona_secreto(comando: str) -> str | None:
@@ -517,8 +571,18 @@ def evaluar_llamada(
         return _evaluar_manage_task(args)
     if herramienta in _HERRAMIENTAS_LECTURA:
         return _evaluar_lectura(args, raiz, cwd)
-    # Herramienta desconocida y no clasificada: no se inventan reglas (se documenta como pendiente).
-    return False, None, None
+    # Herramienta NO clasificada: DENEGADA. Antes se permitia ("no se inventan reglas"), pero una
+    # herramienta nueva de agy no debe auto-habilitarse en un despacho headless sin supervision.
+    return (
+        True,
+        "herramienta_no_reconocida",
+        (
+            f"'{herramienta}' no esta en la lista de herramientas reconocidas para agy "
+            "(solo lectura, escritura, run_command y manage_task de consulta)"
+        ),
+    )
+
+
 
 
 def main() -> int:

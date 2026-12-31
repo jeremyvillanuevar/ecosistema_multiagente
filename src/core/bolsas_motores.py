@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from src.core import presupuesto, roles_repo
+from src.core import contexto_workspace, presupuesto, roles_repo
 from src.core.consola import habilitar_utf8
 from src.core.cortacircuito import entorno_hijo
 from src.core.gate_modelos import (
@@ -948,7 +948,13 @@ def preparar_ejecucion(
     # omitia aqui y el fallback de `runner.py` nunca aplicaba (hueco medido el 31-dic-2026).
     base_env = entorno_hijo(profundidad, rol=agent_id)
     if seleccion.get("motor") == "agy":
+        # Pre-chequeo fail-closed (encargo D2): los hooks de workspace de agy hacen FAIL OPEN
+        # (binario ausente, timeout, JSON invalido) y ademas agy no lee `.clinerules`. Si falta
+        # `hooks.json`, algun adaptador o los archivos de reglas, NO se lanza agy: un fallback
+        # silencioso lo dejaria corriendo sin barrera F2 y sin contexto.
+        contexto_workspace.verificar_hooks_agy()
         cmd = roles_repo.construir_comando_agy(
+
             agent_id,
             task,
             seleccion["model"],

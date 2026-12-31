@@ -12,5 +12,15 @@
         ]
       }
     ]
+  },
+  "contexto-workspace-agy": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "hooks\\contexto_agy.cmd",
+        "timeout": 20
+      }
+    ]
   }
 }
+

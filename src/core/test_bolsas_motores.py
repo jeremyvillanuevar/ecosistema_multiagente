@@ -29,6 +29,43 @@ from src.core.delegacion import lanzar_agente_rol
 _CONFIG_REAL = Path(__file__).resolve().parent / "config_bolsas_motores.json"
 
 
+def _preparar_hooks_agy(raiz: Path) -> Path:
+    """Preparacion minima de agy (hooks + reglas) para el pre-chequeo fail-closed (encargo D2)."""
+    (raiz / ".clinerules").write_text("# Reglas de prueba\n", encoding="utf-8")
+    reglas = raiz / ".cline" / "rules"
+    reglas.mkdir(parents=True, exist_ok=True)
+    for nombre in ("00-memoria.md", "flujo_autonomo.md"):
+        (reglas / nombre).write_text(f"# {nombre}\n", encoding="utf-8")
+    hooks = raiz / ".agents" / "hooks"
+    hooks.mkdir(parents=True, exist_ok=True)
+    for nombre in ("guard_agy.cmd", "contexto_agy.cmd"):
+        (hooks / nombre).write_text("@echo off\n", encoding="utf-8")
+    (raiz / ".agents" / "hooks.json").write_text(
+        json.dumps(
+            {
+                "barrera-f2-agy": {
+                    "PreToolUse": [
+                        {
+                            "matcher": "*",
+                            "hooks": [
+                                {"type": "command", "command": "hooks\\guard_agy.cmd", "timeout": 15}
+                            ],
+                        }
+                    ]
+                },
+                "contexto-workspace-agy": {
+                    "SessionStart": [
+                        {"type": "command", "command": "hooks\\contexto_agy.cmd", "timeout": 20}
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return raiz
+
+
+
 def _aislar_entorno(tmp_path: Path, monkeypatch, *, politica: str | None = None) -> dict[str, Path]:
     """Aisla rutas de configuracion, breaker, ledger, logs y procedencia dentro de `tmp_path`."""
     if politica is None:
@@ -709,6 +746,7 @@ def test_cierre_agy_traduce_json_a_cierre_con_trazabilidad_y_procedencia_valida(
 
 def test_memoria_consolidador_construir_comando_agy_incluye_model_explicito(tmp_path, monkeypatch):
     rutas = _aislar_entorno(tmp_path, monkeypatch)
+    _preparar_hooks_agy(tmp_path)
     cfg = bolsas_motores.cargar_config(rutas["config"])
     cfg["bolsas"]["agy-gemini"]["modelos_por_rol"]["documentador"] = "gemini-4-hydrogen-low"
     bolsas_motores.guardar_config(cfg, rutas["config"])
