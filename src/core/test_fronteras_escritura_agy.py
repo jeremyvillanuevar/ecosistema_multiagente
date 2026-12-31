@@ -347,3 +347,85 @@ def test_construir_comando_agy_rechaza_el_allow_generico_de_escritura():
             settings_json={"permissions": {"allow": ["write_file(*)"]}},
         )
 
+
+# --- 5. shared/db queda protegido tambien por DENTRO ------------------------------------
+#
+# SUPUESTO DECLARADO: estas pruebas NO ejecutan el motor de agy. Verifican las reglas que
+# genera NUESTRO codigo (`roles_repo.construir_comando_agy` -> `politica_escritura_agy`)
+# aplicando la semantica de `write_file` MEDIDA en agy 1.6.4 el 31-dic-2026
+# (docs/bitacora_cline/55_hueco_fronteras_escritura_agy.md, «Traduccion de globs a rutas
+# literales»): `write_file(<directorio literal>)` bloquea el directorio y sus subdirectorios,
+# los globs no funcionan y la precedencia es Deny > Ask > Allow.
+#
+# Lo que la prueba anterior (`test_el_settings_del_rol_no_concede_escritura_generica`) NO
+# cubria: que la regla literal `write_file(shared/db)` alcance a los archivos DENTRO del
+# directorio (anidados y nuevos), incluso si un allow del rol cubre `shared` o `shared/db`.
+
+#: Rutas de la base compartida que deben quedar denegadas en TODOS los roles del SSOT.
+_RUTAS_SHARED_DB = (
+    "shared/db",
+    "shared/db/x.sqlite",
+    "shared/db/ecosistema.db",
+    "shared/db/sub/anidado/y.sqlite",
+    "shared/db/nuevo.db",
+)
+
+#: Rutas HERMANAS con el mismo prefijo: la cobertura por directorio no debe desbordarse.
+_HERMANAS_DE_SHARED_DB = (
+    "shared/db_otro/x.sqlite",
+    "shared/dbx",
+    "shared/db_otro/nuevo.db",
+)
+
+
+@pytest.mark.parametrize("rol", sorted(fronteras_roles.fronteras()))
+@pytest.mark.parametrize("ruta", _RUTAS_SHARED_DB)
+def test_ningun_rol_puede_escribir_dentro_de_shared_db(rol, ruta, settings_por_rol):
+    """La regla literal `write_file(shared/db)` cubre el directorio y todo lo que contiene."""
+    settings = settings_por_rol[rol]
+    assert "write_file(shared/db)" in settings["permissions"]["deny"]
+    assert _denegada(settings, ruta), (rol, ruta)
+    assert _permitida(settings, ruta) is False, (rol, ruta)
+
+
+@pytest.mark.parametrize("rol", sorted(fronteras_roles.fronteras()))
+def test_el_deny_de_shared_db_gana_aunque_el_allow_cubra_shared(rol, settings_por_rol):
+    """Precedencia medida Deny > Allow: conceder `shared` o `.` no abre `shared/db`."""
+    base = settings_por_rol[rol]
+    for concesion in ("shared", "shared/db", "."):
+        settings = {
+            "permissions": {
+                "allow": [*base["permissions"]["allow"], f"write_file({concesion})"],
+                "deny": list(base["permissions"]["deny"]),
+            }
+        }
+        for ruta in _RUTAS_SHARED_DB:
+            assert _permitida(settings, ruta) is False, (rol, concesion, ruta)
+
+
+@pytest.mark.parametrize("rol", sorted(fronteras_roles.fronteras()))
+@pytest.mark.parametrize("ruta", _HERMANAS_DE_SHARED_DB)
+def test_la_denegacion_de_shared_db_no_se_desborda_a_hermanas(rol, ruta, settings_por_rol):
+    """Control negativo: `shared/db_otro` o `shared/dbx` no quedan cubiertas por `shared/db`."""
+    settings = settings_por_rol[rol]
+    assert _denegada(settings, ruta) is False, (rol, ruta)
+
+
+def test_el_allow_de_shared_sigue_valiendo_fuera_de_shared_db(settings_por_rol):
+    """El rol que si puede escribir `shared/**` conserva su allow salvo dentro de `shared/db`."""
+    settings = settings_por_rol["documentador"]
+    assert "write_file(shared)" in settings["permissions"]["allow"]
+    assert _permitida(settings, "shared/db_otro/x.sqlite") is True
+    assert _permitida(settings, "shared/db/x.sqlite") is False
+    assert _denegada(settings, "shared/db")
+
+
+@pytest.mark.parametrize("rol", ["programador", "documentador", "admin-genealogia"])
+def test_shared_db_sigue_denegado_en_el_settings_del_arbol_real(rol):
+    """Mismo candado con el `--settings` generado contra el arbol REAL (sin leer shared/db)."""
+    settings = _settings_para(rol, _settings_base())
+    for ruta in _RUTAS_SHARED_DB:
+        assert _denegada(settings, ruta), (rol, ruta)
+        assert _permitida(settings, ruta) is False, (rol, ruta)
+
+
