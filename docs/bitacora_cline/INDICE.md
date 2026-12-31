@@ -12,7 +12,7 @@ resumen: Indice GENERADO de las bitacoras de encargos en docs/bitacora_cline; se
 > Generado por `python -m src.core.gen_indice_bitacora`; verificar con `--check`.
 > Regenerar tras añadir, renombrar o cerrar una bitácora: `python -m src.core.gen_indice_bitacora`.
 
-Total: 68 bitácoras.
+Total: 69 bitácoras.
 
 - `09_revisor_agy_y_reglas.md` — bitacora — Crea la auditoria de diff y la revision con agy, y deja las reglas del flujo autonomo (Etapa 1).
 - `10_piloto_robustez_etapa4.md` — bitacora — Piloto del flujo autonomo: robustez de la etapa 4 del radar (compilador de propuestas).
@@ -80,5 +80,6 @@ Total: 68 bitácoras.
 - `55_hueco_fronteras_escritura_agy.md` — bitacora — El rol viaja siempre en el entorno del hijo (agy y cline) y el --settings de agy deja de conceder write_file(.) para derivar allow/deny literales del SSOT por rol, con pruebas.
 - `56_hooks_agy_barrera.md` — bitacora — agy pasa por la barrera F2 via .agents/hooks.json (PreToolUse) y recibe el contexto de workspace via SessionStart; default-deny por rol, ruff check permitido y pre-chequeo fail-closed.
 - `57_guardrails_salida.md` — bitacora — Punto 1 del plan ADR-002; cuatro modulos sin dependencias nuevas que separan lo declarado por el agente de lo verificado por Python (git diff, ruff, pytest, MD5), con reintento acotado.
+- `58_contexto_despachos.md` — bitacora — Implementacion de src/core/contexto_despachos.py (biblioteca + CLI offline) con redaccion B9, topes duros, barrera de genealogia y delimitadores con nonce B6.
 - `144_b144_parche_sin_rclone_y_reporte_local.md` — bitacora — El paso de gobierno del parche deja de depender de rclone (modo montaje) y el reporte de diferencias se escribe fuera de Drive cuando la raiz esta dentro del montaje.
 - `145_mcp_evidencia_y_agy_path.md` — bitacora — El despacho sincrono (MCP) deja su evidencia en `logs/` como `--detach` y el resumen recupera `respuesta` y `ruta_cierre`; agy se resuelve igual en el script y en el despliegue, con PATH idempotente.
