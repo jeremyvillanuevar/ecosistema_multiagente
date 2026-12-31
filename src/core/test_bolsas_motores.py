@@ -192,6 +192,42 @@ def test_cascada_tres_bolsas_y_caida_progresiva(tmp_path, monkeypatch):
     assert [d["bolsa_id"] for d in sel3["bolsas_descartadas"]] == ["agy-gemini", "agy-claude"]
 
 
+def test_allowlist_agy_gemini_incluye_neon_xhigh_y_no_cambia_defaults(tmp_path, monkeypatch):
+    """`gemini-4-neon-xhigh` figura en la allowlist real y se puede fijar con cuota disponible."""
+    cfg_real = json.loads(_CONFIG_REAL.read_text(encoding="utf-8"))
+    bolsa_real = cfg_real["bolsas"]["agy-gemini"]
+    assert "gemini-4-neon-xhigh" in bolsa_real["modelos_permitidos"]
+    # Agregar la variante xhigh no altera el modelo por defecto ni el mapa por rol.
+    assert bolsa_real["modelo_default"] == "gemini-helium-low"
+    assert bolsa_real["modelos_por_rol"] == {"arquitecto-ecosistema": "gemini-helium-medium"}
+
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+
+    sel = bolsas_motores.resolver_motor_rol(
+        "arquitecto-ecosistema",
+        bolsa_override="agy-gemini",
+        modelo_override="gemini-4-neon-xhigh",
+        politica_override="solo-bolsa",
+        cuotas=cuotas,
+    )
+    assert sel["bolsa_id"] == "agy-gemini"
+    assert sel["motor"] == "agy"
+    assert sel["model"] == "gemini-4-neon-xhigh"
+    assert sel["politica"] == "solo-bolsa"
+    assert sel["candidatas_restantes"] == []
+
+    with pytest.raises(ValueError, match="no esta permitido"):
+        bolsas_motores.resolver_motor_rol(
+            "arquitecto-ecosistema",
+            bolsa_override="agy-gemini",
+            modelo_override="gemini-inexistente-xhigh",
+            politica_override="solo-bolsa",
+            cuotas=cuotas,
+        )
+
+
 def test_extensibilidad_cuatro_o_mas_bolsas_solo_por_config(tmp_path, monkeypatch):
     rutas = _aislar_entorno(tmp_path, monkeypatch)
     cfg = bolsas_motores.cargar_config(rutas["config"])
