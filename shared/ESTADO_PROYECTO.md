@@ -93,4 +93,6 @@ El detalle de los pendientes (el resto de E4, H-14 y H-15) vive en `BACKLOG.md`:
 ## Hitos
 - **MVP en `main` (14-dic-2026):** PR #1 (merge `3c498be`, Bloque A de seguridad) y PR #2 (merge `5ed8cd6`, índice de documentos).
 
+- **Análisis de CrewAI (31-dic-2026):** investigador-ia recomienda no adoptar crewai como base ni dependencia; solo portar patrones en Python puro tras aprobación de Jeremy (`docs/bitacora_cline/52_analisis_crewai.md`).
+
 *Última actualización: 2026-12-19 (S2.44 · F2 cerrado con resultado negativo: el payload del hook no trae el modelo).*

@@ -332,3 +332,11 @@ comprobado en el repositorio (no se borran: un backlog vivo que pierde pendiente
 - S2.21 · tope de costo ejecutable y reporte FinOps unificado → `docs/bitacora_cline/24b_tope_costo_finops.md`
 - S2.20 · procedencia real desde `run_result.model` → `docs/bitacora_cline/24_procedencia_run_result.md`
 
+## Sesión del 31-dic-2026 · análisis de CrewAI (PER0)
+
+| ID | Qué | Estado | Evidencia / hallazgo |
+| :--- | :--- | :--- | :--- |
+| CREWAI-ANALISIS | Análisis técnico comparativo de CrewAI (`crewAIInc/crewAI`, MIT, `v1.15.x`) frente al Ecosistema Multiagente: veredicto de NO adopción como base ni dependencia (`REC-010` propuesta), evaluación honesta de `BaseLLM`/modelos locales, 4 patrones portables priorizados en Python puro (sin instalar `crewai`), ventajas del Ecosistema y auditoría de telemetría/privacidad | **cerrado (análisis durable 31-dic-2026)** | `docs/bitacora_cline/52_analisis_crewai.md` · `shared/RADAR_TECNOLOGICO.md` |
+| GUARDRAILS-SALIDA | Portar de CrewAI el patrón de salida estructurada (`pydantic` ya instalado, `extra="forbid"`) + lista de guardrails deterministas por tarea con reintento acotado (≤ 2–3) y feedback de error en `src/core/guardrails_salida.py`; piloto en `src/systems/radar/etapa2_analista_openrouter.py` (~3–4 h, riesgo bajo, sin instalar CrewAI) | **propuesto** (pendiente priorización de Jeremy) | `docs/bitacora_cline/52_analisis_crewai.md` §5 (#1) |
+| CONTEXTO-ENTRE-DESPACHOS | Portar de CrewAI el patrón `Task.context`: opción `--contexto-de <dispatch_id|ruta>` en `delegacion`/`mcp_despacho` que inyecta la salida redactada y acotada de un despacho previo dentro de delimitadores de DATO (mitiga `B6`, mantiene `MAX_DEPTH=1`, ~3–4 h) | **propuesto** (pendiente priorización de Jeremy) | `docs/bitacora_cline/52_analisis_crewai.md` §5 (#2) |
+| MICRO-FLOWS-CHECKPOINT | Portar de CrewAI Flows un micro-orquestador determinista en Python puro (`src/core/flujo.py`, ~150–200 líneas, estado Pydantic + checkpoint JSON/SQLite + enrutamiento determinista) para sustituir el `event_bus.py` frágil en `ejecutar_radar.py` y apoyar `ROBUSTEZ-XQC-4` (~6–8 h, sin instalar CrewAI) | **propuesto** (pendiente priorización de Jeremy) | `docs/bitacora_cline/52_analisis_crewai.md` §5 (#3) |
