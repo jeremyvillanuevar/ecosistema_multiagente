@@ -18,15 +18,40 @@ DB_PATH = ROOT / "shared" / "db" / "ecosistema.db"
 ZONA_LIMA = ZoneInfo("America/Lima")
 MAX_TITULOS_POR_MENSAJE = 20  # limite practico de Telegram: avisos cortos y legibles
 
-def enviar_mensaje_telegram(
+def _extraer_message_id(response) -> int | None:
+    """Extrae `result.message_id` de una respuesta de la Bot API (None si no esta disponible)."""
+    json_fn = getattr(response, "json", None)
+    if not callable(json_fn):
+        return None
+    try:
+        datos = json_fn()
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if not isinstance(datos, dict):
+        return None
+    resultado = datos.get("result")
+    if not isinstance(resultado, dict):
+        return None
+    msg_id = resultado.get("message_id")
+    if msg_id is None or isinstance(msg_id, bool):
+        return None
+    try:
+        return int(msg_id)
+    except (TypeError, ValueError):
+        return None
+
+
+def enviar_mensaje_telegram_con_id(
     mensaje: str,
     parse_mode: str | None = "HTML",
     respaldo_texto: str | None = None,
-) -> bool:
-    """True solo si Telegram acepto el mensaje; False si falta config, hay error HTTP o excepcion.
+    reply_to_message_id: int | None = None,
+) -> tuple[bool, int | None]:
+    """Envia un mensaje por Telegram y devuelve `(ok, message_id)`.
 
     Si Telegram responde HTTP 400 y se envio con `parse_mode="HTML"`, reintenta UNA sola vez en
     texto plano (sin `parse_mode`), usando `respaldo_texto` o `html_a_texto_plano(mensaje)`.
+    Si `reply_to_message_id` se indica, se envia como respuesta a ese mensaje.
     Nunca se imprime el token, la URL ni el cuerpo del mensaje.
     """
     token = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -34,17 +59,19 @@ def enviar_mensaje_telegram(
 
     if not token or not chat_id:
         print("Aviso: TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID faltan en .env. Saltando notificación.")
-        return False
+        return (False, None)
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     payload = {"chat_id": chat_id, "text": mensaje}
     if parse_mode:
         payload["parse_mode"] = parse_mode
+    if reply_to_message_id is not None:
+        payload["reply_to_message_id"] = int(reply_to_message_id)
 
     try:
         response = requests.post(url, json=payload)
         response.raise_for_status()
-        return True
+        return (True, _extraer_message_id(response))
     except requests.exceptions.HTTPError as e:
         status = getattr(getattr(e, "response", None), "status_code", None)
         print(f"Error HTTP en Telegram: {status}")
@@ -55,21 +82,43 @@ def enviar_mensaje_telegram(
                 texto_plano = html_a_texto_plano(mensaje)
             else:
                 texto_plano = respaldo_texto
+            payload_reintento = {"chat_id": chat_id, "text": texto_plano}
+            if reply_to_message_id is not None:
+                payload_reintento["reply_to_message_id"] = int(reply_to_message_id)
             try:
-                reintento = requests.post(url, json={"chat_id": chat_id, "text": texto_plano})
+                reintento = requests.post(url, json=payload_reintento)
                 reintento.raise_for_status()
-                return True
+                return (True, _extraer_message_id(reintento))
             except requests.exceptions.HTTPError as e2:
                 status2 = getattr(getattr(e2, "response", None), "status_code", None)
                 print(f"Error HTTP en Telegram: {status2}")
-                return False
+                return (False, None)
             except Exception:  # noqa: BLE001 - notificación best-effort: no debe abortar el pipeline
                 print("Error genérico al enviar notificación a Telegram.")
-                return False
-        return False
+                return (False, None)
+        return (False, None)
     except Exception:  # noqa: BLE001 - notificación best-effort: no debe abortar el pipeline
         print("Error genérico al enviar notificación a Telegram.")
-        return False
+        return (False, None)
+
+
+def enviar_mensaje_telegram(
+    mensaje: str,
+    parse_mode: str | None = "HTML",
+    respaldo_texto: str | None = None,
+    reply_to_message_id: int | None = None,
+) -> bool:
+    """True solo si Telegram acepto el mensaje; False si falta config, hay error HTTP o excepcion.
+
+    Envoltorio retrocompatible de `enviar_mensaje_telegram_con_id`.
+    """
+    ok, _msg_id = enviar_mensaje_telegram_con_id(
+        mensaje,
+        parse_mode=parse_mode,
+        respaldo_texto=respaldo_texto,
+        reply_to_message_id=reply_to_message_id,
+    )
+    return ok
 
 def verificar_finops():
     alert_threshold = float(os.getenv("FINOPS_ALERT_USD", "7.0"))

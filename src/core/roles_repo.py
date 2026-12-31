@@ -228,6 +228,39 @@ def encontrar_agy() -> str | None:
     return shutil.which("agy")
 
 
+def _serializar_settings_agy(settings_json: dict | str | None) -> str | None:
+    """Valida (fail-closed) y serializa `--settings` para `agy` sin permitir `command(*)`."""
+    if settings_json is None:
+        return None
+    if isinstance(settings_json, str):
+        texto = settings_json.strip()
+        if not texto:
+            return None
+        try:
+            obj = json.loads(texto)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"settings_json invalido para agy: {exc}") from exc
+    elif isinstance(settings_json, dict):
+        if not settings_json:
+            return None
+        obj = settings_json
+    else:
+        raise TypeError(f"settings_json debe ser dict, str o None (recibido {type(settings_json).__name__})")
+
+    if not isinstance(obj, dict):
+        raise TypeError("settings_json para agy debe ser un objeto JSON")
+
+    permisos = obj.get("permissions")
+    if isinstance(permisos, dict):
+        allow = permisos.get("allow")
+        if isinstance(allow, list):
+            for regla in allow:
+                regla_s = str(regla).strip()
+                if regla_s == "command(*)" or "--dangerously-skip-permissions" in regla_s:
+                    raise ValueError(f"Regla de permisos prohibida para agy headless: {regla_s}")
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
 def construir_comando_agy(
     agent_id: str,
     task: str,
@@ -236,6 +269,7 @@ def construir_comando_agy(
     modo_permisos: str = "auto",
     json_output: bool = True,
     agy_bin: str | None = None,
+    settings_json: dict | str | None = None,
 ) -> list[str]:
     """Construye el comando CLI de `agy` inyectando system prompt y restricciones en `-p`."""
     agent_id = normalizar_rol(agent_id)
@@ -247,6 +281,9 @@ def construir_comando_agy(
     cmd = [binario, "--model", str(model)]
     if modo_permisos:
         cmd += ["--mode", str(modo_permisos)]
+    settings_str = _serializar_settings_agy(settings_json)
+    if settings_str:
+        cmd += ["--settings", settings_str]
     if timeout and int(timeout) > 0:
         minutos = max(1, math.ceil(int(timeout) / 60))
         cmd += ["--print-timeout", f"{minutos}m"]

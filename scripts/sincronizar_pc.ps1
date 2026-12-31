@@ -11,7 +11,8 @@
       3. Ejecuta `git fetch origin`.
       4. Trae `origin/main` a la rama actual con merge (fast-forward si se puede; nunca
        fuerza ni reset duro).
-      5. Recuerda verificar en que PC corre el bot de Telegram (EcosistemaBuzonOrdenes).
+      5. Habilita e inicia la tarea programada EcosistemaBuzonOrdenes si existe en esta PC
+         (si no existe, avisa y continua sin fallar el relevo).
 
     -Cierre:
       1. Verifica que la rama actual sea una rama de PC (o sesion/<slug>); rechaza main,
@@ -23,6 +24,8 @@
          `git push -u origin <rama>`).
       4. Si `gh` esta disponible y autenticado, informa el PR abierto existente o crea el PR
          de `<rama>` hacia `main`. Nunca hace merge.
+      5. Al final (tras verificar y subir), detiene y deshabilita EcosistemaBuzonOrdenes si
+         existe en esta PC; si el proceso sigue vivo, ejecuta `buzon_ordenes detener`.
 
 .PARAMETER Inicio
   Trae origin/main a la rama actual de la PC al comenzar a trabajar.
@@ -41,6 +44,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = $utf8
 
 $Raiz = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$NombreTareaBot = 'EcosistemaBuzonOrdenes'
 $RamasHistoricas = @('semana2', 'PER1', 'version-unificada')
 $PatronPC = '^[A-Z][A-Z0-9]{1,15}$'
 $PatronSesion = '^sesion/[a-z0-9][a-z0-9._-]*$'
@@ -75,6 +79,66 @@ function Ejecutar-Check([string]$nombre, [string]$py, [string[]]$argumentos) {
     return $salida
 }
 
+function Habilitar-E-Iniciar-Bot {
+    $cmd = Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue
+    if (-not $cmd) {
+        Write-Host "Aviso: cmdlets de ScheduledTask no disponibles; no se inicio '$NombreTareaBot'."
+        return
+    }
+    try {
+        $tarea = Get-ScheduledTask -TaskName $NombreTareaBot -ErrorAction SilentlyContinue
+        if ($null -eq $tarea) {
+            Write-Host "Aviso: tarea '$NombreTareaBot' no existe en esta PC; se continua."
+            return
+        }
+        Write-Host ">> Habilitando e iniciando '$NombreTareaBot' ..."
+        Enable-ScheduledTask -TaskName $NombreTareaBot -ErrorAction SilentlyContinue | Out-Null
+        Start-ScheduledTask -TaskName $NombreTareaBot -ErrorAction SilentlyContinue
+        Write-Host "OK: tarea '$NombreTareaBot' habilitada e iniciada."
+    }
+    catch {
+        Write-Host "Aviso: no se pudo habilitar/iniciar '$NombreTareaBot' ($($_.Exception.Message)); se continua."
+    }
+}
+
+function Detener-Y-Deshabilitar-Bot([string]$py) {
+    $cmd = Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue
+    if (-not $cmd) {
+        Write-Host "Aviso: cmdlets de ScheduledTask no disponibles; no se detuvo '$NombreTareaBot'."
+        return
+    }
+    try {
+        $tarea = Get-ScheduledTask -TaskName $NombreTareaBot -ErrorAction SilentlyContinue
+        if ($null -eq $tarea) {
+            Write-Host "Aviso: tarea '$NombreTareaBot' no existe en esta PC; se continua."
+            return
+        }
+        Write-Host ">> Deteniendo y deshabilitando '$NombreTareaBot' ..."
+        Stop-ScheduledTask -TaskName $NombreTareaBot -ErrorAction SilentlyContinue
+        Disable-ScheduledTask -TaskName $NombreTareaBot -ErrorAction SilentlyContinue | Out-Null
+        if ($py -and (Test-Path $py)) {
+            $estadoRaw = (& $py -m src.core.buzon_ordenes estado 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -eq 0 -and $estadoRaw) {
+                try {
+                    $estadoBot = $estadoRaw | ConvertFrom-Json
+                    if ($estadoBot.vivo) {
+                        Write-Host ">> El proceso del bot sigue vivo; ejecutando buzon_ordenes detener ..."
+                        & $py -m src.core.buzon_ordenes detener | Out-Null
+                    }
+                }
+                catch {
+                    Write-Host "Aviso: no se pudo interpretar el estado del bot; ejecutando buzon_ordenes detener ..."
+                    & $py -m src.core.buzon_ordenes detener | Out-Null
+                }
+            }
+        }
+        Write-Host "OK: tarea '$NombreTareaBot' detenida y deshabilitada."
+    }
+    catch {
+        Write-Host "Aviso: no se pudo detener/deshabilitar '$NombreTareaBot' ($($_.Exception.Message)); se continua."
+    }
+}
+
 if ($args.Count -gt 0) {
     Fallar 'no acepta argumentos posicionales (usa -Inicio o -Cierre).'
 }
@@ -105,8 +169,8 @@ try {
 
         Write-Host ""
         Write-Host "OK: rama '$rama' sincronizada con origin/main."
-        Write-Host "RECORDATORIO: verifica en que PC corre el bot de Telegram (tarea programada EcosistemaBuzonOrdenes)."
-        Write-Host "Debe correr en UNA sola PC a la vez para evitar 409 Conflict."
+        Habilitar-E-Iniciar-Bot
+        Write-Host "RECORDATORIO: el bot de Telegram ($NombreTareaBot) debe correr en UNA sola PC a la vez para evitar 409 Conflict."
         exit 0
     }
 
@@ -135,31 +199,36 @@ try {
         $gh = Get-Command gh -ErrorAction SilentlyContinue
         if (-not $gh) {
             Write-Host "Aviso: gh CLI no esta disponible; crea el PR de '$rama' a 'main' manualmente en GitHub."
-            exit 0
         }
-        & gh auth status 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "Aviso: gh CLI no esta autenticado; ejecuta 'gh auth login' o abre el PR manualmente."
-            exit 0
-        }
-
-        $prsRaw = (& gh pr list --head $rama --base main --state open --json number,url 2>$null | Out-String).Trim()
-        if ($LASTEXITCODE -eq 0 -and $prsRaw -and $prsRaw -ne '[]') {
-            $prs = $prsRaw | ConvertFrom-Json
-            foreach ($pr in $prs) {
-                Write-Host "PR abierto existente #$($pr.number): $($pr.url)"
+        else {
+            & gh auth status 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "Aviso: gh CLI no esta autenticado; ejecuta 'gh auth login' o abre el PR manualmente."
             }
-            Write-Host "No se hace merge automatico: cuando CI este en verde usa 'gh pr merge --merge' (sin borrar ramas)."
-            exit 0
+            else {
+                $prsRaw = (& gh pr list --head $rama --base main --state open --json number,url 2>$null | Out-String).Trim()
+                if ($LASTEXITCODE -eq 0 -and $prsRaw -and $prsRaw -ne '[]') {
+                    $prs = $prsRaw | ConvertFrom-Json
+                    foreach ($pr in $prs) {
+                        Write-Host "PR abierto existente #$($pr.number): $($pr.url)"
+                    }
+                    Write-Host "No se hace merge automatico: cuando CI este en verde usa 'gh pr merge --merge' (sin borrar ramas)."
+                }
+                else {
+                    Write-Host ">> Creando PR de '$rama' hacia 'main' ..."
+                    & gh pr create --base main --head $rama --fill
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "Aviso: no se pudo crear el PR automaticamente; revisa gh pr create --base main --head $rama."
+                    }
+                    else {
+                        Write-Host "No se hace merge automatico: cuando CI este en verde usa 'gh pr merge --merge' (sin borrar ramas)."
+                    }
+                }
+            }
         }
 
-        Write-Host ">> Creando PR de '$rama' hacia 'main' ..."
-        & gh pr create --base main --head $rama --fill
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "Aviso: no se pudo crear el PR automaticamente; revisa gh pr create --base main --head $rama."
-            exit 0
-        }
-        Write-Host "No se hace merge automatico: cuando CI este en verde usa 'gh pr merge --merge' (sin borrar ramas)."
+        # Al final del cierre (tras verificar y subir), detener y deshabilitar el bot en esta PC.
+        Detener-Y-Deshabilitar-Bot $py
         exit 0
     }
 }

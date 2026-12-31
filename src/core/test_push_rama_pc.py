@@ -157,6 +157,23 @@ def test_sincronizar_pc_texto_cumple_reglas():
         assert check in texto
 
 
+def test_sincronizar_pc_gestiona_bot_telegram():
+    texto = SYNC_PC.read_text(encoding="utf-8")
+    assert "$NombreTareaBot = 'EcosistemaBuzonOrdenes'" in texto
+    assert "Enable-ScheduledTask -TaskName $NombreTareaBot" in texto
+    assert "Start-ScheduledTask -TaskName $NombreTareaBot" in texto
+    assert "Stop-ScheduledTask -TaskName $NombreTareaBot" in texto
+    assert "Disable-ScheduledTask -TaskName $NombreTareaBot" in texto
+    assert "src.core.buzon_ordenes detener" in texto
+    assert "$null -eq $tarea" in texto
+    # -Inicio habilita e inicia; -Cierre detiene y deshabilita tras el push y PR.
+    bloque_inicio = texto.split("if ($Inicio)", 1)[1].split("if ($Cierre)", 1)[0]
+    bloque_cierre = texto.split("if ($Cierre)", 1)[1]
+    assert "Habilitar-E-Iniciar-Bot" in bloque_inicio
+    assert "Detener-Y-Deshabilitar-Bot $py" in bloque_cierre
+    assert bloque_cierre.index("push_rama_pc.ps1") < bloque_cierre.index("Detener-Y-Deshabilitar-Bot $py")
+
+
 @pytest.mark.parametrize("rama", ["main", "semana2", "PER1", "version-unificada"])
 def test_sincronizar_pc_rechaza_main_e_historicas(tmp_path, rama):
     entorno = _repo_temporal(tmp_path, rama)

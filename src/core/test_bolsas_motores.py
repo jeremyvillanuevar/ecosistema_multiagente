@@ -842,8 +842,45 @@ def test_comando_agy_usa_mode_auto_desde_config_real_sin_skip_permissions(tmp_pa
         assert cmd[cmd.index("--mode") + 1] == "auto"
         assert "--dangerously-skip-permissions" not in cmd
 
+    for cmd in (cmd_gem, cmd_cla):
+        assert "--settings" in cmd
+        settings_obj = json.loads(cmd[cmd.index("--settings") + 1])
+        allow = settings_obj["permissions"]["allow"]
+        deny = settings_obj["permissions"]["deny"]
+        assert allow and deny
+        assert "command(*)" not in allow
+        assert any(r.startswith("command(regex:") for r in allow)
+
     # Confirma que limpiar rutas temporales no altero nada del repo
     assert rutas["config"].is_file()
+
+
+def test_construir_comando_agy_settings_regex_y_rechaza_command_asterisco():
+    import re
+
+    cfg_real = json.loads(_CONFIG_REAL.read_text(encoding="utf-8"))
+    permisos = cfg_real["permisos_headless_agy"]["permissions"]
+    for lista in (permisos["allow"], permisos["deny"]):
+        for regla in lista:
+            assert regla.startswith("command(regex:") and regla.endswith(")")
+            patron = regla[len("command(regex:") : -1]
+            re.compile(patron)
+
+    with pytest.raises(ValueError, match="prohibida"):
+        roles_repo.construir_comando_agy(
+            "programador",
+            "hola",
+            "gemini-helium-low",
+            settings_json={"permissions": {"allow": ["command(*)"]}},
+        )
+
+    with pytest.raises(ValueError, match="prohibida"):
+        roles_repo.construir_comando_agy(
+            "programador",
+            "hola",
+            "gemini-helium-low",
+            settings_json={"permissions": {"allow": ["command(--dangerously-skip-permissions)"]}},
+        )
 
 
 @pytest.mark.parametrize(

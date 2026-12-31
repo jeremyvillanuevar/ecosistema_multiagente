@@ -1,6 +1,24 @@
 {
   "_comentario": "Configuracion declarativa multi-bolsa de motores y modelos (extensible a N bolsas). Permite cambiar orden, politica, bolsa forzada y modelos permitidos sin editar codigo.",
-  "_comentario_permisos": "modo_permisos='auto' NO garantiza comandos en Windows headless (corregido 26-dic-2026, agy 1.6.4): '--mode auto' degrada con aviso ('sandboxing on Windows requires Windows 11 24H2 or later...') al modo por defecto, y ahi TODA herramienta 'command' se auto-deniega (denied_actions + response vacio) mientras read_file si se permite. Las allow-rules de permissions.allow son literales por comando (command(echo) no cubre 'echo HOLA'); solo command(*) cubre comandos arbitrarios, lo que equivale a --dangerously-skip-permissions (prohibido por la skill agy-antigravity). Ver docs/memoria/decisiones.md COR-012.",
+  "_comentario_permisos": "modo_permisos='auto' degrada con aviso en Windows < 11 24H2 y no concede permisos por si solo. Solucion verificada el 30-dic-2026 en agy 1.6.6: pasar '--settings' por sesion con reglas command(regex:...) en permissions.allow y denylist explicita en permissions.deny (precedencia oficial Deny > Ask > Allow), sin usar command(*) ni --dangerously-skip-permissions. Ver docs/memoria/decisiones.md COR-012.",
+  "permisos_headless_agy": {
+    "permissions": {
+      "allow": [
+        "command(regex:(?:\\.?\\\\)?\\.venv\\\\Scripts\\\\python\\.exe -m (pytest|ruff|src\\.core\\.[a-z_]+|src\\.systems\\.radar\\.audit_secrets)(\\s+.*)?)",
+        "command(regex:git (status|diff|log|grep|show|ls-files|branch|rev-parse)(\\s+.*)?)",
+        "command(regex:(Get-ChildItem|Get-Content|Select-String|Test-Path|Get-Process|Get-Date|Measure-Object)(\\s+.*)?)"
+      ],
+      "deny": [
+        "command(regex:.*\\.env(\\.[A-Za-z0-9_.-]+)?\\b.*)",
+        "command(regex:.*(\\benv:|os\\.environ|printenv|\\bset\\b\\s*$).*)",
+        "command(regex:.*\\b(Remove-Item|rm|del|erase|rmdir|rd|unlink|Clear-Content|clc)\\b.*)",
+        "command(regex:.*\\bgit\\s+(push\\s+.*(-f|--force)|reset\\s+--hard|clean\\s+-[fd]|rebase|filter-branch|checkout\\s+--\\s+\\.).*)",
+        "command(regex:.*\\b(Invoke-WebRequest|Invoke-RestMethod|curl|wget|iwr|irm)\\b.*)",
+        "command(regex:.*(shared[/\\\\]db|GENEALOGIA_DIR|GENEALOGIA_REPO_DIR).*)",
+        "command(regex:.*(;|&&|\\|\\|).*\\b(Remove-Item|rm|del|git\\s+push|Set-Content|Add-Content|Out-File)\\b.*)"
+      ]
+    }
+  },
   "orden_cascada": [
     "agy-gemini",
     "agy-claude",

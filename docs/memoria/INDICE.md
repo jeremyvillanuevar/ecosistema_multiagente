@@ -39,6 +39,7 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Propuesta SkillOpt `20261216_0034_programador` (empeoró 9.0 -> 8.5).
     - Servicios cloud de memoria (`Mem0`, `Zep`, `Letta`, `supermemory`, `Basic Memory Cloud`) por costo, auditabilidad y lock-in.
     - Capturar el modelo de la sesión de escritorio desde el hook `PreToolUse` (compuerta F2 negativa: el payload no trae `model` ni `provider`, REC-006).
+    - Adoptar `0xBreadguy/found` como dependencia o runtime Bun/MoonBit; portar solo sus patrones a Python (REC-008).
   - `[CORRECCION]` — Correcciones de conducta y operación:
     - No preguntar "¿sigo?" entre ítems ya acordados.
     - No generar documentos/reportes no solicitados; contestar directo en el chat.
@@ -51,6 +52,7 @@ resumen: Indice compacto (<= 150 lineas) que separa preferencias globales de Jer
     - Regenerar `INDICE.md` con `gen_indice_docs` después de `git add` de archivos `.md` nuevos y verificar `--check` antes del commit (`COR-009`).
     - Acotar encargos de `programador` con margen bajo el tope de 120 iteraciones; si muere sin `done` no hace commit ni escribe en `docs/archivo_despachos.md`, auditar `git status`, `archivo_despachos.md` y `salud` antes de cerrar (`COR-010`).
     - Commitear el delta de contabilidad post-despacho (`archivo_despachos.md` y `ESTADO_PROYECTO.md`) antes de `push_rama_pc.ps1` y añadir siempre archivos por nombre verificando `git diff --cached --name-only` (`COR-011`).
+    - Al portar `found`, no asumir que borra todas las notas: publica `ReviewedText` verificable por hash y descarta PII/vivos (`COR-013`).
     - Promover a skill/regla permanente las correcciones recurrentes (2+ ocurrencias).
 
 ## (c) Archivo histórico

@@ -1,8 +1,10 @@
 # Registrar el buzon de ordenes en el Programador de tareas (S2.30, parte 2).
 #
-# Que hace: deja el buzon residente (`python -m src.core.buzon_ordenes iniciar`) arrancando SOLO al
-# iniciar sesion el usuario actual, SIN privilegios elevados (`-RunLevel Limited`). No abre puertos ni
+# Que hace: deja registrada la tarea del buzon (`python -m src.core.buzon_ordenes iniciar`) SIN
+# disparador de inicio de sesion y SIN privilegios elevados (`-RunLevel Limited`). No abre puertos ni
 # instala servicios: el buzon escucha Telegram por long polling, asi que basta un proceso de usuario.
+# Requisito (30-dic-2026): la tarea NO arranca sola al iniciar sesion; se habilita/inicia y se
+# detiene/deshabilita mediante `scripts\sincronizar_pc.ps1 -Inicio` / `-Cierre` (o Start-ScheduledTask).
 #
 # Uso (desde la raiz del repo):
 #   scripts\registrar_buzon_autoarranque.ps1 -Registrar   # por defecto; idempotente (-Force)
@@ -10,8 +12,8 @@
 #   scripts\registrar_buzon_autoarranque.ps1 -Quitar      # desregistra (si no existe, informa)
 #
 # Decisiones:
-# - `-AtLogOn` del usuario actual y `-RunLevel Limited`: el buzon no necesita elevacion y pedirla
-#   dejaria una ventana de UAC en cada inicio de sesion.
+# - Sin trigger de inicio de sesion: evita conflictos 409 entre PCs; solo una PC la ejecuta a la vez.
+# - `-RunLevel Limited`: el buzon no necesita elevacion y pedirla dejaria una ventana de UAC.
 # - La raiz del repo se resuelve desde `$PSScriptRoot` (nada de rutas absolutas de otra maquina).
 # - La accion usa el python del `.venv` del repo y `-WorkingDirectory` la raiz, para que
 #   `src.core.buzon_ordenes` se importe igual que en la consola.
@@ -51,7 +53,6 @@ function Registrar-Buzon {
         -Execute 'powershell.exe' `
         -Argument "-NoProfile -WindowStyle Hidden -Command `"& '$PythonVenv' -m src.core.buzon_ordenes iniciar`"" `
         -WorkingDirectory $RaizRepo
-    $disparador = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
     $ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
     # -RunLevel Limited: sin elevacion de privilegios.
     $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
@@ -59,17 +60,16 @@ function Registrar-Buzon {
     Register-ScheduledTask `
         -TaskName $NombreTarea `
         -Action $accion `
-        -Trigger $disparador `
         -Settings $ajustes `
         -Principal $principal `
         -Description 'Buzon de ordenes del Ecosistema Multiagente (Telegram + cola local)' `
         -Force | Out-Null
 
     if ($existia) {
-        Write-Output "Tarea '$NombreTarea' reemplazada (ya existia): se ejecuta al iniciar sesion."
+        Write-Output "Tarea '$NombreTarea' reemplazada (ya existia): sin disparador de inicio de sesion."
     }
     else {
-        Write-Output "Tarea '$NombreTarea' registrada: se ejecuta al iniciar sesion, sin privilegios elevados."
+        Write-Output "Tarea '$NombreTarea' registrada: sin disparador de inicio de sesion, sin privilegios elevados."
     }
     exit 0
 }

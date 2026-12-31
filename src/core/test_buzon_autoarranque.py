@@ -3,10 +3,10 @@
 Se comprueba **leyendo el `.ps1` como texto**: nada de ejecutarlo (registraría una tarea real en el
 Programador de tareas del usuario). Sin red, sin procesos y sin privilegios.
 
-Qué se exige al script: que registre y desregistre la tarea con nombre fijo, que arranque al iniciar
-sesión (`-AtLogOn`) SIN elevación (`-RunLevel Limited`), que lance `src.core.buzon_ordenes` con el
-python del `.venv`, que resuelva la raíz del repo desde `$PSScriptRoot` (ninguna ruta absoluta de
-otra máquina) y que no contenga nada de elevar privilegios ni de subir al repositorio.
+Qué se exige al script: que registre y desregistre la tarea con nombre fijo, SIN disparador de
+inicio de sesión (`-AtLogOn`) y SIN elevación (`-RunLevel Limited`), que lance `src.core.buzon_ordenes`
+con el python del `.venv`, que resuelva la raíz del repo desde `$PSScriptRoot` (ninguna ruta absoluta
+de otra máquina) y que no contenga nada de elevar privilegios ni de subir al repositorio.
 """
 
 import re
@@ -45,10 +45,12 @@ def test_registra_y_desregistra_la_tarea():
     assert "-Confirm:$false" in texto
 
 
-def test_arranca_al_iniciar_sesion_sin_elevacion():
+def test_no_arranca_al_iniciar_sesion_y_sin_elevacion():
     texto = _texto()
 
-    assert "-AtLogOn" in texto
+    assert "AtLogOn" not in texto
+    assert "-AtLogOn" not in texto
+    assert "-Trigger" not in texto
     assert "-RunLevel Limited" in texto
     assert "Highest" not in texto
 

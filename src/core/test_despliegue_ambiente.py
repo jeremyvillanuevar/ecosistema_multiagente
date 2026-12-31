@@ -817,13 +817,17 @@ def test_aplicar_tarea_buzon_crear_actualizar_y_fuera_de_windows(tmp_path):
         raiz=tmp_path, ruta_python=py_falso, es_windows=True, runner=_runner_crear
     )
     assert p_creada["ok"] is True
-    assert "registrada" in p_creada["detalle"]
+    assert "registrada e iniciada" in p_creada["detalle"]
+    assert "sin trigger de inicio de sesion" in p_creada["detalle"]
     assert len(comandos_recibidos) == 1
     script_ps = comandos_recibidos[0][-1]
     assert "EcosistemaBuzonOrdenes" in script_ps
     assert "-NoProfile -WindowStyle Hidden -Command" in script_ps
     assert "src.core.buzon_ordenes iniciar" in script_ps
-    assert "-AtLogOn" in script_ps
+    assert "AtLogOn" not in script_ps
+    assert "-AtLogOn" not in script_ps
+    assert "-Trigger" not in script_ps
+    assert "Start-ScheduledTask" in script_ps
     assert "-LogonType Interactive" in script_ps
     assert "-WorkingDirectory $repo" in script_ps
 
@@ -835,6 +839,7 @@ def test_aplicar_tarea_buzon_crear_actualizar_y_fuera_de_windows(tmp_path):
     )
     assert p_actualizada["ok"] is True
     assert "actualizada y reiniciada" in p_actualizada["detalle"]
+    assert "sin trigger de inicio de sesion" in p_actualizada["detalle"]
 
 
 def test_con_bot_telegram_requiere_aplicar_y_es_opt_in(tmp_path, capsys, python_falso, monkeypatch):
@@ -857,6 +862,274 @@ def test_con_bot_telegram_requiere_aplicar_y_es_opt_in(tmp_path, capsys, python_
     rc_con = despliegue_ambiente._main(["--aplicar", "--con-bot-telegram", "--ruta-config", str(config)])
     assert rc_con == 0
     assert llamadas == [1]
+
+
+# --- Repo privado genealogia-familiar (opt-in --con-genealogia, todo mockeado) ---
+
+
+class _ProcFalso:
+    def __init__(self, rc: int = 0, stdout: str = "", stderr: str = ""):
+        self.returncode = rc
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def test_genealogia_clona_si_falta_y_escribe_env_sin_requirements(tmp_path):
+    destino = tmp_path / "genealogia-familiar"
+    ruta_env = tmp_path / ".env"
+    secreto = "llave-privada-no-mostrar-98765"
+    ruta_env.write_text(f"OPENROUTER_API_KEY={secreto}\n", encoding="utf-8")
+    comandos: list[list[str]] = []
+
+    def _runner(cmd, **kw):
+        comandos.append(cmd)
+        if cmd[:2] == ["git", "clone"]:
+            destino.mkdir(parents=True)
+            (destino / ".git").mkdir()
+        return _ProcFalso(0)
+
+    pasos = despliegue_ambiente.aplicar_genealogia_repo(
+        destino=destino, ruta_env=ruta_env, runner=_runner
+    )
+    por_nombre = {p["paso"]: p for p in pasos}
+    assert comandos == [
+        ["git", "clone", despliegue_ambiente.GENEALOGIA_REPO_URL, str(destino)]
+    ]
+    assert por_nombre["genealogia_repo"]["ok"] is True
+    assert "clonado" in por_nombre["genealogia_repo"]["detalle"]
+    assert por_nombre["genealogia_venv"]["ok"] is True
+    assert por_nombre["genealogia_venv"]["informativo"] is True
+    assert "sin dependencias declaradas" in por_nombre["genealogia_venv"]["detalle"]
+    assert not (destino / ".venv").exists()
+    assert por_nombre["genealogia_env"]["ok"] is True
+    assert secreto not in por_nombre["genealogia_env"]["detalle"]
+
+    contenido = ruta_env.read_text(encoding="utf-8")
+    assert f"OPENROUTER_API_KEY={secreto}\n" in contenido
+    assert f"GENEALOGIA_REPO_DIR={destino}\n" in contenido
+
+
+def test_genealogia_pull_ff_only_si_existe_y_es_idempotente(tmp_path):
+    destino = tmp_path / "genealogia-familiar"
+    (destino / ".git").mkdir(parents=True)
+    ruta_env = tmp_path / ".env"
+    ruta_env.write_text(f"GENEALOGIA_REPO_DIR={destino}\n", encoding="utf-8")
+    comandos: list[list[str]] = []
+
+    def _runner(cmd, **kw):
+        comandos.append(cmd)
+        return _ProcFalso(0, "")
+
+    pasos1 = despliegue_ambiente.aplicar_genealogia_repo(
+        destino=destino, ruta_env=ruta_env, runner=_runner
+    )
+    pasos2 = despliegue_ambiente.aplicar_genealogia_repo(
+        destino=destino, ruta_env=ruta_env, runner=_runner
+    )
+    assert comandos == [
+        ["git", "-C", str(destino), "status", "--porcelain"],
+        ["git", "-C", str(destino), "pull", "--ff-only"],
+        ["git", "-C", str(destino), "status", "--porcelain"],
+        ["git", "-C", str(destino), "pull", "--ff-only"],
+    ]
+    for pasos in (pasos1, pasos2):
+        por_nombre = {p["paso"]: p for p in pasos}
+        assert por_nombre["genealogia_repo"]["ok"] is True
+        assert "pull --ff-only" in por_nombre["genealogia_repo"]["detalle"]
+        assert por_nombre["genealogia_env"]["ok"] is True
+        assert "sin cambios" in por_nombre["genealogia_env"]["detalle"]
+    assert ruta_env.read_text(encoding="utf-8") == f"GENEALOGIA_REPO_DIR={destino}\n"
+
+
+def test_genealogia_no_pisa_cambios_locales_ni_borra_dir_no_git(tmp_path):
+    # Caso 1: repo git con cambios locales -> no hace pull ni toca nada
+    destino_sucio = tmp_path / "repo_sucio"
+    (destino_sucio / ".git").mkdir(parents=True)
+    ruta_env = tmp_path / ".env"
+    ruta_env.write_text("OTRA_CLAVE=valor_secreto\n", encoding="utf-8")
+    comandos: list[list[str]] = []
+
+    def _runner_sucio(cmd, **kw):
+        comandos.append(cmd)
+        return _ProcFalso(0, " M script.py\n")
+
+    pasos = despliegue_ambiente.aplicar_genealogia_repo(
+        destino=destino_sucio, ruta_env=ruta_env, runner=_runner_sucio
+    )
+    assert len(pasos) == 1
+    assert pasos[0]["paso"] == "genealogia_repo"
+    assert pasos[0]["ok"] is False
+    assert "cambios locales" in pasos[0]["detalle"]
+    assert comandos == [["git", "-C", str(destino_sucio), "status", "--porcelain"]]
+    assert ruta_env.read_text(encoding="utf-8") == "OTRA_CLAVE=valor_secreto\n"
+
+    # Caso 2: carpeta existente que no es repo git -> no borra ni toca nada
+    destino_no_git = tmp_path / "no_git"
+    destino_no_git.mkdir()
+    archivo = destino_no_git / "conservar.txt"
+    archivo.write_text("intacto", encoding="utf-8")
+    pasos_no_git = despliegue_ambiente.aplicar_genealogia_repo(
+        destino=destino_no_git, ruta_env=ruta_env, runner=_runner_sucio
+    )
+    assert len(pasos_no_git) == 1
+    assert pasos_no_git[0]["ok"] is False
+    assert "no es un repositorio git" in pasos_no_git[0]["detalle"]
+    assert archivo.read_text(encoding="utf-8") == "intacto"
+
+    # Caso 3: pull --ff-only falla (no fast-forward) -> reporta hallazgo sin reset/force
+    comandos_ff: list[list[str]] = []
+
+    def _runner_ff_fallo(cmd, **kw):
+        comandos_ff.append(cmd)
+        if "pull" in cmd:
+            return _ProcFalso(128, "", "fatal: Not possible to fast-forward, aborting.")
+        return _ProcFalso(0, "")
+
+    pasos_ff = despliegue_ambiente.aplicar_genealogia_repo(
+        destino=destino_sucio, ruta_env=ruta_env, runner=_runner_ff_fallo
+    )
+    assert len(pasos_ff) == 1
+    assert pasos_ff[0]["ok"] is False
+    assert "pull --ff-only fallo" in pasos_ff[0]["detalle"]
+    assert not any("reset" in c or "--force" in c for c in comandos_ff)
+
+
+def test_genealogia_env_no_sobrescribe_y_completa_si_vacia_o_falta(tmp_path):
+    destino = tmp_path / "genealogia-familiar"
+    otro_destino = tmp_path / "otro-repo"
+    secreto = "secreto-no-filtrar-55555"
+
+    # Ya definida -> no sobrescribe
+    env_definida = tmp_path / "definida.env"
+    env_definida.write_text(
+        f"OTRA={secreto}\nGENEALOGIA_REPO_DIR={otro_destino}\n", encoding="utf-8"
+    )
+    p1 = despliegue_ambiente._fijar_genealogia_repo_dir_env(destino, ruta_env=env_definida)
+    assert p1["ok"] is True
+    assert "sin cambios" in p1["detalle"]
+    assert f"GENEALOGIA_REPO_DIR={otro_destino}" in env_definida.read_text(encoding="utf-8")
+    assert secreto not in p1["detalle"]
+
+    # Vacia -> la completa sin tocar otras claves
+    env_vacia = tmp_path / "vacia.env"
+    env_vacia.write_text(f"OTRA={secreto}\nGENEALOGIA_REPO_DIR=\nFINAL=1\n", encoding="utf-8")
+    p2 = despliegue_ambiente._fijar_genealogia_repo_dir_env(destino, ruta_env=env_vacia)
+    assert p2["ok"] is True
+    assert "estaba vacia" in p2["detalle"]
+    assert env_vacia.read_text(encoding="utf-8") == (
+        f"OTRA={secreto}\nGENEALOGIA_REPO_DIR={destino}\nFINAL=1\n"
+    )
+    assert secreto not in p2["detalle"]
+
+    # Faltante -> la agrega sin tocar otras claves
+    env_falta = tmp_path / "falta.env"
+    env_falta.write_text(f"OTRA={secreto}", encoding="utf-8")
+    p3 = despliegue_ambiente._fijar_genealogia_repo_dir_env(destino, ruta_env=env_falta)
+    assert p3["ok"] is True
+    assert "agregada" in p3["detalle"]
+    assert env_falta.read_text(encoding="utf-8") == f"OTRA={secreto}\nGENEALOGIA_REPO_DIR={destino}\n"
+    assert secreto not in p3["detalle"]
+
+
+def test_genealogia_con_requirements_crea_venv_e_instala(tmp_path):
+    destino = tmp_path / "genealogia-familiar"
+    (destino / ".git").mkdir(parents=True)
+    req = destino / "requirements.txt"
+    req.write_text("pytest==8.0.0\n", encoding="utf-8")
+    ruta_env = tmp_path / ".env"
+    comandos: list[list[str]] = []
+
+    def _runner(cmd, **kw):
+        comandos.append(cmd)
+        return _ProcFalso(0, "")
+
+    pasos = despliegue_ambiente.aplicar_genealogia_repo(
+        destino=destino, ruta_env=ruta_env, runner=_runner
+    )
+    por_nombre = {p["paso"]: p for p in pasos}
+    assert por_nombre["genealogia_venv"]["ok"] is True
+    assert "creado" in por_nombre["genealogia_venv"]["detalle"]
+    assert "requirements.txt" in por_nombre["genealogia_venv"]["detalle"]
+    assert any(cmd[1:3] == ["-m", "venv"] for cmd in comandos)
+    assert any(cmd[1:5] == ["-m", "pip", "install", "-r"] and cmd[5] == str(req) for cmd in comandos)
+
+    # Segunda pasada cuando el venv ya existe: no vuelve a ejecutar `-m venv`
+    venv_py = despliegue_ambiente._ruta_python_venv_destino(destino)
+    venv_py.parent.mkdir(parents=True, exist_ok=True)
+    venv_py.write_text("", encoding="utf-8")
+    comandos.clear()
+    paso_venv2 = despliegue_ambiente._preparar_venv_genealogia(destino, runner=_runner)
+    assert paso_venv2["ok"] is True
+    assert "existente" in paso_venv2["detalle"]
+    assert not any(cmd[1:3] == ["-m", "venv"] for cmd in comandos)
+    assert any(cmd[1:5] == ["-m", "pip", "install", "-r"] for cmd in comandos)
+
+
+def test_genealogia_sin_flag_no_hace_nada(tmp_path, capsys, python_falso, monkeypatch):
+    llamadas: list[str] = []
+    monkeypatch.setattr(
+        despliegue_ambiente,
+        "aplicar_genealogia_repo",
+        lambda **_kw: (llamadas.append("aplicar") or []),
+    )
+    monkeypatch.setattr(
+        despliegue_ambiente,
+        "_verificar_genealogia_repo",
+        lambda **_kw: (llamadas.append("verificar") or []),
+    )
+    config = _config_coherente(tmp_path, capsys)
+    rc_check = despliegue_ambiente._main(["--check", "--ruta-config", str(config)])
+    rc_aplicar = despliegue_ambiente._main(["--aplicar", "--ruta-config", str(config)])
+    assert rc_check == 0
+    assert rc_aplicar == 0
+    assert llamadas == []
+
+
+def test_genealogia_check_es_solo_lectura_y_reporta_estados(tmp_path):
+    destino = tmp_path / "genealogia-familiar"
+    (destino / ".git").mkdir(parents=True)
+    ruta_env = tmp_path / ".env"
+    secreto = "token-secreto-check-11111"
+    ruta_env.write_text(f"OPENROUTER_API_KEY={secreto}\nGENEALOGIA_REPO_DIR=\n", encoding="utf-8")
+    comandos: list[list[str]] = []
+
+    def _runner_atras(cmd, **kw):
+        comandos.append(cmd)
+        if "rev-list" in cmd:
+            return _ProcFalso(0, "3\n")
+        return _ProcFalso(0, "")
+
+    pasos = despliegue_ambiente._verificar_genealogia_repo(
+        destino=destino, ruta_env=ruta_env, entorno={}, runner=_runner_atras
+    )
+    por_nombre = {p["paso"]: p for p in pasos}
+    assert por_nombre["genealogia_repo"]["ok"] is False
+    assert "3 commit(s) atras" in por_nombre["genealogia_repo"]["detalle"]
+    assert por_nombre["genealogia_venv"]["ok"] is True
+    assert por_nombre["genealogia_venv"]["informativo"] is True
+    assert por_nombre["genealogia_env"]["ok"] is False
+    assert "GENEALOGIA_REPO_DIR=vacia" in por_nombre["genealogia_env"]["detalle"]
+    # Solo lectura: .env no se modifico ni se filtraron secretos
+    assert ruta_env.read_text(encoding="utf-8") == (
+        f"OPENROUTER_API_KEY={secreto}\nGENEALOGIA_REPO_DIR=\n"
+    )
+    assert secreto not in json.dumps(pasos)
+    # Solo lectura: ningun comando git mutante
+    assert all("clone" not in c and "pull" not in c for c in comandos)
+
+    # Flag --con-genealogia es valido con --check en CLI
+    pasos_cli = despliegue_ambiente.verificar(
+        ruta_config=tmp_path / "no_existe.json",
+        comprobar_import=False,
+        ruta_env=ruta_env,
+        entorno={},
+        con_genealogia=True,
+        genealogia_repo_dir=destino,
+        runner=lambda *a, **kw: _ProcFalso(0, ""),
+    )
+    nombres = {p["paso"] for p in pasos_cli}
+    assert {"genealogia_repo", "genealogia_venv", "genealogia_env"} <= nombres
+
 
 
 

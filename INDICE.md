@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 121 documentos con ficha, 37 excluidos de la ficha.
+Total: 123 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -42,7 +42,7 @@ Total: 121 documentos con ficha, 37 excluidos de la ficha.
 | [shared/BANCO_EVALUACION.md](shared/BANCO_EVALUACION.md) | Banco de evaluacion con juez (ruteo + tareas) | Capa 1 mide el ruteo real gratis; capa 2 despacha un rol en un clon desechable y lo juzga con Haiku bajo tope de costo. |
 | [shared/ESTADO_PROYECTO.md](shared/ESTADO_PROYECTO.md) | Estado del proyecto | Estado al 20-dic-2026: MVP en main, roadmap S2.11-S2.45 (F3 cerrado con la compuerta del paso 0 positiva: el alias del preset se resuelve contra la API de OpenRouter) y bloques A-E cerrados. |
 | [shared/GLOSARIO_MULTIAGENTE.md](shared/GLOSARIO_MULTIAGENTE.md) | Glosario de conceptos multiagente | Catalogo de patrones y antipatrones (drift, SSOT, etc.) con la ruta del codigo donde viven. |
-| [shared/RUNBOOK_BUZON_ORDENES.md](shared/RUNBOOK_BUZON_ORDENES.md) | Runbook: buzon residente de ordenes (Telegram y consola) | Como se encolan, atienden y responden las ordenes por Telegram (long polling) y por consola, con sus topes, el autoarranque y el diagnostico. |
+| [shared/RUNBOOK_BUZON_ORDENES.md](shared/RUNBOOK_BUZON_ORDENES.md) | Runbook: buzon residente de ordenes (Telegram y consola) | Como se encolan, atienden y responden las ordenes por Telegram (long polling, replies e hilos) y por consola, con sus topes, tarea programada sin autoarranque controlada por relevo y diagnostico. |
 | [shared/RUNBOOK_LLAVES_POR_PROPOSITO.md](shared/RUNBOOK_LLAVES_POR_PROPOSITO.md) | Llaves de OpenRouter por proposito (diario vs pruebas-juez) | Como elige el ecosistema la llave de OpenRouter de cada proceso (diario o pruebas-juez), que hace con el comando y el entorno, el fail-closed y como lanzar evals, juez y pruebas. |
 | [shared/RUNBOOK_MODELO_SESION_RAIZ.md](shared/RUNBOOK_MODELO_SESION_RAIZ.md) | Modelo de la sesion raiz de Cline Desktop (preset fp8) | Como dejar la sesion raiz de Cline Desktop en @preset/ejecutor-cohere-fp8: donde vive el modelo, los pasos de la UI, la via sancionada que lo fuerza y como verificarlo sin tocar ~/.cline. |
 | [shared/RUNBOOK_PUBLICACION_GITHUB.md](shared/RUNBOOK_PUBLICACION_GITHUB.md) | Runbook: publicacion en GitHub | Pasos para publicar el repositorio en GitHub sin filtrar secretos (auditoria de estado y checklist). |
@@ -94,6 +94,7 @@ Total: 121 documentos con ficha, 37 excluidos de la ficha.
 | [docs/bitacora_cline/43_matriz_roles.md](docs/bitacora_cline/43_matriz_roles.md) | Matriz de competencias entre roles y su cumplimiento duro | Decide quién escribe qué por rol en el SSOT, lo hace cumplir en el hook PreToolUse y en el enrutador, con pruebas positivas y negativas. |
 | [docs/bitacora_cline/45_eventos_arbol_candado_api.md](docs/bitacora_cline/45_eventos_arbol_candado_api.md) | Eventos del arbol, candado por endpoint y API | Confirma con evidencia que el conversor legado esta roto y sin llamadores, propone el contrato de eventos con privacidad y disena el candado fail-closed por endpoint con topes duros. Nada de red. |
 | [docs/bitacora_cline/46_skillopt_gobierno_ramas.md](docs/bitacora_cline/46_skillopt_gobierno_ramas.md) | Gobierno de SKILL.md (SkillOpt) y politica de ramas | SkillOpt se salta con ediciones manuales; se anade sello de procedencia y compuerta en CI, y se decide una rama por sesion con main como principal. |
+| [docs/bitacora_cline/50_analisis_found.md](docs/bitacora_cline/50_analisis_found.md) | Analisis completo y durable de 0xBreadguy/found | Analisis verificable del repo 0xBreadguy/found (MIT, Bun/TS/Svelte/MoonBit), contraste con el veredicto del 26-dic-2026 y patrones portables a Python. |
 
 ### auditoria
 
@@ -106,6 +107,7 @@ Total: 121 documentos con ficha, 37 excluidos de la ficha.
 
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
+| [docs/bitacora_cline/51_a4_guard_nivel2_propuesta.md](docs/bitacora_cline/51_a4_guard_nivel2_propuesta.md) | Propuesta guard Nivel 2 para conteos en genealogia | Propuesta de diff para distinguir bloque Nivel 1 y prosa Nivel 2 en AGENTS.md y decisiones.md del workspace de genealogia sin tocar el SSOT en A4. |
 | [docs/memoria/adr-010_propuesto_habilitacion_api_familysearch.md](docs/memoria/adr-010_propuesto_habilitacion_api_familysearch.md) | Borrador de ADR-010: API FamilySearch acotada | Borrador (estado propuesto) del ADR que habilitaria la API oficial de FamilySearch solo para el User Tree privado, con C1-C10 mapeadas, 13 artefactos y 8 pasos. No es decision tomada. |
 | [docs/propuesta_canal_whatsapp.md](docs/propuesta_canal_whatsapp.md) | Plan de publicacion en un Canal de WhatsApp propio | Solo plan, sin codigo: post de texto y/o imagen a un Canal de WhatsApp; veredicto Canal-vs-API, decisiones Cloud API, tareas por fases, riesgos Meta y criterios de aceptacion. |
 | [docs/propuesta_f3_modelos_por_rol.md](docs/propuesta_f3_modelos_por_rol.md) | Propuesta F3 modelos por rol según evals | Comparación F3 de 9 casos de tarea con el preset actual, deepseek-v4.1-flash y claude-haiku-5.5; recomendación de mantener el preset en los 5 roles evaluados. Pendiente de decisión de Jeremy. |

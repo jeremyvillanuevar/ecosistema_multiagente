@@ -302,8 +302,20 @@ def descartar_backlog(obtener=None):
     return ultimo
 
 
+def _entero_id(valor) -> int | None:
+    """Convierte un `message_id` de la Bot API a int; None si falta o no es valido."""
+    if valor is None or isinstance(valor, bool):
+        return None
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
+
+
 def mensajes_nuevos(updates, chat_id, desde_ts=None) -> list:
-    """Mensajes de TEXTO del chat autorizado, como `[{update_id, chat_id, texto, date}]`.
+    """Mensajes de TEXTO del chat autorizado.
+
+    Devuelve `[{update_id, message_id, reply_to_message_id, chat_id, texto, date}]`.
 
     Filtros (fail-closed: lo que no encaja se descarta en silencio, salvo el chat ajeno, que se
     registra):
@@ -337,9 +349,13 @@ def mensajes_nuevos(updates, chat_id, desde_ts=None) -> list:
         fecha = int(mensaje.get("date") or 0)
         if desde_ts is not None and fecha < int(desde_ts):
             continue
+        reply_to = mensaje.get("reply_to_message")
+        reply_to_id = _entero_id(reply_to.get("message_id")) if isinstance(reply_to, dict) else None
         mensajes.append(
             {
                 "update_id": int(update_id),
+                "message_id": _entero_id(mensaje.get("message_id")),
+                "reply_to_message_id": reply_to_id,
                 "chat_id": chat,
                 "texto": str(texto),
                 "date": fecha,
@@ -351,15 +367,38 @@ def mensajes_nuevos(updates, chat_id, desde_ts=None) -> list:
 # ------------------------------------------------------------------------------------ respuestas
 
 
-def _enviar_real(texto):  # pragma: no cover - solo se usa con red real
-    """Envio real: el notificador del radar (mismas variables y mismo `sendMessage`).
+def _enviar_real(texto, reply_to_message_id=None) -> tuple[bool, int | None]:  # pragma: no cover
+    """Envio real con `message_id`: el notificador del radar (mismas variables y `sendMessage`).
 
     Se importa DENTRO de la funcion: `src.systems.radar.notificador_telegram` llama a `load_dotenv()`
     al importarse y este modulo debe poder importarse sin efectos de entorno.
     """
+    from src.systems.radar.notificador_telegram import enviar_mensaje_telegram_con_id
+
+    return enviar_mensaje_telegram_con_id(texto, reply_to_message_id=reply_to_message_id)
+
+
+def _enviar_real_bool(texto, reply_to_message_id=None) -> bool:  # pragma: no cover
+    """Envio real retrocompatible que llama a `enviar_mensaje_telegram`."""
     from src.systems.radar.notificador_telegram import enviar_mensaje_telegram
 
+    if reply_to_message_id is not None:
+        return enviar_mensaje_telegram(texto, reply_to_message_id=reply_to_message_id)
     return enviar_mensaje_telegram(texto)
+
+
+def _llamar_enviar(enviar_fn, texto, reply_to_message_id=None) -> tuple[bool, int | None]:
+    """Invoca `enviar_fn` soportando dobles antiguos `(texto) -> bool` y los nuevos con reply/id."""
+    if reply_to_message_id is not None:
+        try:
+            resultado = enviar_fn(texto, reply_to_message_id=reply_to_message_id)
+        except TypeError:
+            resultado = enviar_fn(texto)
+    else:
+        resultado = enviar_fn(texto)
+    if isinstance(resultado, tuple) and len(resultado) == 2:
+        return (bool(resultado[0]), _entero_id(resultado[1]))
+    return (bool(resultado), None)
 
 
 def _entero_positivo(valor, defecto) -> int:
@@ -373,14 +412,13 @@ def _entero_positivo(valor, defecto) -> int:
     return numero if numero > 0 else int(defecto)
 
 
-def enviar(texto, enviar_fn=None, maximo=None) -> bool:
-    """Envia una respuesta corta por el bot. Devuelve True solo si el envio se acepto.
-
-    El texto se redacta (patrones de clave y el token literal), se formatea a HTML de Telegram sin
-    dejar etiquetas abiertas si recorta a `maximo` (por defecto el de `config_buzon.json`) y se
-    entrega a `enviar_fn` (por defecto el notificador del radar). Un fallo del envio devuelve False
-    y se registra por tipo: el buzon no puede morir porque Telegram no conteste.
-    """
+def enviar_con_id(
+    texto,
+    enviar_fn=None,
+    maximo=None,
+    reply_to_message_id=None,
+) -> tuple[bool, int | None]:
+    """Envia una respuesta corta por el bot y devuelve `(ok, message_id)`."""
     enviar_fn = _enviar_real if enviar_fn is None else enviar_fn
     maximo_ef = _entero_positivo(maximo, largo_parte_maximo())
     partes = partir_markdown_para_telegram(
@@ -391,19 +429,41 @@ def enviar(texto, enviar_fn=None, maximo=None) -> bool:
     )
     limpio = partes[0] if partes else ""
     try:
-        return bool(enviar_fn(limpio))
+        return _llamar_enviar(enviar_fn, limpio, reply_to_message_id=reply_to_message_id)
     except Exception as exc:  # noqa: BLE001  un aviso fallido no puede tumbar el buzon
         logger.warning(f"Telegram: fallo al enviar ({type(exc).__name__})")
-        return False
+        return (False, None)
 
 
-def enviar_completo(texto, enviar_fn=None, maximo=None, partes_maximas=None) -> bool:
-    """Envia el texto COMPLETO en HTML, partido en varios mensajes si hace falta (S2.32/NAYF-69).
+def enviar(texto, enviar_fn=None, maximo=None, reply_to_message_id=None) -> bool:
+    """Envia una respuesta corta por el bot. Devuelve True solo si el envio se acepto.
 
-    La redaccion (patrones de clave y token literal) se aplica sobre el texto COMPLETO antes de
-    formatear y partir, de modo que ningun secreto puede quedar a caballo entre dos mensajes. Cada
-    parte va en HTML balanceado en un mensaje distinto (numeradas `1/N` cuando hay varias) y el
-    resultado es True solo si TODAS se aceptaron.
+    El texto se redacta (patrones de clave y el token literal), se formatea a HTML de Telegram sin
+    dejar etiquetas abiertas si recorta a `maximo` (por defecto el de `config_buzon.json`) y se
+    entrega a `enviar_fn` (por defecto el notificador del radar). Un fallo del envio devuelve False
+    y se registra por tipo: el buzon no puede morir porque Telegram no conteste.
+    """
+    fn = _enviar_real_bool if enviar_fn is None else enviar_fn
+    ok, _msg_id = enviar_con_id(
+        texto,
+        enviar_fn=fn,
+        maximo=maximo,
+        reply_to_message_id=reply_to_message_id,
+    )
+    return ok
+
+
+def enviar_completo_con_ids(
+    texto,
+    enviar_fn=None,
+    maximo=None,
+    partes_maximas=None,
+    reply_to_message_id=None,
+) -> tuple[bool, list[int]]:
+    """Envia el texto COMPLETO en HTML y devuelve `(todas_aceptadas, [message_ids])`.
+
+    Si la respuesta se parte en varias partes, la primera responde a `reply_to_message_id` y cada
+    siguiente responde a la parte anterior (o al mismo `reply_to_message_id` si no hubo id).
     """
     enviar_fn = _enviar_real if enviar_fn is None else enviar_fn
     partes = partir_markdown_para_telegram(
@@ -413,19 +473,49 @@ def enviar_completo(texto, enviar_fn=None, maximo=None, partes_maximas=None) -> 
         marca_truncado=MARCA_TRUNCADO,
     )
     if not partes:
-        return False
+        return (False, [])
     aceptadas = 0
+    ids_enviados: list[int] = []
+    reply_actual = _entero_id(reply_to_message_id)
     for indice, parte in enumerate(partes, 1):
         try:
-            if enviar_fn(parte):
+            ok, msg_id = _llamar_enviar(enviar_fn, parte, reply_to_message_id=reply_actual)
+            if ok:
                 aceptadas += 1
+                if msg_id is not None:
+                    ids_enviados.append(msg_id)
+                    reply_actual = msg_id
             else:
                 logger.warning(f"Telegram: parte {indice}/{len(partes)} no aceptada")
         except Exception as exc:  # noqa: BLE001  un aviso fallido no puede tumbar el buzon
             logger.warning(
                 f"Telegram: fallo al enviar la parte {indice}/{len(partes)} ({type(exc).__name__})"
             )
-    return aceptadas == len(partes)
+    return (aceptadas == len(partes), ids_enviados)
+
+
+def enviar_completo(
+    texto,
+    enviar_fn=None,
+    maximo=None,
+    partes_maximas=None,
+    reply_to_message_id=None,
+) -> bool:
+    """Envia el texto COMPLETO en HTML, partido en varios mensajes si hace falta (S2.32/NAYF-69).
+
+    La redaccion (patrones de clave y token literal) se aplica sobre el texto COMPLETO antes de
+    formatear y partir, de modo que ningun secreto puede quedar a caballo entre dos mensajes. Cada
+    parte va en HTML balanceado en un mensaje distinto (numeradas `1/N` cuando hay varias) y el
+    resultado es True solo si TODAS se aceptaron.
+    """
+    ok, _ids = enviar_completo_con_ids(
+        texto,
+        enviar_fn=enviar_fn,
+        maximo=maximo,
+        partes_maximas=partes_maximas,
+        reply_to_message_id=reply_to_message_id,
+    )
+    return ok
 
 
 

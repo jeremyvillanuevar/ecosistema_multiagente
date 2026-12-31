@@ -140,6 +140,88 @@ def test_modelo_propuesto_en_allowlist_y_coincide_con_playbook():
     assert f"{entrada['provider']}/{entrada['model']}" == _modelo_playbook()
 
 
+# --- Anti-drift playbook <-> SKILL.md <-> SSOT ---------------------------------
+
+_INVARIANTES_ALINEACION = (
+    "<!-- conteos:auto:inicio -->",
+    "<!-- conteos:auto:fin -->",
+    "AGENTS.md",
+    "decisiones.md",
+    "INDICE.md",
+    "generar_gobierno_drive.py",
+    "consulta-genealogia",
+    "shared/REGISTRO_ROLES.md",
+    "ADR-011",
+)
+
+_SCRIPTS_ESPERADOS = (
+    "aplicar_parche_ged.py",
+    "backlog_maestro.py",
+    "generar_gobierno_drive.py",
+    "validar.py",
+)
+
+_PATRON_SOLO_EN_INDICE = re.compile(
+    r"solo[\s*_`]+en[\s*_`]+indice\.md",
+    re.IGNORECASE,
+)
+
+
+def _seccion_markdown(texto: str, titulo: str) -> str:
+    """Devuelve el cuerpo de una seccion '## <titulo>' hasta el siguiente '## '."""
+    patron = re.compile(
+        rf"^##\s+{re.escape(titulo)}\s*$(.*?)(?=^##\s+|\Z)",
+        re.MULTILINE | re.DOTALL,
+    )
+    m = patron.search(texto)
+    assert m, f"No se encontro la seccion '## {titulo}'"
+    return m.group(1)
+
+
+def _extraer_modelo_prioridad(texto: str) -> tuple[str, str]:
+    m_modelo = re.search(r"-\s*\*\*Modelo:\*\*\s*`([^`]+)`", texto)
+    m_prio = re.search(r"-\s*\*\*Prioridad:\*\*\s*`([^`]+)`", texto)
+    assert m_modelo, "Falta '- **Modelo:** `<provider>/<modelo>`'"
+    assert m_prio, "Falta '- **Prioridad:** `<prioridad>`'"
+    return m_modelo.group(1), m_prio.group(1)
+
+
+@pytest.mark.parametrize("invariante", _INVARIANTES_ALINEACION)
+def test_playbook_contiene_invariante_alineacion(invariante):
+    assert _sin_tildes(invariante).lower() in _sin_tildes(_texto(_PLAYBOOK)).lower()
+
+
+def test_playbook_no_reintroduce_solo_en_indice():
+    normalizado = _sin_tildes(_texto(_PLAYBOOK))
+    assert not _PATRON_SOLO_EN_INDICE.search(normalizado), (
+        "El playbook no debe afirmar que los conteos viven 'solo en INDICE.md'"
+    )
+
+
+def test_playbook_mantiene_paridad_scripts_con_skill():
+    seccion_skill = _seccion_markdown(_texto(_SKILL), "Scripts deterministas primero")
+    scripts_skill = set(re.findall(r"\b[a-zA-Z0-9_]+\.py\b", seccion_skill))
+    assert set(_SCRIPTS_ESPERADOS).issubset(scripts_skill), (
+        f"La SKILL no lista todos los scripts esperados: {sorted(scripts_skill)}"
+    )
+    texto_playbook = _texto(_PLAYBOOK)
+    faltantes = sorted(s for s in scripts_skill if s not in texto_playbook)
+    assert faltantes == [], f"Scripts de la SKILL ausentes en el playbook: {faltantes}"
+
+
+def test_paridad_modelo_y_prioridad_playbook_skill_ssot():
+    modelo_playbook, prio_playbook = _extraer_modelo_prioridad(_texto(_PLAYBOOK))
+    modelo_skill, prio_skill = _extraer_modelo_prioridad(_texto(_SKILL))
+    roles = json.loads(_texto(candado_ssot.RUTA_SSOT))["roles"]
+    assert _ROL in roles, f"El rol {_ROL} debe estar en el SSOT"
+    entrada = roles[_ROL]
+    modelo_ssot = f"{entrada['provider']}/{entrada['model']}"
+    prio_ssot = entrada["prioridad"]
+
+    assert modelo_playbook == modelo_skill == modelo_ssot
+    assert prio_playbook == prio_skill == prio_ssot
+
+
 # --- Privacidad -----------------------------------------------------------------
 
 # Terminos armados por partes para que esta prueba no se autodetecte.

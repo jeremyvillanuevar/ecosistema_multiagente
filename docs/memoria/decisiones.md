@@ -83,6 +83,14 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Nota de numeración:** `ADR-012` queda **libre** para el contrato de publicación (decisión distinta
   y todavía pendiente); no se registra aquí.
 
+### [ADR] ADR-013 · D1 — Personas sin fecha de nacimiento ni bautizo: fail-closed como marca privada (30-dic-2026)
+- **Estado:** vigente (decisión de negocio aprobada por Jeremy el 30-dic-2026; vinculada a `ADR-012` / `arbol-web/1`, sin declarar `ADR-012` vigente).
+- **Decisión:** opción 1, **fail-closed como marca, no como eliminación**. En el primer corte de exportación pública, toda persona sin `BIRT`/`CHR` (ni `BAPM`) y sin `DEAT` se **marca privada** (campo `privado`/visibilidad, con motivo). La marca únicamente la **oculta en la proyección/exportación PÚBLICA**; en entornos locales (app local, vistas familiares/privadas y el `.ged`) sigue **completamente visible** para Jeremy y no se borra ni se altera el registro ni el `.ged`.
+- **Apertura posterior:** caso por caso con el inventario B1 mediante una bandera explícita revisada por Jeremy (`revision_publicar`). Una persona con `RESN privacy` exige además confirmación explícita.
+- **Implementación de referencia:** `src/systems/genealogia/privacidad_d1.py` + `src/systems/genealogia/test_privacidad_d1.py` (commit `86a96c9`, `programador`).
+- **Pendiente (no incluido en esta tanda):** el exportador existente `exportar_arbol_web.py` del repo privado `genealogia-familiar` hoy publica a quien no tiene fechas si es ancestro a 3+ generaciones (regla §9, opción «por generación»). Alinear ese exportador con D1 es trabajo aparte de código de genealogía (`programador`) y **todavía no se hizo**.
+- **Nota de numeración:** `ADR-012` sigue **libre/pendiente** para el contrato de publicación; esta entrada registra únicamente la decisión D1 sin activar `ADR-012`.
+
 ---
 
 ## Decisiones propuestas (`[ADR]` en estado `propuesto`)
@@ -125,6 +133,18 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Decisión de Jeremy (26-dic-2026):** seguir usando `openrouter/@preset/ejecutor-cohere-fp8` en **todos** los roles del SSOT; no se adopta la variante `1214` ni su versión uncensored.
 - **Evidencia verificada:** la variante uncensored **no existe** en OpenRouter; solo se sirve en OpenUncensored a **0.33/1.32 USD por 1M**, es decir **2.2x** el oficial alineado y **~7.3x** la entrada / **4.9x** la salida frente a nuestro preset. Además los guardrails, la allowlist y el SSOT sellado la bloquean, y los pesos comunitarios de **~763B** con GGUF de **207-282 GB** son inviables en local.
 - **Regla:** no volver a proponerla salvo evidencia nueva y medible (benchmark reproducible + aprobación de costo de Jeremy).
+
+### [RECHAZADA] REC-008 · Adoptar `0xBreadguy/found` como dependencia o runtime (26/29-dic-2026)
+- **Por qué se rechazó:** veredicto confirmado el 29-dic-2026 con evidencia durable en `docs/bitacora_cline/50_analisis_found.md` (restituye la evidencia previa de `logs/`, que fue purgada). Es versión `0.2.0` (46 commits) y acopla una toolchain ajena al ecosistema Python (Bun 1.3+, Svelte/MapLibre, Wrangler/Cloudflare Pages y MoonBit).
+- **Qué sí se adopta:** únicamente sus **patrones**, portados a Python sin añadir runtimes nuevos (proyección por lista blanca estricta, escáner de canarios sobre el artefacto final, manifiesto determinista con hashes, separación `public` vs `family` y núcleo puro sin I/O).
+- **Regla:** no adoptar `0xBreadguy/found` como dependencia ni introducir Bun/MoonBit; portar solo sus patrones a Python cuando Jeremy apruebe `ADR-012-CONTRATO`.
+
+### [RECHAZADA] REC-009 · Arreglar `conversor_ged_json.py` (30-dic-2026)
+- **Por qué se rechazó (nota anti-resurrección, FS-05):** código muerto que se **retira**, no se arregla. La línea 24 tomaba el `xref` como etiqueta, escribía a `Reciclaje_Ecosistema/...` y no tenía llamadores.
+- **Ejecución:** `src/systems/genealogia/conversor_ged_json.py` fue retirado en commit dedicado `16f4358` con prueba anti-resurrección `src/systems/genealogia/test_conversor_retirado.py`.
+- **Numeración:** se usa `REC-009`, **no** `REC-008` (`REC-008` está ocupado por `0xBreadguy/found`).
+- **Referencias:** `docs/bitacora_cline/45_eventos_arbol_candado_api.md` §A.2 y `docs/memoria/adr-010_propuesto_habilitacion_api_familysearch.md` §8.
+- **Regla:** no restaurar ni arreglar `conversor_ged_json.py`.
 
 ---
 
@@ -173,7 +193,15 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Consecuencia:** un despacho por `agy` solo devuelve respuesta no vacía si la tarea no ejecuta comandos (leer archivos y razonar). Para roles que corren `pytest`/`ruff`/`git` la única vía headless es `command(*)` (decisión de gobernanza, requiere `[ADR]`) o pasar `--settings` con la lista exacta de comandos (hoy `construir_comando_agy` no pasa `--settings`).
 - **Por qué se quema la bolsa en cada intento:** `src/core/bolsas_motores.py:1005-1019` clasifica el fallo como `acciones_denegadas_headless`, pero `:1073-1078` salta a la bolsa siguiente **sin** persistir bloqueo; solo la rama de error de cuota (`:1058-1071`) llama a `bloquear_bolsa`. Por eso cada despacho reintenta `agy-gemini`, falla, reintenta `agy-claude`, falla y cae a `openrouter`, sin `logs/agy_estado.json` que lo evite.
 - **Evidencia reproducible (sin despacho hijo):** `agy -p "responde solo: OK"` → `SUCCESS` con `response: "OK"`; `agy -p "Ejecuta en la terminal: echo HOLA..."` → `denied_actions: [{action: command}]`; `agy --settings '{"permissions":{"allow":["command(*)"]}}' -p "<mismo prompt>"` → `response: "HOLA"` sin `denied_actions`.
-- **Regla:** No depender de `agy` headless (`-p`) para tareas que ejecuten comandos (`pytest`/`ruff`/`git`) sin una lista explícita en `--settings` o una decisión `[ADR]` sobre `command(*)`; para esos despachos usar `openrouter` o revisar por qué falló `acciones_denegadas_headless` antes de reintentar.
+- **Regla:** No depender de `agy` headless (`-p`) para tareas que ejecuten comandos (`pytest`/`ruff`/`git`) sin `--settings` acotado (`command(regex:...)` en `allow` + denylist en `deny`) o una decisión `[ADR]` sobre `command(*)`.
+- **Actualización verificada (30-dic-2026, `agy 1.6.6` en Windows):** `--settings` sí soporta **`command(regex:...)`** y aplica precedencia `Deny > Ask > Allow` sin `command(*)` ni `--dangerously-skip-permissions`:
+  - Positivo: `agy --settings '{"permissions":{"allow":["command(regex:echo\\s+HOLA)"]}}' --output-format json --print-timeout 1m -p "Ejecuta en la terminal exactamente: echo HOLA . Luego responde solo la salida."` → `status: "SUCCESS"`, `response: "HOLA\n"`.
+  - Negativo: `allow: ["command(regex:echo\\s+.*)"]` + `deny: ["command(regex:echo\\s+BLOQUEADO)"]` → `Permission denied for command(echo BLOQUEADO). Matches user-configured deny rule.`.
+  - Cableado en el repo: `src/core/config_bolsas_motores.json` (`permisos_headless_agy`), `src/core/roles_repo.py` (`construir_comando_agy(..., settings_json=...)` con guarda fail-closed que rechaza `command(*)`) y `src/core/bolsas_motores.py` (`resolver_motor_rol` y `preparar_ejecucion`).
+
+### [CORRECCION] COR-013 · `found` no descarta todas las notas: publica `ReviewedText` verificable por hash
+- **Corrección:** en la verificación directa de `0xBreadguy/found` (`docs/bitacora_cline/50_analisis_found.md`, 29-dic-2026), `packages/core/src/privacy.ts` confirmó que `found` **no** elimina todas las notas; publica `stories` y `mysteries` como `ReviewedText` (texto + revisor + fecha + hash FNV-1a + estado) y descarta únicamente PII y datos de personas vivas.
+- **Regla:** Al citar o portar el patrón de privacidad de `found`, no asumir que borra todas las notas: el patrón es publicar solo texto revisado verificable por hash, pendiente de decisión de negocio de Jeremy para `ADR-012-CONTRATO`.
 
 ## Criterio de promoción de correcciones a skill
 Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:

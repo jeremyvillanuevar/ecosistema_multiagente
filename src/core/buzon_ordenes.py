@@ -66,6 +66,15 @@ RC_TOPE = 4
 _ENV_PID = "ECOSISTEMA_BUZON_PID"
 _PID_DEFAULT = _ROOT / "logs" / "buzon_ordenes.pid"
 
+# Hilos de conversacion de Telegram (mapeo local message_id <-> orden_id y cadena de replies).
+_ENV_HILOS = "ECOSISTEMA_BUZON_HILOS"
+_HILOS_DEFAULT = _ROOT / "logs" / "buzon_hilos.json"
+MAX_INTERCAMBIOS_HILO = 6
+MAX_CHARS_CONTEXTO_HILO = 6000
+MAX_CHARS_MENSAJE_HILO = 1500
+MAX_REGISTROS_HILOS = 200
+ENCABEZADO_CONTEXTO_HILO = "Contexto de la conversación previa:"
+
 # Respuesta guardada en la cola: marca de truncado (cuenta DENTRO del limite de caracteres, para
 # que el tope de guardado sea un techo real de lo que se escribe en disco).
 MARCA_TRUNCADO = "…[truncado]"
@@ -304,6 +313,234 @@ def _comando_iniciar(
     if intervalo is not None:
         cmd += ["--intervalo", str(intervalo)]
     return cmd
+
+
+# ------------------------------------------------------------------- hilos de conversacion
+
+
+def ruta_hilos() -> Path:
+    """Ruta del JSON de hilos (`ECOSISTEMA_BUZON_HILOS`, o `logs/buzon_hilos.json`)."""
+    return Path(os.environ.get(_ENV_HILOS) or _HILOS_DEFAULT)
+
+
+def _cargar_hilos(ruta=None) -> dict:
+    """Lee el mapeo de hilos desde disco (fail-soft: estructura vacia si falta o esta corrupto)."""
+    archivo = Path(ruta) if ruta is not None else ruta_hilos()
+    vacio = {"version": 1, "mensajes_bot": {}, "ordenes": {}}
+    try:
+        datos = json.loads(archivo.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return vacio
+    if not isinstance(datos, dict):
+        return vacio
+    mensajes_bot = datos.get("mensajes_bot")
+    ordenes = datos.get("ordenes")
+    return {
+        "version": 1,
+        "mensajes_bot": dict(mensajes_bot) if isinstance(mensajes_bot, dict) else {},
+        "ordenes": dict(ordenes) if isinstance(ordenes, dict) else {},
+    }
+
+
+def _orden_clave_num(clave: str) -> int:
+    try:
+        return int(clave)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _guardar_hilos(datos: dict, ruta=None, max_registros: int = MAX_REGISTROS_HILOS) -> None:
+    """Guarda el mapeo de hilos acotado a los ultimos `max_registros` registros (escritura atomica)."""
+    archivo = Path(ruta) if ruta is not None else ruta_hilos()
+    ordenes = dict(datos.get("ordenes") or {})
+    if max_registros > 0 and len(ordenes) > max_registros:
+        claves_ordenadas = sorted(ordenes.keys(), key=_orden_clave_num)
+        conservar = set(claves_ordenadas[-max_registros:])
+        ordenes = {k: v for k, v in ordenes.items() if k in conservar}
+    conservar_ids = set(ordenes.keys())
+    mensajes_bot = {
+        str(k): int(v)
+        for k, v in (datos.get("mensajes_bot") or {}).items()
+        if str(v) in conservar_ids
+    }
+    payload = {"version": 1, "mensajes_bot": mensajes_bot, "ordenes": ordenes}
+    archivo.parent.mkdir(parents=True, exist_ok=True)
+    temporal = archivo.with_suffix(archivo.suffix + ".tmp")
+    temporal.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporal.replace(archivo)
+
+
+def _sanear_texto_hilo(texto) -> str:
+    """Redacta posibles secretos/token antes de persistir el texto de la conversacion local."""
+    return redactar_linea(buzon_telegram.redactar_token(str(texto or "")).strip())
+
+
+def _truncar_texto_hilo(texto, maximo: int) -> str:
+    """Recorta `texto` a `maximo` caracteres incluyendo `MARCA_TRUNCADO`."""
+    limpio = str(texto or "").strip()
+    maximo = int(maximo or 0)
+    if maximo > 0 and len(limpio) > maximo:
+        corte = max(0, maximo - len(MARCA_TRUNCADO))
+        return limpio[:corte] + MARCA_TRUNCADO
+    return limpio
+
+
+def buscar_orden_por_bot_msg(bot_message_id, ruta=None) -> int | None:
+    """Id de la orden duena de `bot_message_id`, o None si no esta en el mapeo."""
+    if bot_message_id is None or isinstance(bot_message_id, bool):
+        return None
+    datos = _cargar_hilos(ruta)
+    valor = datos["mensajes_bot"].get(str(int(bot_message_id)))
+    if valor is None:
+        return None
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def obtener_orden_hilo(orden_id, ruta=None) -> dict | None:
+    """Registro de hilo de `orden_id`, o None si no existe."""
+    if orden_id is None:
+        return None
+    datos = _cargar_hilos(ruta)
+    registro = datos["ordenes"].get(str(int(orden_id)))
+    return dict(registro) if isinstance(registro, dict) else None
+
+
+def registrar_orden_hilo(
+    orden_id,
+    user_message_id=None,
+    reply_to_message_id=None,
+    parent_orden_id=None,
+    texto_usuario="",
+    bot_message_ids=None,
+    ruta=None,
+    max_registros: int = MAX_REGISTROS_HILOS,
+) -> None:
+    """Registra una orden entrante de Telegram y sus enlaces padre/bot en el archivo de hilos."""
+    datos = _cargar_hilos(ruta)
+    clave = str(int(orden_id))
+    ids_bot = []
+    for mid in bot_message_ids or []:
+        if mid is not None and not isinstance(mid, bool):
+            mid_int = int(mid)
+            ids_bot.append(mid_int)
+            datos["mensajes_bot"][str(mid_int)] = int(orden_id)
+    datos["ordenes"][clave] = {
+        "orden_id": int(orden_id),
+        "user_message_id": int(user_message_id) if user_message_id is not None else None,
+        "reply_to_message_id": (
+            int(reply_to_message_id) if reply_to_message_id is not None else None
+        ),
+        "parent_orden_id": int(parent_orden_id) if parent_orden_id is not None else None,
+        "bot_message_ids": ids_bot,
+        "texto_usuario": _sanear_texto_hilo(texto_usuario),
+        "respuesta_bot": "",
+    }
+    _guardar_hilos(datos, ruta=ruta, max_registros=max_registros)
+
+
+def registrar_respuesta_hilo(
+    orden_id,
+    respuesta_bot=None,
+    bot_message_ids=None,
+    ruta=None,
+    max_registros: int = MAX_REGISTROS_HILOS,
+) -> None:
+    """Actualiza la respuesta y los `message_id` del bot asociados a `orden_id`."""
+    datos = _cargar_hilos(ruta)
+    clave = str(int(orden_id))
+    registro = datos["ordenes"].get(clave)
+    if not isinstance(registro, dict):
+        return
+    if respuesta_bot is not None:
+        registro["respuesta_bot"] = _sanear_texto_hilo(respuesta_bot)
+    ids_actuales = list(registro.get("bot_message_ids") or [])
+    for mid in bot_message_ids or []:
+        if mid is not None and not isinstance(mid, bool):
+            mid_int = int(mid)
+            if mid_int not in ids_actuales:
+                ids_actuales.append(mid_int)
+            datos["mensajes_bot"][str(mid_int)] = int(orden_id)
+    registro["bot_message_ids"] = ids_actuales
+    datos["ordenes"][clave] = registro
+    _guardar_hilos(datos, ruta=ruta, max_registros=max_registros)
+
+
+def construir_contexto_hilo(
+    orden_id,
+    max_intercambios: int = MAX_INTERCAMBIOS_HILO,
+    max_chars_total: int = MAX_CHARS_CONTEXTO_HILO,
+    max_chars_mensaje: int = MAX_CHARS_MENSAJE_HILO,
+    ruta=None,
+) -> str:
+    """Reconstruye el contexto previo (hasta `max_intercambios` intercambios) siguiendo padres.
+
+    Devuelve cadena vacia si la orden no existe, no es reply a un mensaje conocido o no tiene
+    intercambios previos. Si el texto total supera `max_chars_total`, recorta los intercambios mas
+    antiguos primero.
+    """
+    if orden_id is None or max_intercambios <= 0 or max_chars_total <= 0:
+        return ""
+    datos = _cargar_hilos(ruta)
+    ordenes = datos["ordenes"]
+    actual = ordenes.get(str(int(orden_id)))
+    if not isinstance(actual, dict):
+        return ""
+    padre_id = actual.get("parent_orden_id")
+    if padre_id is None:
+        return ""
+
+    intercambios = []
+    visitados = {int(orden_id)}
+    while padre_id is not None and len(intercambios) < max_intercambios:
+        try:
+            pid = int(padre_id)
+        except (TypeError, ValueError):
+            break
+        if pid in visitados:
+            break
+        visitados.add(pid)
+        reg = ordenes.get(str(pid))
+        if not isinstance(reg, dict):
+            break
+        usuario = _truncar_texto_hilo(reg.get("texto_usuario") or "", max_chars_mensaje)
+        bot = _truncar_texto_hilo(reg.get("respuesta_bot") or "", max_chars_mensaje)
+        if usuario or bot:
+            intercambios.append((usuario, bot))
+        padre_id = reg.get("parent_orden_id")
+
+    if not intercambios:
+        return ""
+    intercambios.reverse()
+
+    def _formatear(lista):
+        bloques = [ENCABEZADO_CONTEXTO_HILO]
+        for idx, (usuario, bot) in enumerate(lista, 1):
+            lineas = [f"[{idx}]"]
+            if usuario:
+                lineas.append(f"Jeremy: {usuario}")
+            if bot:
+                lineas.append(f"Bot: {bot}")
+            bloques.append("\n".join(lineas))
+        return "\n".join(bloques)
+
+    texto = _formatear(intercambios)
+    while len(intercambios) > 1 and len(texto) > max_chars_total:
+        intercambios.pop(0)
+        texto = _formatear(intercambios)
+    if len(texto) > max_chars_total:
+        texto = _truncar_texto_hilo(texto, max_chars_total)
+    return texto
+
+
+def _anteponer_contexto_hilo(orden_id, texto: str, ruta=None) -> str:
+    """Antepone el bloque de contexto previo a la tarea si la orden pertenece a un hilo."""
+    contexto = construir_contexto_hilo(orden_id, ruta=ruta)
+    if not contexto:
+        return texto
+    return f"{contexto}\n\nMensaje actual de Jeremy:\n{texto}"
 
 
 # ------------------------------------------------------------------------------ rol y texto
@@ -601,11 +838,12 @@ def _procesar_orden(
             ahora=ahora,
         )
 
+    tarea = _anteponer_contexto_hilo(orden_id, decision["texto"])
     flujo = flujo_del_dia(config, ahora=ahora)
     try:
         resultado = despachar(
             rol,
-            decision["texto"],
+            tarea,
             detach=True,
             espera=0,
             tope_usd=config["tope_orden_usd"],
@@ -817,7 +1055,26 @@ def _pasada_telegram(
             logger.info(f"Buzon: update {mensaje['update_id']} ya estaba en la cola; sin acuse")
             continue
         encoladas += 1
-        buzon_telegram.enviar(ACUSE_RECIBIDO, enviar_fn=enviar_fn)
+        user_msg_id = mensaje.get("message_id")
+        reply_to_id = mensaje.get("reply_to_message_id")
+        parent_orden_id = (
+            buscar_orden_por_bot_msg(reply_to_id) if reply_to_id is not None else None
+        )
+        _ok_acuse, acuse_msg_id = buzon_telegram.enviar_con_id(
+            ACUSE_RECIBIDO,
+            enviar_fn=enviar_fn,
+            reply_to_message_id=user_msg_id,
+        )
+        orden = resultado.get("orden") or {}
+        if orden.get("id") is not None:
+            registrar_orden_hilo(
+                orden["id"],
+                user_message_id=user_msg_id,
+                reply_to_message_id=reply_to_id,
+                parent_orden_id=parent_orden_id,
+                texto_usuario=mensaje["texto"],
+                bot_message_ids=[acuse_msg_id] if acuse_msg_id is not None else None,
+            )
     return {"ok": True, "encoladas": encoladas, "offset": siguiente}
 
 
@@ -854,12 +1111,19 @@ def _notificar_cierre(orden, config=None, enviar_fn=None) -> bool:
         texto = RESPUESTA_GENEALOGIA
     else:
         texto = orden.get("respuesta") or "orden cerrada sin respuesta"
-    return buzon_telegram.enviar_completo(
+    orden_id = orden.get("id")
+    hilo = obtener_orden_hilo(orden_id) if orden_id is not None else None
+    reply_to_id = hilo.get("user_message_id") if hilo else None
+    ok, bot_msg_ids = buzon_telegram.enviar_completo_con_ids(
         texto,
         enviar_fn=enviar_fn,
         maximo=config["max_largo_parte"],
         partes_maximas=config["max_partes_respuesta"],
+        reply_to_message_id=reply_to_id,
     )
+    if orden_id is not None and (hilo is not None or bot_msg_ids):
+        registrar_respuesta_hilo(orden_id, respuesta_bot=texto, bot_message_ids=bot_msg_ids)
+    return ok
 
 
 # ------------------------------------------------------------------------- bucle y comandos

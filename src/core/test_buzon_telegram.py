@@ -28,6 +28,7 @@ def entorno(tmp_path, monkeypatch):
     """
     monkeypatch.setenv("ECOSISTEMA_DB_BUZON", str(tmp_path / "buzon_ordenes.db"))
     monkeypatch.setenv("ECOSISTEMA_BUZON_PID", str(tmp_path / "buzon_ordenes.pid"))
+    monkeypatch.setenv(buzon_ordenes._ENV_HILOS, str(tmp_path / "buzon_hilos.json"))
     monkeypatch.setenv(buzon_telegram.ENV_BOT, TOKEN_FALSO)
     monkeypatch.setenv(buzon_telegram.ENV_CHAT, CHAT_AUTORIZADO)
     monkeypatch.setenv(buzon_telegram.ENV_SIN_DOTENV, "1")
@@ -166,6 +167,8 @@ def test_chat_autorizado_pasa_y_allowlist_vacia_ignora_todo():
     assert mensajes == [
         {
             "update_id": 11,
+            "message_id": 11,
+            "reply_to_message_id": None,
             "chat_id": CHAT_AUTORIZADO,
             "texto": "orden buena",
             "date": 1700000000,
@@ -635,4 +638,264 @@ def test_el_apagador_del_dotenv_deja_solo_el_entorno(tmp_path, monkeypatch):
     assert buzon_telegram.cargar_dotenv() is False
     assert buzon_telegram.token() is None
     assert buzon_telegram.chat_configurado() is False
+
+
+# ----------------------------------------------------------- hilos y replies (30-dic-2026)
+
+
+class EnviarConReplyFalso:
+    """Doble de envio que registra `reply_to_message_id` y asigna `message_id` consecutivos."""
+
+    def __init__(self, primer_id=500):
+        self.llamadas = []
+        self._siguiente_id = primer_id
+
+    def __call__(self, texto, reply_to_message_id=None):
+        msg_id = self._siguiente_id
+        self._siguiente_id += 1
+        self.llamadas.append(
+            {"texto": texto, "reply_to_message_id": reply_to_message_id, "message_id": msg_id}
+        )
+        return (True, msg_id)
+
+
+def _update_reply(update_id, message_id, texto, reply_to_message_id=None, chat=CHAT_AUTORIZADO):
+    update = _update(update_id, texto, chat=chat)
+    update["message"]["message_id"] = message_id
+    if reply_to_message_id is not None:
+        update["message"]["reply_to_message"] = {"message_id": reply_to_message_id}
+    return update
+
+
+def test_mensajes_nuevos_captura_message_id_y_reply_to_message_id():
+    updates = [
+        _update_reply(1, 101, "hola"),
+        _update_reply(2, 102, "sigue", reply_to_message_id=500),
+    ]
+
+    mensajes = buzon_telegram.mensajes_nuevos(updates, CHAT_AUTORIZADO)
+
+    assert mensajes[0]["message_id"] == 101
+    assert mensajes[0]["reply_to_message_id"] is None
+    assert mensajes[1]["message_id"] == 102
+    assert mensajes[1]["reply_to_message_id"] == 500
+
+
+def test_enviar_completo_con_ids_responde_al_mensaje_y_encadena_partes():
+    enviar = EnviarConReplyFalso(primer_id=700)
+
+    ok, ids = buzon_telegram.enviar_completo_con_ids(
+        "a" * 500,
+        enviar_fn=enviar,
+        maximo=200,
+        partes_maximas=5,
+        reply_to_message_id=101,
+    )
+
+    assert ok is True
+    assert len(ids) >= 3
+    assert enviar.llamadas[0]["reply_to_message_id"] == 101
+    assert enviar.llamadas[1]["reply_to_message_id"] == enviar.llamadas[0]["message_id"]
+    assert enviar.llamadas[2]["reply_to_message_id"] == enviar.llamadas[1]["message_id"]
+
+
+def test_flujo_completo_reply_incluye_contexto_y_sin_reply_no_incluye():
+    envio = EnviarConReplyFalso(primer_id=500)
+    tareas_recibidas = []
+
+    def despachar(rol, texto, **kwargs):
+        tareas_recibidas.append(texto)
+        return {"completado": True, "estado": "completado", "costo_usd": 0.01, "respuesta": "Resp"}
+
+    def enrutar_falso(_texto):
+        from src.core.enrutador import METODO_SEMANTICO, Decision
+
+        return Decision(
+            rol="documentador",
+            metodo=METODO_SEMANTICO,
+            confianza=1.0,
+            motivo="test",
+            ranking=[],
+        )
+
+    # 1. Mensaje inicial (sin reply)
+    sondeo1 = buzon_ordenes._pasada_telegram(
+        obtener=lambda **_k: ([_update_reply(1, 100, "Primera pregunta")], True),
+        enviar_fn=envio,
+    )
+    assert sondeo1["encoladas"] == 1
+    assert envio.llamadas[0]["reply_to_message_id"] == 100  # acuse responde a 100
+
+    buzon_ordenes._pasada(
+        despachar=despachar,
+        enrutar_fn=enrutar_falso,
+        al_cerrar=lambda o: buzon_ordenes._notificar_cierre(o, enviar_fn=envio),
+    )
+    assert tareas_recibidas[0] == "Primera pregunta"
+    bot_resp_id = envio.llamadas[1]["message_id"]
+    assert envio.llamadas[1]["reply_to_message_id"] == 100
+
+    # 2. Reply al mensaje del bot -> incluye contexto
+    buzon_ordenes._pasada_telegram(
+        obtener=lambda **_k: (
+            [_update_reply(2, 101, "Segunda pregunta", reply_to_message_id=bot_resp_id)],
+            True,
+        ),
+        enviar_fn=envio,
+    )
+    buzon_ordenes._pasada(
+        despachar=despachar,
+        enrutar_fn=enrutar_falso,
+        al_cerrar=lambda o: buzon_ordenes._notificar_cierre(o, enviar_fn=envio),
+    )
+    assert buzon_ordenes.ENCABEZADO_CONTEXTO_HILO in tareas_recibidas[1]
+    assert "Primera pregunta" in tareas_recibidas[1]
+    assert "Resp" in tareas_recibidas[1]
+    assert "Segunda pregunta" in tareas_recibidas[1]
+
+    # 3. Mensaje nuevo SIN reply -> sin memoria
+    buzon_ordenes._pasada_telegram(
+        obtener=lambda **_k: ([_update_reply(3, 102, "Tema aparte")], True),
+        enviar_fn=envio,
+    )
+    buzon_ordenes._pasada(
+        despachar=despachar,
+        enrutar_fn=enrutar_falso,
+        al_cerrar=lambda o: buzon_ordenes._notificar_cierre(o, enviar_fn=envio),
+    )
+    assert tareas_recibidas[2] == "Tema aparte"
+
+    # 4. Reply a mensaje desconocido -> sin memoria
+    buzon_ordenes._pasada_telegram(
+        obtener=lambda **_k: (
+            [_update_reply(4, 103, "Reply viejo", reply_to_message_id=99999)],
+            True,
+        ),
+        enviar_fn=envio,
+    )
+    buzon_ordenes._pasada(
+        despachar=despachar,
+        enrutar_fn=enrutar_falso,
+        al_cerrar=lambda o: buzon_ordenes._notificar_cierre(o, enviar_fn=envio),
+    )
+    assert tareas_recibidas[3] == "Reply viejo"
+
+
+def test_hilo_limita_a_seis_intercambios():
+    padre = None
+    for i in range(1, 9):
+        buzon_ordenes.registrar_orden_hilo(
+            i,
+            user_message_id=100 + i,
+            reply_to_message_id=200 + i - 1 if padre else None,
+            parent_orden_id=padre,
+            texto_usuario=f"pregunta-{i}",
+            bot_message_ids=[200 + i],
+        )
+        buzon_ordenes.registrar_respuesta_hilo(i, respuesta_bot=f"respuesta-{i}")
+        padre = i
+
+    buzon_ordenes.registrar_orden_hilo(
+        9,
+        user_message_id=109,
+        reply_to_message_id=208,
+        parent_orden_id=8,
+        texto_usuario="pregunta-9",
+    )
+
+    contexto = buzon_ordenes.construir_contexto_hilo(9)
+    assert "pregunta-1" not in contexto
+    assert "pregunta-2" not in contexto
+    for i in range(3, 9):
+        assert f"pregunta-{i}" in contexto
+        assert f"respuesta-{i}" in contexto
+
+
+def test_hilo_trunca_por_caracteres_descartando_mas_antiguos():
+    padre = None
+    for i in range(1, 5):
+        buzon_ordenes.registrar_orden_hilo(
+            i,
+            user_message_id=10 + i,
+            parent_orden_id=padre,
+            texto_usuario=f"U{i} " + ("x" * 200),
+            bot_message_ids=[20 + i],
+        )
+        buzon_ordenes.registrar_respuesta_hilo(i, respuesta_bot=f"B{i} " + ("y" * 200))
+        padre = i
+
+    buzon_ordenes.registrar_orden_hilo(
+        5, user_message_id=15, parent_orden_id=4, texto_usuario="actual"
+    )
+
+    contexto = buzon_ordenes.construir_contexto_hilo(
+        5, max_intercambios=6, max_chars_total=550, max_chars_mensaje=220
+    )
+    assert len(contexto) <= 550
+    assert "U1 " not in contexto
+    assert "U4 " in contexto
+
+
+def test_mapeo_hilos_acota_registros_en_disco():
+    for i in range(1, 8):
+        buzon_ordenes.registrar_orden_hilo(
+            i,
+            user_message_id=i,
+            texto_usuario=f"msg-{i}",
+            bot_message_ids=[100 + i],
+            max_registros=4,
+        )
+
+    datos = buzon_ordenes._cargar_hilos()
+    assert sorted(int(k) for k in datos["ordenes"]) == [4, 5, 6, 7]
+    assert "101" not in datos["mensajes_bot"]
+    assert "107" in datos["mensajes_bot"]
+
+
+def test_tope_diario_sigue_bloqueando_con_hilo_activo(monkeypatch):
+    buzon_ordenes.registrar_orden_hilo(
+        1,
+        user_message_id=100,
+        texto_usuario="previa",
+        bot_message_ids=[200],
+    )
+    buzon_ordenes.registrar_respuesta_hilo(1, respuesta_bot="resp previa")
+
+    res = buzon_cola.encolar(origen=buzon_ordenes.ORIGEN_TELEGRAM, texto="otra", update_id=99)
+    orden_id = res["orden"]["id"]
+    buzon_ordenes.registrar_orden_hilo(
+        orden_id,
+        user_message_id=101,
+        reply_to_message_id=200,
+        parent_orden_id=1,
+        texto_usuario="otra",
+    )
+
+    monkeypatch.setattr(buzon_cola, "gasto_del_dia", lambda ahora=None: 1.0)
+    llamadas = []
+    cerrada = buzon_ordenes._procesar_orden(
+        res["orden"],
+        despachar=lambda *a, **k: llamadas.append(a),
+        enrutar_fn=lambda _t: __import__("src.core.enrutador", fromlist=["Decision"]).Decision(
+            rol="documentador", metodo="semantico", confianza=1.0, motivo="test", ranking=[]
+        ),
+    )
+
+    assert cerrada["estado"] == buzon_cola.BLOQUEADA
+    assert cerrada["detalle"] == buzon_ordenes.DETALLE_TOPE_DIARIO
+    assert llamadas == []
+
+
+def test_hilos_no_guarda_token_literal_en_disco():
+    buzon_ordenes.registrar_orden_hilo(
+        1,
+        user_message_id=10,
+        texto_usuario=f"hola token={TOKEN_FALSO}",
+        bot_message_ids=[20],
+    )
+    buzon_ordenes.registrar_respuesta_hilo(1, respuesta_bot=f"ok {TOKEN_FALSO}")
+
+    contenido = buzon_ordenes.ruta_hilos().read_text(encoding="utf-8")
+    assert TOKEN_FALSO not in contenido
+
 
