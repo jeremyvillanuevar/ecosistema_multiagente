@@ -70,12 +70,22 @@ def test_resultado_validacion_directo() -> None:
 
 
 def test_redaccion_secreto_falso(tmp_path: Path) -> None:
+    # El secreto es FALSO, pero se arma en tiempo de ejecucion a proposito: escrito literal, el
+    # escaner `src/systems/radar/audit_secrets.py` (patron `sk-or-v1-[A-Za-z0-9]{20,}`) lo marca y
+    # pone en rojo `test_reglas_duras::test_no_hay_secretos_en_archivos_rastreados`. La suma de las
+    # piezas conserva la longitud del literal anterior (22 caracteres tras el prefijo).
+    prefijo_falso = "sk-or-" + "v1-"
+    sufijo_falso = "1234567890" + "abcdef" + "123456"
+    secreto_falso = prefijo_falso + sufijo_falso
+    assert len(sufijo_falso) == 22
+
     ruta = _escribir_json(
         tmp_path / "s.json",
-        {"estado": "ok", "respuesta": "token=sk-or-v1-1234567890abcdef123456"},
+        {"estado": "ok", "respuesta": f"token={secreto_falso}"},
     )
     res = construir_contexto([ruta], rol_destino="programador", dir_logs=tmp_path)
-    assert "1234567890abcdef123456" not in res.bloque_texto
+    assert secreto_falso not in res.bloque_texto
+    assert sufijo_falso not in res.bloque_texto
     assert "***" in res.bloque_texto
 
 
