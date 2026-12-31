@@ -605,6 +605,11 @@ def resolver_motor_rol(
         "model": model_sel,
         "prioridad": prioridad_ssot,
         "modo_permisos": bcfg_sel.get("modo_permisos"),
+        "settings_agy": (
+            bcfg_sel.get("permisos_headless_agy") or cfg.get("permisos_headless_agy")
+            if motor_sel == "agy"
+            else None
+        ),
         "politica": politica,
         "validar_cada_paso": bool(cfg.get("validar_cada_paso", False)),
         "motivo_seleccion": motivo_sel,
@@ -947,6 +952,7 @@ def preparar_ejecucion(
             timeout=timeout,
             modo_permisos=seleccion.get("modo_permisos") or "auto",
             json_output=json_output,
+            settings_json=seleccion.get("settings_agy"),
         )
         if dry_run:
             return cmd, base_env, None
