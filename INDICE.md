@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 126 documentos con ficha, 37 excluidos de la ficha.
+Total: 127 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -97,6 +97,7 @@ Total: 126 documentos con ficha, 37 excluidos de la ficha.
 | [docs/bitacora_cline/50_analisis_found.md](docs/bitacora_cline/50_analisis_found.md) | Analisis completo y durable de 0xBreadguy/found | Analisis verificable del repo 0xBreadguy/found (MIT, Bun/TS/Svelte/MoonBit), contraste con el veredicto del 26-dic-2026 y patrones portables a Python. |
 | [docs/bitacora_cline/52_analisis_crewai.md](docs/bitacora_cline/52_analisis_crewai.md) | Analisis comparativo de CrewAI frente al Ecosistema | Analisis verificable de CrewAI (MIT, Python) frente al Ecosistema Multiagente: veredicto de no adopcion, patrones portables priorizados, ventajas propias y telemetria. |
 | [docs/bitacora_cline/54_opinion_experto_patrones.md](docs/bitacora_cline/54_opinion_experto_patrones.md) | Opinion experta sobre propuestas de patrones | Validacion de arquitecto-ecosistema sobre las propuestas inspiradas en CrewAI, con veredictos, riesgos y plan de implementacion. |
+| [docs/bitacora_cline/55_hueco_fronteras_escritura_agy.md](docs/bitacora_cline/55_hueco_fronteras_escritura_agy.md) | Cierre del hueco de fronteras de escritura en los despachos | El rol viaja siempre en el entorno del hijo (agy y cline) y el --settings de agy deja de conceder write_file(.) para derivar allow/deny literales del SSOT por rol, con pruebas. |
 
 ### auditoria
 

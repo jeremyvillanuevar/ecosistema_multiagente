@@ -277,7 +277,10 @@ def test_despacho_diario_usa_el_mismo_comando_y_entorno_que_antes(tmp_path, monk
     cmd_esperado, _provider, _model, _prio = construir_comando("programador", "tarea de regresion")
     assert registro[0]["cmd"] == cmd_esperado  # sin --config
     assert "--config" not in registro[0]["cmd"]
-    assert registro[0]["env"] == entorno_hijo(profundidad_actual())  # entorno de siempre
+    # 31-dic-2026: el entorno del hijo ahora publica el rol (`ECOSISTEMA_ROL_ACTUAL`) para que el
+    # hook `PreToolUse` aplique la matriz de fronteras; el resto del entorno no cambia.
+    assert registro[0]["env"] == entorno_hijo(profundidad_actual(), rol="programador")
+    assert registro[0]["env"]["ECOSISTEMA_ROL_ACTUAL"] == "programador"
     assert resultado["proposito"] == PROPOSITO_DIARIO
 
 

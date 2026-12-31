@@ -29,6 +29,13 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 - **Estado:** vigente (aprobada 14-dic-2026).
 - **Decisión:** el árbol de delegación tiene un único salto: profundidad 0 (`arquitecto-ecosistema` o despachador raíz) -> profundidad 1 (agente hoja terminal como `programador`).
 - **Motivo:** evita tormentas de subagentes y mantiene trazabilidad de presupuesto y procedencia.
+- **Estándar aprobado (Jeremy, 31-dic-2026):** se mantiene `MAX_DEPTH=1`. Se documenta como estándar de la industria: profundidad limitada a 1–2 niveles, más topes de pasos/turnos y de presupuesto. Referencias: los subagentes de Claude Code no pueden crear subagentes; el modo jerárquico de CrewAI es manager -> workers con máximo de iteraciones por agente; OpenAI Agents SDK tiene `max_turns`; LangGraph tiene `recursion_limit`.
+- **Topes propuestos por flujo** (valores de propuesta; los hará cumplir `flujo.py`, implementación de Aula): máximo 5 pasos por flujo (igual que el plan del planificador); máximo 8 despachos en total, incluidos los reintentos; máximo 1 intervención de recuperación del planificador; tope de US$0.10 por flujo para motores de pago (la suscripción de agy cuenta US$0, pero cuenta para el tope de despachos); más el tope diario existente.
+- **Semántica de profundidad:** el planificador nunca delega; `flujo.py` es código Python, no un agente, y llama al despachador una vez por paso, así que cada despacho sigue en profundidad 1 desde la raíz (patrón orquestador-trabajador, igual que la industria: líder + trabajadores, y los trabajadores no crean otros).
+- **Profundidad 2:** si en el futuro hiciera falta que un agente cree agentes (profundidad 2), se requiere un ADR nuevo con estos topes.
+- **Planificador:** nombre decidido por Jeremy para el nuevo componente (no «coordinador» ni «jefe»). En pedidos compuestos, el despachador pasa el pedido a un planificador de solo lectura que produce un plan de máximo 5 pasos (quién hace qué); Python valida el plan; `flujo.py` ejecuta cada paso a través del despachador; máximo 1 intervención de recuperación + síntesis final; no se crea todavía un rol nuevo en el SSOT; pruebas de aceptación antes de activarlo; los pedidos simples siguen la vía directa.
+- **Promoción futura:** Jeremy podría decidir más adelante promover el planificador a un «modo jefe» (más autonomía, p. ej. delegar) según cómo funcione. Esa promoción ocurre SOLO por decisión explícita de Jeremy y requiere un ADR nuevo con los topes de este estándar.
+- **Supervisor / modo jefe del planificador (mejora planificada, no activa):** un Supervisor sería un LLM que vuelve a decidir quién actúa después de cada paso. No se adopta ahora porque `flujo.py` ya cubre checkpoints, reintentos, topes y 1 recuperación del planificador, de forma más barata. Se revisará si muchos flujos fallan porque necesitan cambiar de rumbo a mitad del flujo (p. ej. la recuperación del planificador se agota repetidamente), o si Jeremy lo pide explícitamente. Activación solo por decisión explícita de Jeremy y con un ADR nuevo con los topes de este estándar (profundidad, pasos, despachos, presupuesto).
 
 ### [ADR] ADR-003 · Memoria persistente en archivos Markdown versionados en git
 - **Estado:** vigente (17-dic-2026, Modo Nexo Fase 1).
@@ -164,6 +171,7 @@ resumen: Memoria estructurada del proyecto con entradas [ADR], [RECHAZADA] y [CO
 
 ### [CORRECCION] COR-005 · No lanzar dos `cline-cli` en paralelo en el mismo workspace
 - **Corrección:** evitar ejecutar dos instancias de `cline-cli` en paralelo sobre el mismo workspace; un hijo puede morir en silencio sin evento `done` ni `stderr`. Ejecutar los despachos en serie dentro del mismo workspace.
+- **Plan aprobado (Jeremy, 31-dic-2026):** corregir la limitación técnica por fases: (1) cola + heartbeat + cerrar las condiciones de carrera del repo; (2) probar 2 instancias; (3) git worktrees gestionados por Python, máximo 2 trabajadores. Sin locks por archivo. Las escrituras de genealogía siempre en serie. Mientras tanto sigue vigente la ejecución en serie. Implementa: Aula.
 
 ### [CORRECCION] COR-006 · No reformular tareas para esquivar la idempotencia del despacho
 - **Corrección:** no reescribir el enunciado de una tarea para eludir la ventana de idempotencia del despacho, ya que degrada el ruteo semántico y cae a fallback; esperar la ventana de 90 s o usar `--force`.
@@ -211,3 +219,19 @@ Cuando una `[CORRECCION]` cumpla **cualquiera** de estas condiciones:
 debe promoverse en el siguiente encargo a:
 - una regla explícita en `src/skills/<rol>/SKILL.md` o `.cline/rules/`, y
 - un caso de prueba en `src/systems/evals/casos_conducta.json` (o una guarda determinista en `src/core/`).
+
+---
+
+## Plan aprobado de patrones (31-dic-2026)
+
+- **GUARDRAILS-SALIDA** aprobado: 3 pilotos (código, investigación, genealogía); Python verifica hechos; luego documentación, arquitectura/SSOT y costos; los pedidos multi-tarea se descomponen.
+- **CONTEXTO-ENTRE-DESPACHOS** aprobado: prerequisito corregir B9; JSON validado; tope 4 000 caracteres por fuente; bloquear datos de genealogía hacia otros dominios.
+- **MICRO-FLOWS-CHECKPOINT** aprobado: estado en `logs/flujos/`, `bloqueado_sucio` sin borrar, envíos externos al final con claves de idempotencia, reintento 1–2, aviso por Telegram, retomar desde el paso fallido, tope de despachos por flujo, compuertas de aprobación humana, identificador común del flujo.
+- **MEMORIA-POR-ROL** aprobado pero diferido: activar si la memoria leída por despacho supera ~300 líneas, o un rol se equivoca por una regla de otro dominio, o se activa MODO-NEXO-MCP; entradas sin ámbito aparecen en todas las vistas.
+- **Seguridad de fronteras de agy** cerrada el 31-dic-2026.
+
+Orden: seguridad -> 1 -> 2 -> 3 -> planificador -> concurrencia por fases -> memoria.
+
+Responsables: Aula (programación de 1, 2, 3, 5 y 7), Nexo (arquitectura, SSOT y diseño de seguridad).
+
+Detalle en `BACKLOG.md`, sección «Sesión del 31-dic-2026 · plan aprobado de patrones (CrewAI) y seguridad de agy (PER0)».

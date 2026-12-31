@@ -24,6 +24,8 @@ import re
 import shutil
 from pathlib import Path
 
+from src.core import politica_escritura_agy
+
 # Raiz del proyecto (roles_repo.py esta en src/core/)
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -382,11 +384,13 @@ def _permisos_con_protecciones(obj: dict) -> dict:
     return copia
 
 
-def _serializar_settings_agy(settings_json: dict | str | None) -> str | None:
+def _serializar_settings_agy(settings_json: dict | str | None, rol: str | None = None) -> str | None:
     """Valida (fail-closed) y serializa `--settings` para `agy` sin permitir `command(*)`.
 
     Ademas agrega a `permissions.deny` (copia profunda, sin mutar la entrada) las reglas
-    `write_file(<ruta>)` de los `.env*` y los SKILL.md del repo.
+    `write_file(<ruta>)` de los `.env*` y los SKILL.md del repo, y reemplaza cualquier allow de
+    escritura por las rutas literales de la frontera del rol
+    (`politica_escritura_agy.aplicar_frontera_rol`, derivada del SSOT).
     """
     if settings_json is None:
         return None
@@ -414,10 +418,22 @@ def _serializar_settings_agy(settings_json: dict | str | None) -> str | None:
         if isinstance(allow, list):
             for regla in allow:
                 regla_s = str(regla).strip()
-                if regla_s == "command(*)" or "--dangerously-skip-permissions" in regla_s:
+                if regla_s in ("command(*)", "write_file(*)") or (
+                    "--dangerously-skip-permissions" in regla_s
+                ):
                     raise ValueError(f"Regla de permisos prohibida para agy headless: {regla_s}")
     # Copia profunda + deny dinamico de `.env*` y SKILL.md: el original queda intacto.
     protegido = _permisos_con_protecciones(obj)
+    # Frontera de escritura POR ROL (31-dic-2026): sin `write_file(.)`, solo lo suyo.
+    protegido = politica_escritura_agy.aplicar_frontera_rol(protegido, rol, raiz=_ROOT)
+    permisos_finales = protegido.get("permissions") or {}
+    total = len(permisos_finales.get("allow") or []) + len(permisos_finales.get("deny") or [])
+    if total > _LIMITE_REGLAS_DINAMICAS:
+        raise ValueError(
+            f"demasiadas reglas para --settings ({total} > {_LIMITE_REGLAS_DINAMICAS}) en el rol "
+            f"'{rol}': no se puede enviar la politica de escritura completa"
+        )
+    return json.dumps(protegido, ensure_ascii=False, separators=(",", ":"))
     return json.dumps(protegido, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -441,7 +457,7 @@ def construir_comando_agy(
     cmd = [binario, "--model", str(model)]
     if modo_permisos:
         cmd += ["--mode", str(modo_permisos)]
-    settings_str = _serializar_settings_agy(settings_json)
+    settings_str = _serializar_settings_agy(settings_json, rol=agent_id)
     if settings_str:
         cmd += ["--settings", settings_str]
     if timeout and int(timeout) > 0:

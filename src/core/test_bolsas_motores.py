@@ -950,12 +950,20 @@ def test_construir_comando_agy_deny_dinamico_sin_mutar_ni_debilitar(tmp_path, mo
     allow = enviado["permissions"]["allow"]
     deny = enviado["permissions"]["deny"]
 
-    # Se conservan el allow write_file(.) y todos los allow/deny previos.
-    assert "write_file(.)" in allow
+    # 31-dic-2026 (hueco de fronteras): el allow generico `write_file(.)` YA NO se conserva. Se
+    # sustituye por las rutas LITERALES de la frontera del rol (SSOT `escribe_en`) y por el deny de
+    # `no_escribe_en`/`nivel_2_en`; las reglas de COMANDO si se conservan tal cual.
+    assert "write_file(.)" not in allow
+    assert "write_file(.)" not in original["permissions"]["allow"]  # tampoco en la config base
     for regla in original["permissions"]["allow"]:
         assert regla in allow
     for regla in original["permissions"]["deny"]:
         assert regla in deny
+    # `src/**/*.py` -> allow del directorio `src` (con deny del resto de archivos existentes).
+    assert "write_file(src)" in allow
+    assert "write_file(docs/bitacora_cline)" in allow
+    assert "write_file(src/core/config_roles_modelos.json)" in deny
+    assert "write_file(docs/memoria)" in deny
 
     # Descubrimiento dinamico: .env*, SKILL.md y las rutas fijas, siempre relativas.
     esperadas = (

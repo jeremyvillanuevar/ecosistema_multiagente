@@ -943,7 +943,10 @@ def preparar_ejecucion(
     dry_run: bool = False,
 ) -> tuple[list[str], dict[str, str], dict[str, str] | None]:
     """Construye comando y entorno del hijo segun el motor resuelto (`agy` o `cline`)."""
-    base_env = entorno_hijo(profundidad)
+    # El rol viaja SIEMPRE en el entorno del hijo: es lo que permite al hook `PreToolUse`
+    # (`barrera_comandos` -> `fronteras_roles`) aplicar la matriz de escritura del rol. Antes se
+    # omitia aqui y el fallback de `runner.py` nunca aplicaba (hueco medido el 31-dic-2026).
+    base_env = entorno_hijo(profundidad, rol=agent_id)
     if seleccion.get("motor") == "agy":
         cmd = roles_repo.construir_comando_agy(
             agent_id,
