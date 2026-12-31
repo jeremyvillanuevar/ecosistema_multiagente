@@ -1,0 +1,26 @@
+{
+  "barrera-f2-agy": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hooks\\guard_agy.cmd",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "contexto-workspace-agy": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "hooks\\contexto_agy.cmd",
+        "timeout": 20
+      }
+    ]
+  }
+}
+

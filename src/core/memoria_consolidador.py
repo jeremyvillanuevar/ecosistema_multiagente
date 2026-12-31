@@ -15,12 +15,17 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import subprocess
 import sys
 from pathlib import Path
 
-from src.core import bolsas_motores, git_bin, roles_repo
+from src.core import (
+    bolsas_motores,
+    contexto_workspace,
+    cortacircuito,
+    git_bin,
+    roles_repo,
+)
 from src.core.consola import habilitar_utf8
 from src.core.memoria_check import (
     MAX_LINEAS_INDICE,
@@ -36,7 +41,10 @@ _git_avisado = False
 
 
 def encontrar_agy() -> str | None:
-    """Localiza el ejecutable de `agy` (%LOCALAPPDATA%\\agy\\bin\\agy.exe o PATH)."""
+    """Localiza el ejecutable de `agy` con la MISMA resolucion que el despacho.
+
+    Reutiliza `roles_repo` (`AGY_CLI_PATH` del entorno o del `.env`, defecto portable y PATH).
+    """
     return roles_repo.encontrar_agy()
 
 
@@ -176,14 +184,32 @@ def construir_comando_ejecutor(
     agy_bin: str | None = None,
     timeout_s: int = 300,
 ) -> list[str]:
-    """Construye el comando CLI no residente para el ejecutor elegido (`agy` o `cline`)."""
+    """Construye el comando CLI no residente para el ejecutor elegido (`agy` o `cline`).
+
+    La rama `agy` pasa por la MISMA preparacion que un rol despachado: `--settings` con la
+    politica de permisos headless (frontera de escritura del rol + deny de `.env`/SSOT/`shared/db`),
+    el SKILL de `documentador` como system prompt y el pre-chequeo fail-closed de los hooks
+    (`contexto_workspace.verificar_hooks_agy`). Antes lanzaba `agy` con solo `--model`, sin SKILL,
+    sin `--settings` y sin rol: el proceso hijo no tenia barrera F2 ni contexto de workspace.
+    """
     if ejecutor == "agy":
         binario = agy_bin or encontrar_agy()
         if not binario:
             raise FileNotFoundError("agy no esta instalado ni en LOCALAPPDATA ni en PATH")
+        contexto_workspace.verificar_hooks_agy(raiz)
         modelo = bolsas_motores.resolver_modelo_agy_para_rol("documentador")
-        minutos = max(1, math.ceil(max(1, int(timeout_s)) / 60))
-        return [binario, "--model", modelo, "--print-timeout", f"{minutos}m", "-p", prompt]
+        settings = bolsas_motores.cargar_config().get("permisos_headless_agy")
+        return roles_repo.construir_comando_agy(
+            "documentador",
+            prompt,
+            modelo,
+            timeout=timeout_s,
+            modo_permisos="auto",
+            json_output=False,
+            agy_bin=binario,
+            settings_json=settings,
+        )
+
     if ejecutor == "cline":
         cmd, _provider, _model, _prioridad = roles_repo.construir_comando(
             "documentador",
@@ -254,16 +280,21 @@ def consolidar_memoria(
         agy_bin=agy_bin,
         timeout_s=timeout_s,
     )
-    proc = ejecutar(
-        cmd,
-        cwd=str(base),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout_s,
-        check=False,
-    )
+    # El hijo de agy recibe el rol en su entorno (misma pieza que el despacho): es lo que permite
+    # al hook PreToolUse y al SessionStart saber quien trabaja y que frontera aplicar.
+    kwargs_ejecucion: dict[str, object] = {
+        "cwd": str(base),
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout_s,
+        "check": False,
+    }
+    if ejecutor == "agy":
+        kwargs_ejecucion["env"] = cortacircuito.entorno_hijo(rol="documentador")
+    proc = ejecutar(cmd, **kwargs_ejecucion)
+
     check_ok, fallos = verificar_fn(base)
     if not sincronizar_lecciones:
         lecciones_skillopt = {"omitida": True, "motivo": "deshabilitada"}

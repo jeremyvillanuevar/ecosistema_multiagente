@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -220,13 +218,18 @@ def juzgar(
 
 
 def encontrar_agy() -> str | None:
-    """Localiza el ejecutable de `agy` (%LOCALAPPDATA%\\agy\\bin\\agy.exe o PATH)."""
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        candidato = Path(local) / "agy" / "bin" / "agy.exe"
-        if candidato.exists():
-            return str(candidato)
-    return shutil.which("agy")
+    """Localiza el ejecutable de `agy` con la MISMA resolucion que el despacho.
+
+    Orden: `AGY_CLI_PATH` (entorno o `.env` del repo, expandido), `%LOCALAPPDATA%\\agy\\bin\\agy.exe`,
+    PATH. Import local para no acoplar el juez al modulo de roles en tiempo de importacion.
+    """
+    from src.core.roles_repo import (
+        AGY_CLI_PATH_DEFECTO,
+        CLAVE_AGY_CLI_PATH,
+        _resolver_ejecutable_cli,
+    )
+
+    return _resolver_ejecutable_cli(CLAVE_AGY_CLI_PATH, AGY_CLI_PATH_DEFECTO, "agy")
 
 
 def ejecutar_agy(

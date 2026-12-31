@@ -24,6 +24,13 @@
 | Roblox Studio MCP server | Integración / MCP | En Evaluación | Medio | Documentado en el Creator Hub de Roblox y usado en vivo por xQc desde el 08/12/2026: un cliente MCP externo (Claude Code) lee/escribe scripts Luau, crea geometría y ejecuta playtests. Es el caso público más claro de MCP aplicado a un dominio cerrado; validar si su patrón (MCP + herramientas del dominio) se replica en `guardrails_llm`. |
 | FamilySearch Developer Platform (`fs-platform-api`) | Integración / API externa | En Evaluación | Alto | (26/12/2026) API oficial con OAuth 2.0 + PKCE, «User Tree» privado por usuario (`/trees/current`), GEDCOM X nativo y conversores oficiales GEDCOM 5.5↔X; registro **por solicitud** (`/innovate/apply`) y throttling por cabeceras. **No hay SDK oficial en Python** (38 repos: JS/PHP/C#/Java) → adaptador propio. ToU y cuotas numéricas NO verificados: el portal vive en `familysearch.org`, bloqueado por G1. Expediente: `docs/investigacion/API_FAMILYSEARCH_EVALUACION.md` (§8 = patrón de uso recomendado: HATEOAS, árbol privado, `requestInterval` **sin valor por defecto** (hay que fijarlo: si no, el SDK envía todo de inmediato), backoff con tope 10, token en memoria (`saveAccessToken` = `false` por defecto) y *change feed* incremental; publicar el árbol es un acto deliberado, no el default). |
 | Swarms de subagentes (Codex 128 / Claude Code) | Orquestación / FinOps | Alerta | Alto | 13-15/12/2026: el lead de Codex publicó la config para 128 subagentes en "persistent mode" y advirtió "this will destroy your usage"; el medidor de Claude marcó US$8.215,37 en un solo stream. Confirma que el fan-out de subagentes sin tope es un riesgo de coste directo para el despacho por rol. |
+| CrewAI (`crewAIInc/crewAI` v1.15.x) | ORQUESTADOR | Descartado (solo patrones) | Medio | (31/12/2026, MIT, ~62k+ stars) **No se adopta como base ni dependencia**: impedancia entre `BaseLLM`/LiteLLM y nuestros motores CLI de suscripción (≈ US$0), exige Python `<3.14`, arrastra ~32 deps (`lancedb`, `qdrant-client`, `opentelemetry-*`, `pydantic-settings`) y trae telemetría `opt-out` a `telemetry.crewai.com`. **Sí se portan en Python puro**: `output_pydantic` + guardrails secuenciales reintentables, paso explícito de contexto (`Task.context`) y micro-Flows deterministas con checkpoint. Análisis completo: `docs/bitacora_cline/52_analisis_crewai.md`. |
+
+## Fuentes verificadas en la pasada de CrewAI (31/12/2026, hora de Lima)
+- `https://github.com/crewAIInc/crewAI` (`LICENSE` MIT, ~62k+ stars, ~9.7k+ forks, `lib/crewai/pyproject.toml`).
+- Metadatos PyPI de `crewai` (`1.15.54`, `requires-python >=3.10,<3.14`, ~32 dependencias directas y extra `crewai[litellm]`).
+- `https://docs.crewai.com` (Agents, Tasks, `output_pydantic`, `guardrails`/`guardrail_max_retries`, `Process.sequential`/`hierarchical`, Flows `@start`/`@listen`/`@router`/`@persist`, Unified `Memory`/`MemorySlice`/LanceDB, Knowledge Qdrant/ChromaDB, Tools/MCP, `BaseLLM`/Ollama y Telemetry/Tracing opt-out).
+- Sin instalar `crewai` ni leer `.env` ni `shared/db/`.
 
 ## Fuentes verificadas en esta pasada (26/12/2026, hora de Lima)
 - `https://openrouter.ai/api/v1/models` (491 modelos; ids, contexto, modalidad y precios por token).
@@ -54,4 +61,4 @@
 - `https://api.github.com/repos/cline/cline/releases` y tags de `modelcontextprotocol/modelcontextprotocol`.
 
 ---
-*Última actualización proactiva: 26/12/2026 (rol `investigador-ia`)*
+*Última actualización proactiva: 31/12/2026 (rol `investigador-ia`)*

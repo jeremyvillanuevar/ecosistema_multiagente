@@ -1,16 +1,24 @@
 import argparse
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
 
 import requests
 
+from src.core.redaccion import redactar_texto
+
 
 def redactar_linea(linea: str) -> str:
-    """Redacta posibles tokens/keys en una linea."""
-    return re.sub(r"(?i)(token|key|secret|password)[=:\s]+[a-z0-9_-]+", r"\1=***", linea)
+    """Redacta posibles tokens/keys en una linea.
+
+    Delegacion pura en `src.core.redaccion.redactar_texto` (fuente unica de patrones desde B9): esta
+    funcion se conserva como punto de entrada porque es el canal de respuesta de `monitor`,
+    `mcp_despacho`, el buzon de Telegram y las bitacoras. A diferencia de la version anterior, ahora
+    tapa `sk-or-v1-...`, `ghp_...`, `Bearer ...`, `bot<id>:<token>`, valores entrecomillados con
+    espacios y los valores literales de secretos del entorno/`.env`, sin colapsar saltos de linea.
+    """
+    return redactar_texto(linea)
 
 def bionic_logs(ruta_logs: str):
     log_dir = Path(ruta_logs)

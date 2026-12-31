@@ -108,13 +108,57 @@ def test_dry_run_no_lanza_agente_y_valida_memoria(tmp_path):
     assert all(_es_git(cmd) for cmd in comandos)
 
 
+def _preparar_hooks_agy(raiz):
+    """Preparacion minima de agy (hooks + reglas): el pre-chequeo fail-closed debe pasarla."""
+    (raiz / ".clinerules").write_text("# Reglas de prueba\n", encoding="utf-8")
+    reglas = raiz / ".cline" / "rules"
+    reglas.mkdir(parents=True, exist_ok=True)
+    (reglas / "00-memoria.md").write_text("# Memoria\n", encoding="utf-8")
+    (reglas / "flujo_autonomo.md").write_text("# Flujo\n", encoding="utf-8")
+    hooks = raiz / ".agents" / "hooks"
+    hooks.mkdir(parents=True, exist_ok=True)
+    (hooks / "guard_agy.cmd").write_text("@echo off\n", encoding="utf-8")
+    (hooks / "contexto_agy.cmd").write_text("@echo off\n", encoding="utf-8")
+    (raiz / ".agents" / "hooks.json").write_text(
+        json.dumps(
+            {
+                "barrera-f2-agy": {
+                    "PreToolUse": [
+                        {
+                            "matcher": "*",
+                            "hooks": [
+                                {
+                                    "type": "command",
+                                    "command": "hooks\\guard_agy.cmd",
+                                    "timeout": 15,
+                                }
+                            ],
+                        }
+                    ]
+                },
+                "contexto-workspace-agy": {
+                    "SessionStart": [
+                        {"type": "command", "command": "hooks\\contexto_agy.cmd", "timeout": 20}
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return raiz
+
+
 def test_ejecutor_agy_corre_agente_y_luego_memoria_check(tmp_path):
     orden: list[str] = []
+    capturado: dict[str, object] = {}
+    _preparar_hooks_agy(tmp_path)
 
     def fake_run(cmd, **kwargs):
         if _es_git(cmd):
             return _proc(0, "abc S2.44 commit\n")
         orden.append("agente")
+        capturado["cmd"] = cmd
+        capturado["env"] = kwargs.get("env") or {}
         assert cmd[0] == "agy-falso.exe"
         assert "-p" in cmd
         return _proc(0, "Memoria actualizada.")
@@ -137,6 +181,23 @@ def test_ejecutor_agy_corre_agente_y_luego_memoria_check(tmp_path):
     assert res["rc_agente"] == 0
     assert res["check_ok"] is True
     assert orden == ["check", "agente", "check"]
+    cmd = capturado["cmd"]
+    # Misma preparacion que un rol despachado: --settings, --mode y el rol en el entorno del hijo.
+    assert "--settings" in cmd and "--mode" in cmd
+    settings = json.loads(cmd[cmd.index("--settings") + 1])
+    assert "write_file(.env)" in settings["permissions"]["deny"]
+    assert capturado["env"]["ECOSISTEMA_ROL_ACTUAL"] == "documentador"
+    prompt = cmd[cmd.index("-p") + 1]
+    assert "## TAREA" in prompt and "CORTACIRCUITO DE DELEGACION" in prompt
+
+
+def test_ejecutor_agy_no_se_lanza_sin_la_preparacion_de_hooks(tmp_path):
+    """Fail-closed: sin hooks ni reglas no se lanza agy (correria sin barrera F2 ni contexto)."""
+    with pytest.raises(mc.contexto_workspace.HooksAgyError):
+        mc.construir_comando_ejecutor(
+            "agy", "prompt", raiz=tmp_path, agy_bin="agy-falso.exe"
+        )
+
 
 
 def test_ejecutor_cline_usa_construir_comando_sin_tocar_depth(tmp_path, monkeypatch):
@@ -172,6 +233,8 @@ def test_ejecutor_cline_usa_construir_comando_sin_tocar_depth(tmp_path, monkeypa
 
 def test_falla_si_memoria_check_falla_tras_consolidar(tmp_path):
     estados = iter([(True, []), (False, ["docs/memoria/INDICE.md supera el tope"])])
+    _preparar_hooks_agy(tmp_path)
+
 
     def fake_run(cmd, **kwargs):
         if _es_git(cmd):
@@ -252,6 +315,8 @@ def test_consolidar_memoria_dry_run_reporta_lecciones_sin_escribir(tmp_path):
 
 def test_consolidar_memoria_sincroniza_pendientes_e_idempotente(tmp_path):
     registro, skill_md = _preparar_repo_memoria_falso(tmp_path)
+    _preparar_hooks_agy(tmp_path)
+
 
     def fake_run(cmd, **kwargs):
         if _es_git(cmd):
@@ -290,6 +355,7 @@ def test_consolidar_memoria_sincroniza_pendientes_e_idempotente(tmp_path):
 
 def test_consolidar_memoria_no_escribe_lecciones_si_memoria_check_falla(tmp_path):
     registro, _skill_md = _preparar_repo_memoria_falso(tmp_path)
+    _preparar_hooks_agy(tmp_path)
     estados = iter([(True, []), (False, ["fallo memoria_check"])])
 
     def fake_run(cmd, **kwargs):

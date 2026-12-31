@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 123 documentos con ficha, 37 excluidos de la ficha.
+Total: 128 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -95,6 +95,10 @@ Total: 123 documentos con ficha, 37 excluidos de la ficha.
 | [docs/bitacora_cline/45_eventos_arbol_candado_api.md](docs/bitacora_cline/45_eventos_arbol_candado_api.md) | Eventos del arbol, candado por endpoint y API | Confirma con evidencia que el conversor legado esta roto y sin llamadores, propone el contrato de eventos con privacidad y disena el candado fail-closed por endpoint con topes duros. Nada de red. |
 | [docs/bitacora_cline/46_skillopt_gobierno_ramas.md](docs/bitacora_cline/46_skillopt_gobierno_ramas.md) | Gobierno de SKILL.md (SkillOpt) y politica de ramas | SkillOpt se salta con ediciones manuales; se anade sello de procedencia y compuerta en CI, y se decide una rama por sesion con main como principal. |
 | [docs/bitacora_cline/50_analisis_found.md](docs/bitacora_cline/50_analisis_found.md) | Analisis completo y durable de 0xBreadguy/found | Analisis verificable del repo 0xBreadguy/found (MIT, Bun/TS/Svelte/MoonBit), contraste con el veredicto del 26-dic-2026 y patrones portables a Python. |
+| [docs/bitacora_cline/52_analisis_crewai.md](docs/bitacora_cline/52_analisis_crewai.md) | Analisis comparativo de CrewAI frente al Ecosistema | Analisis verificable de CrewAI (MIT, Python) frente al Ecosistema Multiagente: veredicto de no adopcion, patrones portables priorizados, ventajas propias y telemetria. |
+| [docs/bitacora_cline/54_opinion_experto_patrones.md](docs/bitacora_cline/54_opinion_experto_patrones.md) | Opinion experta sobre propuestas de patrones | Validacion de arquitecto-ecosistema sobre las propuestas inspiradas en CrewAI, con veredictos, riesgos y plan de implementacion. |
+| [docs/bitacora_cline/55_hueco_fronteras_escritura_agy.md](docs/bitacora_cline/55_hueco_fronteras_escritura_agy.md) | Cierre del hueco de fronteras de escritura en los despachos | El rol viaja siempre en el entorno del hijo (agy y cline) y el --settings de agy deja de conceder write_file(.) para derivar allow/deny literales del SSOT por rol, con pruebas. |
+| [docs/bitacora_cline/56_hooks_agy_barrera.md](docs/bitacora_cline/56_hooks_agy_barrera.md) | agy pasa por la barrera F2 mediante sus hooks nativos | agy pasa por la barrera F2 via .agents/hooks.json (PreToolUse) y recibe el contexto de workspace via SessionStart; default-deny por rol, ruff check permitido y pre-chequeo fail-closed. |
 
 ### auditoria
 
@@ -108,6 +112,7 @@ Total: 123 documentos con ficha, 37 excluidos de la ficha.
 | Documento | Tema | Resumen |
 | :--- | :--- | :--- |
 | [docs/bitacora_cline/51_a4_guard_nivel2_propuesta.md](docs/bitacora_cline/51_a4_guard_nivel2_propuesta.md) | Propuesta guard Nivel 2 para conteos en genealogia | Propuesta de diff para distinguir bloque Nivel 1 y prosa Nivel 2 en AGENTS.md y decisiones.md del workspace de genealogia sin tocar el SSOT en A4. |
+| [docs/bitacora_cline/53_propuesta_patrones_validacion.md](docs/bitacora_cline/53_propuesta_patrones_validacion.md) | Propuesta de patrones (CrewAI) para validacion experta | Propuesta de siete mejoras (salida estructurada, contexto entre despachos, micro-flujos, memoria por rol, concurrencia, ADR-002 y agente jefe) enviada a validacion experta. |
 | [docs/memoria/adr-010_propuesto_habilitacion_api_familysearch.md](docs/memoria/adr-010_propuesto_habilitacion_api_familysearch.md) | Borrador de ADR-010: API FamilySearch acotada | Borrador (estado propuesto) del ADR que habilitaria la API oficial de FamilySearch solo para el User Tree privado, con C1-C10 mapeadas, 13 artefactos y 8 pasos. No es decision tomada. |
 | [docs/propuesta_canal_whatsapp.md](docs/propuesta_canal_whatsapp.md) | Plan de publicacion en un Canal de WhatsApp propio | Solo plan, sin codigo: post de texto y/o imagen a un Canal de WhatsApp; veredicto Canal-vs-API, decisiones Cloud API, tareas por fases, riesgos Meta y criterios de aceptacion. |
 | [docs/propuesta_f3_modelos_por_rol.md](docs/propuesta_f3_modelos_por_rol.md) | Propuesta F3 modelos por rol según evals | Comparación F3 de 9 casos de tarea con el preset actual, deepseek-v4.1-flash y claude-haiku-5.5; recomendación de mantener el preset en los 5 roles evaluados. Pendiente de decisión de Jeremy. |

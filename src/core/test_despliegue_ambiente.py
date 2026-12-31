@@ -43,9 +43,10 @@ def _config_coherente(tmp_path: Path, capsys) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def registro_falso(monkeypatch):
+def registro_falso(monkeypatch, tmp_path):
     """Ninguna prueba lee ni escribe el registro real (`HKCU\\Environment`) ni el PATH del shell.
 
+    Tambien aisla `ruta_dotenv()` en `tmp_path`: ninguna prueba toca el `.env` real del repo.
     Estado en memoria: `path` es el PATH del usuario y `escrituras` cuenta las escrituras.
     Por defecto `agy` NO se localiza, asi que `--aplicar` no toca nada.
     """
@@ -56,6 +57,7 @@ def registro_falso(monkeypatch):
         estado["path"] = valor
         return True
 
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: tmp_path / ".env")
     monkeypatch.setattr(despliegue_ambiente, "_leer_path_usuario", lambda: estado["path"])
     monkeypatch.setattr(despliegue_ambiente, "_escribir_path_usuario", _escribir)
     monkeypatch.setattr(despliegue_ambiente, "localizar_agy", lambda: None)
@@ -413,7 +415,10 @@ def test_aplicar_copia_env_desde_archivo(tmp_path, capsys, python_falso, monkeyp
     salida = capsys.readouterr().out
     assert rc == 0, salida
     assert destino.is_file()
-    assert destino.read_text(encoding="utf-8") == origen.read_text(encoding="utf-8")
+    contenido = destino.read_text(encoding="utf-8")
+    assert contenido.startswith(origen.read_text(encoding="utf-8"))
+    assert "CLINE_CLI_PATH=" in contenido
+    assert "AGY_CLI_PATH=" in contenido
     assert "env_copia" in salida
     assert "copiado" in salida
     assert "valor-ficticio-no-imprimir" not in salida
@@ -436,7 +441,10 @@ def test_aplicar_copia_env_desde_directorio(tmp_path, capsys, python_falso, monk
     salida = capsys.readouterr().out
     assert rc == 0, salida
     assert destino.is_file()
-    assert destino.read_text(encoding="utf-8") == "DUMMY_KEY=2\n"
+    contenido = destino.read_text(encoding="utf-8")
+    assert contenido.startswith("DUMMY_KEY=2\n")
+    assert "CLINE_CLI_PATH=" in contenido
+    assert "AGY_CLI_PATH=" in contenido
     assert "copiado" in salida
     assert "DUMMY_KEY=2" not in salida
 
@@ -484,7 +492,13 @@ def test_aplicar_sin_claves_faltantes_no_reescribe_env(tmp_path, capsys, python_
 
     destino = tmp_path / "repo" / ".env"
     destino.parent.mkdir(parents=True)
-    destino.write_text("DUMMY_EXISTENTE=original\nDUMMY_VACIA=\n", encoding="utf-8")
+    contenido_inicial = (
+        "DUMMY_EXISTENTE=original\n"
+        "DUMMY_VACIA=\n"
+        "CLINE_CLI_PATH=%LOCALAPPDATA%\\Cline\\cline-cli.exe\n"
+        "AGY_CLI_PATH=%LOCALAPPDATA%\\agy\\bin\\agy.exe\n"
+    )
+    destino.write_text(contenido_inicial, encoding="utf-8")
     os.utime(destino, (1700000000, 1700000000))
     mtime_antes = destino.stat().st_mtime_ns
     origen = tmp_path / "origen.env"
@@ -499,7 +513,7 @@ def test_aplicar_sin_claves_faltantes_no_reescribe_env(tmp_path, capsys, python_
     salida = capsys.readouterr().out
     assert rc == 0, salida
     assert destino.stat().st_mtime_ns == mtime_antes
-    assert destino.read_text(encoding="utf-8") == "DUMMY_EXISTENTE=original\nDUMMY_VACIA=\n"
+    assert destino.read_text(encoding="utf-8") == contenido_inicial
     assert ".env ya existe" in salida
     assert "sin claves faltantes" in salida
     assert "original" not in salida
@@ -551,7 +565,10 @@ def test_aplicar_forzar_env_sobrescribe_destino(tmp_path, capsys, python_falso, 
     )
     salida = capsys.readouterr().out
     assert rc == 0, salida
-    assert destino.read_text(encoding="utf-8") == "DUMMY_KEY=reemplazo\n"
+    contenido = destino.read_text(encoding="utf-8")
+    assert contenido.startswith("DUMMY_KEY=reemplazo\n")
+    assert "CLINE_CLI_PATH=" in contenido
+    assert "AGY_CLI_PATH=" in contenido
     assert "sobrescrito" in salida
     assert "original" not in salida
     assert "reemplazo" not in salida
@@ -601,10 +618,81 @@ def test_env_origen_respaldo_variable_entorno(tmp_path, capsys, python_falso, mo
     rc_aplicar = despliegue_ambiente._main(["--aplicar", "--ruta-config", str(config)])
     salida_aplicar = capsys.readouterr().out
     assert rc_aplicar == 0, salida_aplicar
-    assert destino.read_text(encoding="utf-8") == "DUMMY_KEY=desde-env\n"
+    contenido = destino.read_text(encoding="utf-8")
+    assert contenido.startswith("DUMMY_KEY=desde-env\n")
+    assert "CLINE_CLI_PATH=" in contenido
+    assert "AGY_CLI_PATH=" in contenido
     assert "copiado" in salida_aplicar
     assert "desde-env" not in salida_aplicar
     assert str(carpeta_origen) not in salida_aplicar
+
+
+# --- Rutas portables de las CLI en .env (agrega solo las claves faltantes) ---
+
+
+def test_aplicar_agrega_rutas_cli_faltantes_sin_sobrescribir_ni_imprimir(
+    tmp_path, capsys, python_falso, monkeypatch
+):
+    destino = tmp_path / "repo" / ".env"
+    destino.parent.mkdir(parents=True)
+    contenido_inicial = (
+        "CLINE_CLI_PATH=C:\\OtraPC\\cline-cli.exe\nOPENROUTER_API_KEY=llave_ficticia_777\n"
+    )
+    destino.write_text(contenido_inicial, encoding="utf-8")
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
+
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(["--aplicar", "--ruta-config", str(config)])
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    contenido = destino.read_text(encoding="utf-8")
+    assert contenido.startswith(contenido_inicial)  # no sobrescribe lo existente
+    assert contenido.count("CLINE_CLI_PATH=") == 1
+    assert "CLINE_CLI_PATH=C:\\OtraPC\\cline-cli.exe" in contenido
+    assert "AGY_CLI_PATH=%LOCALAPPDATA%\\agy\\bin\\agy.exe" in contenido
+    assert "env_rutas_cli" in salida
+    assert "AGY_CLI_PATH" in salida
+    assert "C:\\OtraPC" not in salida
+    assert "llave_ficticia_777" not in salida
+
+    # Idempotente: la segunda pasada no reescribe el archivo.
+    mtime = destino.stat().st_mtime_ns
+    segundo = despliegue_ambiente.aplicar_rutas_cli_env(ruta_env=destino)
+    assert segundo["ok"] is True
+    assert "omitido" in segundo["detalle"]
+    assert destino.stat().st_mtime_ns == mtime
+    assert destino.read_text(encoding="utf-8") == contenido
+
+
+def test_aplicar_rutas_cli_no_crea_env_desde_cero(tmp_path):
+    destino = tmp_path / "sin_env" / ".env"
+    paso = despliegue_ambiente.aplicar_rutas_cli_env(ruta_env=destino)
+    assert paso["paso"] == "env_rutas_cli"
+    assert paso["ok"] is False
+    assert paso["informativo"] is True
+    assert "no se crea" in paso["detalle"]
+    assert not destino.exists()
+
+
+def test_check_rutas_cli_informa_faltantes_sin_escribir(
+    tmp_path, capsys, python_falso, monkeypatch
+):
+    destino = tmp_path / "repo" / ".env"
+    destino.parent.mkdir(parents=True)
+    contenido_inicial = "OPENROUTER_API_KEY=llave_ficticia_888\n"
+    destino.write_text(contenido_inicial, encoding="utf-8")
+    monkeypatch.setattr(despliegue_ambiente, "ruta_dotenv", lambda: destino)
+    monkeypatch.delenv("ECOSISTEMA_ENV_ORIGEN", raising=False)
+
+    config = _config_coherente(tmp_path, capsys)
+    rc = despliegue_ambiente._main(["--check", "--ruta-config", str(config)])
+    salida = capsys.readouterr().out
+    assert rc == 0, salida
+    assert "env_rutas_cli" in salida
+    assert "CLINE_CLI_PATH" in salida and "AGY_CLI_PATH" in salida
+    assert "llave_ficticia_888" not in salida
+    assert destino.read_text(encoding="utf-8") == contenido_inicial  # --check no escribe
 
 
 # --- autoApprove (4 tools), archivos_cline y preservacion de rutas locales ---

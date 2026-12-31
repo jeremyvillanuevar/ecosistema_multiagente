@@ -344,6 +344,101 @@ def aplicar_env_origen(
     return _paso("env_copia", True, "copiado: .env creado desde el origen")
 
 
+def _claves_rutas_cli() -> tuple[tuple[str, str], ...]:
+    """Pares `(clave, valor portable por defecto)` de las rutas de las CLI (mismos del despacho)."""
+    from src.core.roles_repo import (
+        AGY_CLI_PATH_DEFECTO,
+        CLAVE_AGY_CLI_PATH,
+        CLAVE_CLINE_CLI_PATH,
+        CLINE_CLI_PATH_DEFECTO,
+    )
+
+    return (
+        (CLAVE_CLINE_CLI_PATH, CLINE_CLI_PATH_DEFECTO),
+        (CLAVE_AGY_CLI_PATH, AGY_CLI_PATH_DEFECTO),
+    )
+
+
+def aplicar_rutas_cli_env(*, ruta_env: Path | None = None) -> dict[str, Any]:
+    """Agrega `CLINE_CLI_PATH`/`AGY_CLI_PATH` al `.env` local SOLO si faltan (idempotente).
+
+    Nunca crea el `.env` desde cero, nunca sobrescribe valores existentes y nunca imprime valores:
+    solo reporta los NOMBRES de las claves agregadas.
+    """
+    ruta = Path(ruta_env) if ruta_env is not None else ruta_dotenv()
+    if not ruta.is_file():
+        return _paso(
+            "env_rutas_cli",
+            False,
+            f"omitido: falta {ruta.name} (no se crea desde cero; copia .env.example)",
+            informativo=True,
+        )
+    try:
+        contenido = ruta.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return _paso(
+            "env_rutas_cli",
+            False,
+            f"error al leer {ruta.name} para las rutas de CLI ({type(exc).__name__})",
+            informativo=True,
+        )
+    definidas = {clave for clave, _valor, _linea in _extraer_lineas_env(contenido)}
+    faltantes = [(clave, valor) for clave, valor in _claves_rutas_cli() if clave not in definidas]
+    if not faltantes:
+        return _paso("env_rutas_cli", True, f"omitido: {ruta.name} ya define las rutas de las CLI")
+    salto = "\r\n" if "\r\n" in contenido else "\n"
+    prefijo = "" if not contenido or contenido.endswith(("\r\n", "\n")) else salto
+    bloque = salto.join(f"{clave}={valor}" for clave, valor in faltantes) + salto
+    try:
+        with ruta.open("a", encoding="utf-8", newline="") as fh:
+            fh.write(f"{prefijo}{bloque}")
+    except OSError as exc:
+        return _paso(
+            "env_rutas_cli",
+            False,
+            f"error al actualizar {ruta.name} con las rutas de CLI ({type(exc).__name__})",
+            informativo=True,
+        )
+    nombres = ", ".join(clave for clave, _valor in faltantes)
+    return _paso(
+        "env_rutas_cli",
+        True,
+        f"{ruta.name}: se agregaron {len(faltantes)} clave(s) faltante(s): {nombres}",
+    )
+
+
+def _verificar_rutas_cli(*, ruta_env: Path | None = None) -> dict[str, Any]:
+    """Paso informativo (solo lectura): informa si faltan las claves de rutas de CLI en `.env`."""
+    ruta = Path(ruta_env) if ruta_env is not None else ruta_dotenv()
+    if not ruta.is_file():
+        return _paso(
+            "env_rutas_cli",
+            False,
+            f"omitido: falta {ruta.name} (no se inspeccionan valores)",
+            informativo=True,
+        )
+    try:
+        contenido = ruta.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return _paso(
+            "env_rutas_cli",
+            False,
+            f"error al leer {ruta.name} ({type(exc).__name__})",
+            informativo=True,
+        )
+    definidas = {clave for clave, _valor, _linea in _extraer_lineas_env(contenido)}
+    faltantes = [clave for clave, _valor in _claves_rutas_cli() if clave not in definidas]
+    if faltantes:
+        return _paso(
+            "env_rutas_cli",
+            False,
+            f"{ruta.name}: faltan claves de rutas de CLI: {', '.join(faltantes)} "
+            "(las agrega --aplicar; no se escribe en modo --check)",
+            informativo=True,
+        )
+    return _paso("env_rutas_cli", True, f"{ruta.name}: rutas de CLI definidas (valores no inspeccionados)")
+
+
 def _leer_claves_rutas_dotenv(ruta_env: Path) -> dict[str, str]:
     """Extrae SOLO `CLAVES_RUTAS_EXTERNAS` de `.env` con stdlib (nunca toca secretos)."""
     encontradas: dict[str, str] = {}
@@ -1083,8 +1178,18 @@ def _verificar_archivos_cline(*, raiz: Path | None = None) -> dict[str, Any]:
 
 
 def ruta_agy_esperada() -> Path:
-    """Ruta de instalacion de `agy` en el perfil del usuario."""
-    return Path.home().joinpath(*RUTA_AGY_PERFIL)
+    """Ruta de instalacion de `agy`: `AGY_CLI_PATH` (entorno o `.env`) o el defecto portable.
+
+    Se expande con `os.path.expandvars`; el defecto es el mismo del despacho
+    (`%LOCALAPPDATA%\\agy\\bin\\agy.exe`). Si no existe, los llamadores caen al PATH.
+    """
+    from src.core.roles_repo import (
+        AGY_CLI_PATH_DEFECTO,
+        CLAVE_AGY_CLI_PATH,
+        valor_ruta_cli,
+    )
+
+    return Path(valor_ruta_cli(CLAVE_AGY_CLI_PATH, AGY_CLI_PATH_DEFECTO))
 
 
 def localizar_agy() -> str | None:
@@ -1421,6 +1526,7 @@ def verificar(
         _verificar_agy_exe(),
         _verificar_agy_en_path(),
         _verificar_dotenv(ruta_env=ruta_env),
+        _verificar_rutas_cli(ruta_env=ruta_env),
         _verificar_rutas_externas(ruta_env=ruta_env, entorno=entorno),
         _verificar_telegram_env(ruta_env=ruta_env, entorno=entorno),
         _verificar_tarea_buzon(),
@@ -1469,6 +1575,8 @@ def aplicar(
     origen = _resolver_origen_env(env_origen, entorno=entorno)
     if origen is not None:
         pasos.append(aplicar_env_origen(origen, destino=ruta_env, forzar=forzar_env))
+    # Idempotente y con o sin origen: agrega las rutas de CLI solo si faltan (nunca crea el .env).
+    pasos.append(aplicar_rutas_cli_env(ruta_env=ruta_env))
     if not ruta_python_venv().is_file():
         pasos.append(_paso("instalar_mcp", False, "omitido (fail-closed): falta el interprete del .venv"))
     else:
