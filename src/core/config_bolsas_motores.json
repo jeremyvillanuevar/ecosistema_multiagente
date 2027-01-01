@@ -32,6 +32,47 @@
     "agy-claude",
     "openrouter"
   ],
+  "_comentario_cascada_por_tier": "Cascada aprobada por Jeremy (31-dic-2026, migracion agy por defecto). Todos los modelos Gemini comparten grupo_cuota='Gemini Models' (sin rotar entre modelos Gemini ante agotamiento real de cuota). Claude SOLO existe en tier 'high'. Una denegacion de seguridad nunca cae a Cline/OpenRouter.",
+  "cascada_por_tier": {
+    "low": [
+      {
+        "bolsa": "agy-gemini",
+        "modelo": "gemini-4-neon-low"
+      },
+      {
+        "bolsa": "agy-gemini",
+        "modelo": "gemini-4-neon-medium"
+      },
+      {
+        "bolsa": "openrouter",
+        "modelo": null
+      }
+    ],
+    "mid": [
+      {
+        "bolsa": "agy-gemini",
+        "modelo": "gemini-4-neon-medium"
+      },
+      {
+        "bolsa": "agy-gemini",
+        "modelo": "gemini-4-neon-high"
+      },
+      {
+        "bolsa": "agy-gemini",
+        "modelo": "gemini-4-neon-xhigh"
+      }
+    ],
+    "high": [
+      {
+        "bolsa": "agy-gemini",
+        "modelo": "gemini-4-neon-xhigh"
+      },
+      {
+        "bolsa": "agy-claude",
+        "modelo": "claude-opus-5-5-medium"
+      }
+    ]
+  },
   "_comentario_pasos_cascada": "Cada bolsa va seguida de 'validacion_anterior' (bolsas_motores.validar_resultado_bolsa): rc==0, sin error de motor/permisos/auth/cuota y salida sustantiva. Si valida se detiene la cascada; si no, se registra el motivo y se cae al siguiente nivel. 'orden_cascada' sigue siendo el orden efectivo.",
   "pasos_cascada": [
     "agy-gemini",
@@ -55,9 +96,13 @@
         "gemini-5h"
       ],
       "piso_reserva_fraccion": 0.10,
-      "modelo_default": "gemini-helium-low",
+      "modelo_default": "gemini-4-neon-medium",
       "modelos_por_rol": {
-        "arquitecto-ecosistema": "gemini-helium-medium"
+        "arquitecto-ecosistema": "gemini-4-neon-xhigh",
+        "despachador": "gemini-4-neon-xhigh",
+        "documentador": "gemini-4-neon-low",
+        "control-costos": "gemini-4-neon-low",
+        "consulta-genealogia": "gemini-4-neon-low"
       },
       "modelos_permitidos": [
         "gemini-helium-low",

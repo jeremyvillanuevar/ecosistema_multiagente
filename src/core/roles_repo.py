@@ -220,6 +220,9 @@ def _con_nombre_operativo(resultado, agent_id):
     return resultado
 
 
+TIERS_VALIDOS = ("low", "mid", "high")
+
+
 class RolDesconocidoError(ValueError):
     """El id del rol no esta en config_roles_modelos.json (fail-closed, sin fallback)."""
 
@@ -238,6 +241,26 @@ def resolver_modelo_rol(agent_id):
             f"(registrados: {sorted(config.get('roles', {}))})"
         )
     return rol["provider"], rol["model"], rol.get("prioridad", "mid")
+
+
+def resolver_tier_rol(agent_id: str) -> str:
+    """Devuelve el tier FinOps ('low'|'mid'|'high') del rol en el SSOT (fail-closed)."""
+    rol_id = normalizar_rol(agent_id)
+    config = cargar_config_roles()
+    rol = config.get("roles", {}).get(rol_id)
+    if rol is None:
+        raise RolDesconocidoError(
+            f"Rol '{agent_id}' no registrado en config_roles_modelos.json "
+            f"(registrados: {sorted(config.get('roles', {}))})"
+        )
+    if "tier" not in rol or rol["tier"] is None:
+        return "high" if rol.get("prioridad") == "max" else "mid"
+    tier = str(rol["tier"]).strip().lower()
+    if tier not in TIERS_VALIDOS:
+        raise ValueError(
+            f"Tier invalido '{rol['tier']}' para rol '{rol_id}' (validos: {', '.join(TIERS_VALIDOS)})"
+        )
+    return tier
 
 
 def cargar_system_prompt(agent_id):
@@ -434,7 +457,6 @@ def _serializar_settings_agy(settings_json: dict | str | None, rol: str | None =
             f"demasiadas reglas para --settings ({total} > {_LIMITE_REGLAS_DINAMICAS}) en el rol "
             f"'{rol}': no se puede enviar la politica de escritura completa"
         )
-    return json.dumps(protegido, ensure_ascii=False, separators=(",", ":"))
     return json.dumps(protegido, ensure_ascii=False, separators=(",", ":"))
 
 

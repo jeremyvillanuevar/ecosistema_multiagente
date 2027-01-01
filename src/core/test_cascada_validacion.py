@@ -70,6 +70,21 @@ def test_config_bolsas_tiene_pasos_cascada_exactos_y_compatibilidad():
     assert cfg["pasos_cascada"] == _cfg_pasos_6()
     assert cfg["validar_cada_paso"] is True
     assert bolsas_motores.secuencia_cascada_validada(cfg) == _cfg_pasos_6()
+    assert set(cfg["cascada_por_tier"]) == {"low", "mid", "high"}
+    assert cfg["cascada_por_tier"]["low"] == [
+        {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-low"},
+        {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-medium"},
+        {"bolsa": "openrouter", "modelo": None},
+    ]
+    assert cfg["cascada_por_tier"]["mid"] == [
+        {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-medium"},
+        {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-high"},
+        {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-xhigh"},
+    ]
+    assert cfg["cascada_por_tier"]["high"] == [
+        {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-xhigh"},
+        {"bolsa": "agy-claude", "modelo": "claude-opus-5-5-medium"},
+    ]
 
 
 def test_secuencia_cascada_validada_deriva_y_normaliza():
@@ -134,6 +149,16 @@ def test_validar_resultado_bolsa_casos_positivos_y_negativos():
         assert bad_err["ok"] is False
         assert bad_err["checks"]["sin_error_motor"] is False
 
+    # denegaciones de seguridad en stderr (Permission denied, guard_agy, Nivel 2)
+    for msg in (
+        "Permission denied for command(rm). Matches user-configured deny rule.",
+        "Barrera F2 agy (nivel_2): Nivel 2 (src/core/config_roles_modelos.json) exige aprobacion",
+        "tool call denied by pre-tool hook: Barrera F2 agy (frontera_roles)",
+    ):
+        bad_seg = bolsas_motores.validar_resultado_bolsa("agy-gemini", 0, _stdout_agy("Respuesta"), msg)
+        assert bad_seg["ok"] is False
+        assert bad_seg["checks"]["sin_error_motor"] is False
+
     # salida vacia o stub de error
     for out in (_stdout_agy(""), _stdout_agy("   "), _stdout_agy("null"), _stdout_agy("Error: fallo")):
         bad_out = bolsas_motores.validar_resultado_bolsa("openrouter", 0, out, "")
@@ -144,7 +169,7 @@ def test_validar_resultado_bolsa_casos_positivos_y_negativos():
 def test_cascada_gemini_pasa_validacion_detiene_inmediatamente():
     estado = bolsas_motores.iniciar_estado_fallback(None, None)
     estado["bolsas_intentadas"].add("agy-gemini")
-    sel_g = _seleccion("agy-gemini", "agy", ["agy-claude", "openrouter"], "gemini-helium-low")
+    sel_g = _seleccion("agy-gemini", "agy", ["agy-claude", "openrouter"], "gemini-4-neon-xhigh")
     res_g = {"returncode": 0, "completado": True, "stdout": _stdout_agy("Listo desde Gemini."), "stderr": ""}
 
     final = bolsas_motores.avanzar_o_cerrar_fallback(sel_g, res_g, estado)
@@ -164,10 +189,11 @@ def test_cascada_gemini_falla_cae_a_claude_y_detiene(monkeypatch):
     def _correr_mock(bolsa_id: str) -> dict:
         invocaciones.append(bolsa_id)
         if bolsa_id == "agy-gemini":
+            # Fallo de validacion (salida vacia, NO denegacion de seguridad)
             return {
                 "returncode": 0,
                 "completado": False,
-                "stdout": _stdout_agy("", denied_actions=[{"action": "command"}]),
+                "stdout": _stdout_agy(""),
                 "stderr": "",
             }
         return {
@@ -178,8 +204,8 @@ def test_cascada_gemini_falla_cae_a_claude_y_detiene(monkeypatch):
         }
 
     selecciones = {
-        "agy-gemini": _seleccion("agy-gemini", "agy", ["agy-claude", "openrouter"], "gemini-helium-low"),
-        "agy-claude": _seleccion("agy-claude", "agy", ["openrouter"], "claude-sonnet-5-5-low"),
+        "agy-gemini": _seleccion("agy-gemini", "agy", ["agy-claude"], "gemini-4-neon-xhigh"),
+        "agy-claude": _seleccion("agy-claude", "agy", [], "claude-opus-5-5-medium"),
     }
     estado = bolsas_motores.iniciar_estado_fallback(None, None)
     actual = "agy-gemini"
@@ -197,7 +223,7 @@ def test_cascada_gemini_falla_cae_a_claude_y_detiene(monkeypatch):
     traza = final["traza_validacion_cascada"]
     assert [t["bolsa"] for t in traza] == ["agy-gemini", "agy-claude"]
     assert [t["ok"] for t in traza] == [False, True]
-    assert "denied_actions" in traza[0]["motivo"]
+    assert "salida_vacia" in traza[0]["motivo"]
 
 
 def test_cascada_gemini_y_claude_fallan_cae_a_openrouter_y_valida(monkeypatch):
@@ -242,22 +268,24 @@ def test_cascada_los_tres_niveles_fallan_retorna_error_estructurado(monkeypatch)
     estado = bolsas_motores.iniciar_estado_fallback(None, None)
     pasos = [
         (
-            _seleccion("agy-gemini", "agy", ["agy-claude", "openrouter"]),
-            {"returncode": 0, "completado": False, "stdout": _stdout_agy("", denied_actions=["run_command"]), "stderr": ""},
+            _seleccion("agy-gemini", "agy", ["agy-claude", "openrouter"], "gemini-4-neon-low"),
+            {"returncode": 0, "completado": False, "stdout": _stdout_agy("Error: stub"), "stderr": ""},
         ),
         (
-            _seleccion("agy-claude", "agy", ["openrouter"]),
+            _seleccion("agy-claude", "agy", ["openrouter"], "claude-opus-5-5-medium"),
             {"returncode": 0, "completado": True, "stdout": _stdout_agy("   "), "stderr": ""},
         ),
         (
-            _seleccion("openrouter", "cline", []),
+            _seleccion("openrouter", "cline", [], "@preset/ejecutor-cohere-fp8"),
             {"returncode": 0, "completado": True, "stdout": _stdout_cline_rr(""), "stderr": "429 rate limit"},
         ),
     ]
     final = None
-    for sel, res in pasos:
+    for idx, (sel, res) in enumerate(pasos):
         estado["bolsas_intentadas"].add(sel["bolsa_id"])
         final = bolsas_motores.avanzar_o_cerrar_fallback(sel, res, estado)
+        if idx < 2:
+            assert final is None
 
     assert final is not None
     assert final["completado"] is False
@@ -267,37 +295,47 @@ def test_cascada_los_tres_niveles_fallan_retorna_error_estructurado(monkeypatch)
     assert err["niveles_intentados"] == ["agy-gemini", "agy-claude", "openrouter"]
     assert len(err["fallos"]) == 3
     assert [f["bolsa"] for f in err["fallos"]] == ["agy-gemini", "agy-claude", "openrouter"]
-    assert "denied_actions" in err["fallos"][0]["motivo"]
+    assert "salida_stub_de_error" in err["fallos"][0]["motivo"]
     assert "salida_vacia" in err["fallos"][1]["motivo"]
     assert "429" in err["fallos"][2]["motivo"]
     assert "agy-gemini" in err["motivo"] and "agy-claude" in err["motivo"] and "openrouter" in err["motivo"]
 
 
 def test_lanzar_agente_rol_en_cascada_con_validacion_end_to_end(monkeypatch, tmp_path):
-    """Recorre el bucle real de `runner.lanzar_agente_rol` con bolsas simuladas."""
-    llamadas: list[str] = []
+    """Recorre el bucle real de `runner.lanzar_agente_rol` con pasos `(bolsa_id, model)` simulados."""
+    llamadas: list[tuple[str, str]] = []
 
-    def _fake_resolver(agent_id, bolsa_override=None, modelo_override=None, politica_override=None, bolsas_excluidas=None, **kw):
-        excluidas = set(bolsas_excluidas or ())
-        orden = ["agy-gemini", "agy-claude", "openrouter"]
-        pendientes = [b for b in orden if b not in excluidas]
-        if bolsa_override and bolsa_override in pendientes:
-            bolsa = bolsa_override
-        else:
-            bolsa = pendientes[0]
-        motor = "cline" if bolsa == "openrouter" else "agy"
-        restantes = [b for b in pendientes if b != bolsa]
-        return _seleccion(bolsa, motor, restantes)
+    def _fake_resolver(
+        agent_id,
+        bolsa_override=None,
+        modelo_override=None,
+        politica_override=None,
+        bolsas_excluidas=None,
+        pasos_excluidos=None,
+        **kw,
+    ):
+        excl_bolsas = set(bolsas_excluidas or ())
+        excl_pasos = set(pasos_excluidos or ())
+        orden = [
+            ("agy-gemini", "gemini-4-neon-xhigh"),
+            ("agy-claude", "claude-opus-5-5-medium"),
+        ]
+        pendientes = [p for p in orden if p[0] not in excl_bolsas and p not in excl_pasos]
+        bolsa, model = pendientes[0]
+        restantes = pendientes[1:]
+        sel = _seleccion(bolsa, "agy", [b for b, _ in restantes], model=model)
+        sel["pasos_restantes"] = [{"bolsa_id": b, "model": m} for b, m in restantes]
+        return sel
 
     def _fake_preparar(agent_id, task, seleccion, **kw):
-        return ["echo", seleccion["bolsa_id"]], {}, None
+        return ["echo", seleccion["bolsa_id"], seleccion["model"]], {}, None
 
     def _fake_detach(agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, **kw):
         bolsa_id = kw["bolsa_id"]
-        llamadas.append(bolsa_id)
-        out = tmp_path / f"{bolsa_id}.out.json"
+        llamadas.append((bolsa_id, model))
+        out = tmp_path / f"{bolsa_id}_{model}.out.json"
         if bolsa_id == "agy-gemini":
-            stdout = _stdout_agy("", denied_actions=["run_command"])
+            stdout = _stdout_agy("")  # salida vacia (validacion), NO denegacion de seguridad
         else:
             stdout = _stdout_agy("OK desde Claude en runner.")
         out.write_text(stdout, encoding="utf-8")
@@ -320,8 +358,11 @@ def test_lanzar_agente_rol_en_cascada_con_validacion_end_to_end(monkeypatch, tmp
     monkeypatch.setattr(runner, "_despachar_en_segundo_plano", _fake_detach)
     monkeypatch.setattr(runner, "verificar_lock_workspace", lambda: None)
 
-    res = runner.lanzar_agente_rol("programador", "tarea de prueba cascada", detach=True, forzar=True)
-    assert llamadas == ["agy-gemini", "agy-claude"]
+    res = runner.lanzar_agente_rol("arquitecto-ecosistema", "tarea de prueba cascada", detach=True, forzar=True)
+    assert llamadas == [
+        ("agy-gemini", "gemini-4-neon-xhigh"),
+        ("agy-claude", "claude-opus-5-5-medium"),
+    ]
     assert res["bolsa_id"] == "agy-claude"
     assert res["completado"] is True
     assert [(t["bolsa"], t["ok"]) for t in res["traza_validacion_cascada"]] == [
@@ -335,3 +376,162 @@ def test_lanzar_agente_rol_en_cascada_con_validacion_end_to_end(monkeypatch, tmp
     assert res["intentos_motor"][1]["intento"] == 2
     assert res["intentos_motor"][1]["bolsa_id"] == "agy-claude"
     assert res["intentos_motor"][1]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_HEADLESS
+
+
+@pytest.mark.parametrize(
+    ("resultado_seg", "corte_esperado"),
+    [
+        (
+            {
+                "returncode": 1,
+                "completado": False,
+                "estado": "detenido_por_barrera",
+                "stdout": "",
+                "stderr": "",
+                "cierre": {"estado": "detenido_por_barrera"},
+            },
+            "detenido_por_barrera",
+        ),
+        (
+            {
+                "returncode": 0,
+                "completado": False,
+                "estado": "procedencia_rechazada",
+                "stdout": _stdout_agy("texto descartado"),
+                "stderr": "",
+                "cierre": {"estado": "procedencia_rechazada"},
+            },
+            "procedencia_rechazada",
+        ),
+        (
+            {
+                "returncode": 0,
+                "completado": False,
+                "stdout": _stdout_agy("", denied_actions=[{"action": "command", "display_name": "Bash"}]),
+                "stderr": "",
+            },
+            "acciones_denegadas_headless",
+        ),
+        (
+            {
+                "returncode": 1,
+                "completado": False,
+                "stdout": _stdout_agy("", status="ERROR", error="Permission denied for write_file(.env)"),
+                "stderr": "Permission denied for write_file(.env). Matches user-configured deny rule.",
+            },
+            "permission_denied",
+        ),
+        (
+            {
+                "returncode": 1,
+                "completado": False,
+                "stdout": "",
+                "stderr": "Barrera F2 agy (nivel_2): Nivel 2 (src/core/config_roles_modelos.json) exige aprobacion de Jeremy",
+            },
+            "denegacion_nivel_2",
+        ),
+    ],
+)
+def test_cascada_validacion_denegacion_seguridad_corta_sin_caer_a_openrouter(
+    resultado_seg, corte_esperado
+):
+    """Incluso con `openrouter` como siguiente paso (`low`), la seguridad corta de inmediato."""
+    sel_low = {
+        "agent_id": "documentador",
+        "tier": "low",
+        "bolsa_id": "agy-gemini",
+        "grupo_cuota": "Gemini Models",
+        "motor": "agy",
+        "provider": "agy",
+        "model": "gemini-4-neon-low",
+        "prioridad": "mid",
+        "politica": bolsas_motores.POLITICA_CASCADA,
+        "validar_cada_paso": True,
+        "candidatas_restantes": ["agy-gemini", "openrouter"],
+        "pasos_restantes": [
+            {"bolsa_id": "agy-gemini", "model": "gemini-4-neon-medium", "grupo_cuota": "Gemini Models"},
+            {"bolsa_id": "openrouter", "model": "@preset/ejecutor-cohere-fp8", "grupo_cuota": None},
+        ],
+    }
+    estado = bolsas_motores.iniciar_estado_fallback(None, None)
+    final = bolsas_motores.avanzar_o_cerrar_fallback(sel_low, resultado_seg, estado)
+
+    assert final is not None, f"Debe cortar de inmediato ante {corte_esperado}, sin siguiente intento"
+    assert final["completado"] is False
+    assert final["bolsa_id"] == "agy-gemini"
+    assert "fallback_desde" not in final
+    assert final["error_cascada"]["cascada_detenida_por"] == corte_esperado
+
+
+def test_cascada_identidad_paso_permite_multiples_gemini_y_corta_en_cuota_grupo(monkeypatch):
+    """Identidad `(bolsa_id, model)` permite `medium -> high -> xhigh`, pero 429 corta el grupo Gemini."""
+    monkeypatch.setattr(bolsas_motores, "bloquear_bolsa", lambda *a, **kw: {})
+    monkeypatch.setattr(bolsas_motores, "esta_bloqueada", lambda *a, **kw: (False, None))
+
+    # 1) Fallos de validacion en mid avanzan medium -> high -> xhigh
+    sel_m = {
+        "agent_id": "programador",
+        "tier": "mid",
+        "bolsa_id": "agy-gemini",
+        "grupo_cuota": "Gemini Models",
+        "motor": "agy",
+        "provider": "agy",
+        "model": "gemini-4-neon-medium",
+        "prioridad": "mid",
+        "politica": bolsas_motores.POLITICA_CASCADA,
+        "validar_cada_paso": True,
+        "candidatas_restantes": ["agy-gemini", "agy-gemini"],
+        "pasos_restantes": [
+            {"bolsa_id": "agy-gemini", "model": "gemini-4-neon-high", "grupo_cuota": "Gemini Models"},
+            {"bolsa_id": "agy-gemini", "model": "gemini-4-neon-xhigh", "grupo_cuota": "Gemini Models"},
+        ],
+    }
+    sel_h = {
+        **sel_m,
+        "model": "gemini-4-neon-high",
+        "candidatas_restantes": ["agy-gemini"],
+        "pasos_restantes": [
+            {"bolsa_id": "agy-gemini", "model": "gemini-4-neon-xhigh", "grupo_cuota": "Gemini Models"},
+        ],
+    }
+    sel_x = {**sel_m, "model": "gemini-4-neon-xhigh", "candidatas_restantes": [], "pasos_restantes": []}
+
+    estado = bolsas_motores.iniciar_estado_fallback(None, None)
+    r1 = bolsas_motores.avanzar_o_cerrar_fallback(
+        sel_m, {"returncode": 0, "completado": False, "stdout": _stdout_agy(""), "stderr": ""}, estado
+    )
+    assert r1 is None
+    assert (estado["bolsa_actual"], estado["modelo_actual"]) == ("agy-gemini", "gemini-4-neon-high")
+
+    r2 = bolsas_motores.avanzar_o_cerrar_fallback(
+        sel_h, {"returncode": 0, "completado": False, "stdout": _stdout_agy("null"), "stderr": ""}, estado
+    )
+    assert r2 is None
+    assert (estado["bolsa_actual"], estado["modelo_actual"]) == ("agy-gemini", "gemini-4-neon-xhigh")
+
+    r3 = bolsas_motores.avanzar_o_cerrar_fallback(
+        sel_x,
+        {"returncode": 0, "completado": True, "stdout": _stdout_agy("Solucion validada."), "stderr": ""},
+        estado,
+    )
+    assert r3 is not None
+    assert r3["completado"] is True
+    assert r3["model"] == "gemini-4-neon-xhigh"
+    assert [t["model"] for t in r3["traza_validacion_cascada"]] == [
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+    ]
+
+    # 2) Cuota agotada (429) en medium corta de inmediato todo el grupo Gemini Models (sin pasar a high/xhigh)
+    estado_cuota = bolsas_motores.iniciar_estado_fallback(None, None)
+    rc_cuota = bolsas_motores.avanzar_o_cerrar_fallback(
+        sel_m,
+        {"returncode": 1, "completado": False, "stdout": "", "stderr": "429 RESOURCE_EXHAUSTED"},
+        estado_cuota,
+    )
+    assert rc_cuota is not None
+    assert rc_cuota["completado"] is False
+    assert rc_cuota["error_cascada"]["cascada_detenida_por"] == "cuota_grupo_agotada:Gemini Models"
+    assert len(rc_cuota["traza_validacion_cascada"]) == 1
+

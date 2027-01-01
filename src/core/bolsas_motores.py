@@ -84,6 +84,27 @@ _PATRON_AUTH_O_BINARIO = re.compile(
     r"no such file|cannot find|not recognized",
     re.IGNORECASE,
 )
+_PATRON_CUOTA_AGOTADA = re.compile(
+    r"quota|resource_exhausted|exhaust|rate.?limit|(?:^|\D)429(?:\D|$)|limit.?reached|"
+    r"piso_reserva|cuota_baja_piso|cuota_grupo_agotada|circuit_breaker|\bbreaker\b",
+    re.IGNORECASE,
+)
+_PATRON_SEGURIDAD_NIVEL2 = re.compile(
+    r"\(nivel_2\)|\bnivel[\s_]?2\b[^\n]*(?:deneg|bloque|prohib|aprobaci|barrera|headless|no es supervisado)"
+    r"|(?:deneg|bloque|barrera)[^\n]*\bnivel[\s_]?2\b",
+    re.IGNORECASE,
+)
+_PATRON_SEGURIDAD_GUARD_AGY = re.compile(
+    r"barrera\s+f2\s+agy|guard_agy|denied by pre-tool hook|"
+    r"\b(?:frontera_roles|ruta_protegida|fuera_del_repo|herramienta_denegada|"
+    r"comando_no_permitido|comando_encadenado|modo_planificador)\b",
+    re.IGNORECASE,
+)
+_PATRON_SEGURIDAD_PERMISO = re.compile(
+    r"permission\s+denied|matches\s+user-configured\s+deny\s+rule|"
+    r"acciones_denegadas_headless|denied_actions",
+    re.IGNORECASE,
+)
 
 
 class BolsaNoDisponibleError(RuntimeError):
@@ -540,6 +561,236 @@ def _sanear_motivo_override(texto: str) -> str:
     return redactar_linea(limpio)[:MAX_LEN_MOTIVO_OVERRIDE]
 
 
+def _pasos_candidatos(
+    config: dict,
+    *,
+    politica: str,
+    bolsa_override: str | None,
+    tier: str | None = None,
+) -> list[tuple[str, str | None]]:
+    """Secuencia ordenada de pasos `(bolsa_id, modelo_paso)` segun politica y tier.
+
+    Cuando `politica == 'cascada'`, no hay `bolsa_override` ni `bolsa_forzada`, y la
+    configuracion declara `cascada_por_tier[tier]`, usa esa cascada por tier. Si la
+    configuracion no define `cascada_por_tier` (p. ej. pruebas sinteticas antiguas),
+    mantiene el comportamiento previo basado en `orden_cascada`.
+    """
+    cascada_tiers = config.get("cascada_por_tier")
+    if (
+        politica == POLITICA_CASCADA
+        and bolsa_override is None
+        and config.get("bolsa_forzada") is None
+        and tier is not None
+        and isinstance(cascada_tiers, dict)
+        and tier in cascada_tiers
+    ):
+        pasos_raw = cascada_tiers.get(tier)
+        if not isinstance(pasos_raw, list):
+            raise ConfigBolsasError(f"cascada_por_tier['{tier}'] debe ser una lista de pasos")
+        pasos: list[tuple[str, str | None]] = []
+        for idx, item in enumerate(pasos_raw):
+            if not isinstance(item, dict) or not item.get("bolsa"):
+                raise ConfigBolsasError(
+                    f"Paso {idx} invalido en cascada_por_tier['{tier}']: se esperaba {{'bolsa', 'modelo'}}"
+                )
+            mod = item.get("modelo")
+            pasos.append((str(item["bolsa"]), None if mod is None else str(mod)))
+        return pasos
+    return [(bid, None) for bid in _orden_candidatas(config, politica=politica, bolsa_override=bolsa_override)]
+
+
+def _normalizar_pasos_excluidos(
+    pasos_excluidos: Iterable[tuple[str, str | None] | list | dict] | None,
+) -> set[tuple[str, str | None]]:
+    """Normaliza una coleccion de pasos excluidos a `set[(bolsa_id, model_o_none)]`."""
+    resultado: set[tuple[str, str | None]] = set()
+    for item in pasos_excluidos or ():
+        if isinstance(item, dict) and item.get("bolsa_id"):
+            mod = item.get("model")
+            resultado.add((str(item["bolsa_id"]), None if mod is None else str(mod)))
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            mod = item[1]
+            resultado.add((str(item[0]), None if mod is None else str(mod)))
+    return resultado
+
+
+def _esta_bloqueada_bolsa_o_grupo(
+    bolsa_id: str,
+    bcfg: dict,
+    bolsas: dict,
+    breaker: dict[str, dict],
+    ahora: datetime,
+) -> tuple[bool, str | None, dict | None]:
+    """True si `bolsa_id` o cualquier otra bolsa del mismo `grupo_cuota` tiene breaker vigente."""
+    bloqueada, info_b = esta_bloqueada(bolsa_id, breaker, ahora)
+    if bloqueada and info_b is not None:
+        return True, bolsa_id, info_b
+    grupo = bcfg.get("grupo_cuota")
+    if not grupo:
+        return False, None, None
+    for otro_id, otro_cfg in bolsas.items():
+        if otro_id == bolsa_id or not isinstance(otro_cfg, dict):
+            continue
+        if otro_cfg.get("grupo_cuota") != grupo:
+            continue
+        bloq_otro, info_otro = esta_bloqueada(str(otro_id), breaker, ahora)
+        if bloq_otro and info_otro is not None:
+            return True, str(otro_id), info_otro
+    return False, None, None
+
+
+def _registrar_descarte(
+    descartadas: list[dict[str, str]],
+    bolsa_id: str,
+    motivo: str,
+    *,
+    model: str | None = None,
+) -> None:
+    """Agrega un descarte evitando duplicados identicos para la misma bolsa/modelo."""
+    for prev in descartadas:
+        if prev.get("bolsa_id") == bolsa_id and prev.get("model") == model:
+            return
+    entrada: dict[str, str] = {"bolsa_id": bolsa_id, "motivo": motivo}
+    if model is not None:
+        entrada["model"] = model
+    descartadas.append(entrada)
+
+
+def _es_motivo_cuota_agotada(texto: str | None) -> bool:
+    """True si el motivo corresponde a agotamiento real de cuota / 429 / piso / breaker."""
+    if not texto:
+        return False
+    return bool(_PATRON_CUOTA_AGOTADA.search(str(texto)))
+
+
+def _grupo_cuota_de_bolsa(
+    bolsa_id: str,
+    *,
+    seleccion: dict | None = None,
+    config: dict | None = None,
+) -> str | None:
+    """Resuelve el `grupo_cuota` de una bolsa (p. ej. `'Gemini Models'`), o None si no aplica."""
+    if isinstance(seleccion, dict):
+        if seleccion.get("bolsa_id") == bolsa_id and seleccion.get("grupo_cuota"):
+            return str(seleccion["grupo_cuota"])
+        for paso in seleccion.get("pasos_restantes") or ():
+            if isinstance(paso, dict) and paso.get("bolsa_id") == bolsa_id and paso.get("grupo_cuota"):
+                return str(paso["grupo_cuota"])
+    cfg = config
+    if cfg is None:
+        try:
+            cfg = cargar_config()
+        except ConfigBolsasError:
+            return None
+    bcfg = (cfg.get("bolsas") or {}).get(bolsa_id)
+    if isinstance(bcfg, dict) and bcfg.get("grupo_cuota"):
+        return str(bcfg["grupo_cuota"])
+    return None
+
+
+def _pasos_restantes_de_seleccion(
+    seleccion: dict,
+    config: dict | None = None,
+) -> list[tuple[str, str | None, str | None]]:
+    """Extrae lista de `(bolsa_id, model_o_none, grupo_cuota_o_none)` restantes de `seleccion`."""
+    crudos = (
+        seleccion.get("pasos_restantes")
+        if "pasos_restantes" in seleccion
+        else seleccion.get("candidatas_restantes")
+    )
+    pasos: list[tuple[str, str | None, str | None]] = []
+    for item in crudos or ():
+        if isinstance(item, dict) and item.get("bolsa_id"):
+            bid = str(item["bolsa_id"])
+            mod = None if item.get("model") is None else str(item["model"])
+            grp = item.get("grupo_cuota") or _grupo_cuota_de_bolsa(bid, config=config)
+            pasos.append((bid, mod, str(grp) if grp else None))
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            bid = str(item[0])
+            mod = None if item[1] is None else str(item[1])
+            grp = _grupo_cuota_de_bolsa(bid, config=config)
+            pasos.append((bid, mod, grp))
+        elif isinstance(item, str) and item.strip():
+            bid = item.strip()
+            grp = _grupo_cuota_de_bolsa(bid, config=config)
+            pasos.append((bid, None, grp))
+    return pasos
+
+
+def _detectar_denegacion_seguridad(
+    resultado: dict,
+    obj: dict | None = None,
+    validacion: dict | None = None,
+) -> str | None:
+    """Devuelve el motivo si el resultado refleja una DENEGACION DE SEGURIDAD (corte duro).
+
+    Cubre `detenido_por_barrera`, `procedencia_rechazada`, `acciones_denegadas_headless` /
+    `denied_actions`, `Permission denied`, bloqueos de `guard_agy` (`Barrera F2 agy`) y
+    denegaciones de escritura Nivel 2. Una denegacion de seguridad NUNCA debe caer a
+    Cline/OpenRouter ni reintentar en otra bolsa.
+    """
+    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else {}
+    for estado in (resultado.get("estado"), cierre_res.get("estado")):
+        if estado in ("procedencia_rechazada", "detenido_por_barrera"):
+            return str(estado)
+
+    for motivo_f in (resultado.get("motivo_fallo"), cierre_res.get("motivo_fallo")):
+        if motivo_f == "acciones_denegadas_headless":
+            return "acciones_denegadas_headless"
+
+    denied_cierre = cierre_res.get("denied_actions")
+    if isinstance(denied_cierre, list) and len(denied_cierre) > 0:
+        return "acciones_denegadas_headless"
+
+    stdout_str = str(resultado.get("stdout") or "")
+    parsed = obj if isinstance(obj, dict) else (parsear_salida_agy(stdout_str) if stdout_str.strip() else None)
+    if isinstance(parsed, dict) and _inspeccionar_salida_agy(parsed)["tiene_denied"]:
+        return "acciones_denegadas_headless"
+    for linea_obj in _lineas_json(stdout_str):
+        denied = linea_obj.get("denied_actions")
+        if isinstance(denied, list) and len(denied) > 0:
+            return "acciones_denegadas_headless"
+
+    fuentes_error: list[str] = [
+        str(resultado.get("stderr") or ""),
+        str(resultado.get("motivo") or ""),
+        str(resultado.get("motivo_fallo") or ""),
+        str(cierre_res.get("error") or ""),
+        str(cierre_res.get("motivo_fallo") or ""),
+        str((parsed or {}).get("error") or ""),
+    ]
+    if isinstance(validacion, dict) and not validacion.get("ok", True):
+        fuentes_error.append(str(validacion.get("motivo") or ""))
+
+    # Respuesta corta o de un despacho no completado/fallido (evita falsos positivos en prosa larga OK).
+    resp_texto = ""
+    if isinstance(parsed, dict) and isinstance(parsed.get("response"), str):
+        resp_texto = parsed["response"].strip()
+    elif isinstance(cierre_res.get("response"), str):
+        resp_texto = cierre_res["response"].strip()
+    rc = resultado.get("returncode")
+    no_exito = (
+        not resultado.get("completado")
+        or (rc is not None and rc != 0)
+        or (isinstance(validacion, dict) and not validacion.get("ok", True))
+    )
+    if resp_texto and (len(resp_texto) <= 300 or no_exito and len(resp_texto) <= 600):
+        fuentes_error.append(resp_texto)
+
+    combinado = "\n".join(s for s in fuentes_error if s.strip())
+    if not combinado:
+        return None
+    if _PATRON_SEGURIDAD_NIVEL2.search(combinado):
+        return "denegacion_nivel_2"
+    if _PATRON_SEGURIDAD_GUARD_AGY.search(combinado):
+        return "bloqueo_guard_agy"
+    if _PATRON_SEGURIDAD_PERMISO.search(combinado):
+        if "acciones_denegadas_headless" in combinado.lower() or "denied_actions" in combinado.lower():
+            return "acciones_denegadas_headless"
+        return "permission_denied"
+    return None
+
+
 def _es_override_arranque_cline(
     cfg: dict,
     *,
@@ -547,6 +798,7 @@ def _es_override_arranque_cline(
     bolsa_override: str | None,
     candidatas: list[str],
     bolsas_excluidas: set[str],
+    pasos_excluidos: set[tuple[str, str | None]] | None = None,
 ) -> bool:
     """True si la configuracion/override fuerza arrancar directamente en una bolsa `cline`."""
     bolsas = cfg.get("bolsas") or {}
@@ -558,7 +810,7 @@ def _es_override_arranque_cline(
     if politica == POLITICA_SOLO_BOLSA:
         return True
     objetivo = bolsa_override or cfg.get("bolsa_forzada")
-    return bool(objetivo == primera and not bolsas_excluidas)
+    return bool(objetivo == primera and not bolsas_excluidas and not pasos_excluidos)
 
 
 def validar_override_motor(
@@ -568,6 +820,7 @@ def validar_override_motor(
     politica_override: str | None = None,
     motivo_override: str | None = None,
     bolsas_excluidas: Iterable[str] | None = None,
+    pasos_excluidos: Iterable[tuple[str, str | None] | list | dict] | None = None,
     ruta_config_path: Path | str | None = None,
     loguear_warning: bool = True,
 ) -> tuple[bool, str | None]:
@@ -582,12 +835,14 @@ def validar_override_motor(
     )
     candidatas = _orden_candidatas(cfg, politica=politica, bolsa_override=bolsa_override)
     excluidas = set(bolsas_excluidas or ())
+    pasos_excl = _normalizar_pasos_excluidos(pasos_excluidos)
     es_cline = _es_override_arranque_cline(
         cfg,
         politica=politica,
         bolsa_override=bolsa_override,
         candidatas=candidatas,
         bolsas_excluidas=excluidas,
+        pasos_excluidos=pasos_excl,
     )
     if not es_cline:
         if motivo_override is not None and str(motivo_override).strip():
@@ -687,24 +942,33 @@ def resolver_motor_rol(
     agy_bin: str | None = None,
     ejecutar_cuotas=None,
     bolsas_excluidas: Iterable[str] | None = None,
+    pasos_excluidos: Iterable[tuple[str, str | None] | list | dict] | None = None,
+    grupos_cuota_excluidos: Iterable[str] | None = None,
 ) -> dict:
     """Resuelve bolsa, motor, provider y model para `agent_id` (fail-closed si el rol no existe)."""
     rol_norm = roles_repo.normalizar_rol(agent_id)
     provider_ssot, model_ssot, prioridad_ssot = roles_repo.resolver_modelo_rol(rol_norm)
+    tier = roles_repo.resolver_tier_rol(rol_norm)
 
     cfg = cargar_config(ruta_config_path) if config is None else config
     bolsas = cfg.get("bolsas") or {}
     politica = _resolver_politica_efectiva(
         cfg, bolsa_override=bolsa_override, politica_override=politica_override
     )
-    candidatas = _orden_candidatas(cfg, politica=politica, bolsa_override=bolsa_override)
+    pasos_candidatos = _pasos_candidatos(
+        cfg, politica=politica, bolsa_override=bolsa_override, tier=tier
+    )
     excluidas = set(bolsas_excluidas or ())
+    pasos_excl_set = _normalizar_pasos_excluidos(pasos_excluidos)
+    grupos_excl_iniciales = {str(g) for g in (grupos_cuota_excluidos or ()) if g}
+    grupos_excluidos = set(grupos_excl_iniciales)
     es_override_cline, motivo_ov_efectivo = validar_override_motor(
         config=cfg,
         bolsa_override=bolsa_override,
         politica_override=politica,
         motivo_override=motivo_override,
         bolsas_excluidas=excluidas,
+        pasos_excluidos=pasos_excl_set,
     )
     breaker = cargar_estado_breaker(ruta_breaker_path) if estado_breaker is None else estado_breaker
     ahora = _ahora_utc(ahora_utc)
@@ -713,27 +977,37 @@ def resolver_motor_rol(
     cuotas_cache = cuotas
     descartadas: list[dict[str, str]] = []
     descartadas_antes_sel: list[dict[str, str]] = []
-    elegibles: list[tuple[str, dict, str]] = []
+    elegibles: list[tuple[str, dict, str, str]] = []
+    pasos_elegibles_vistos: set[tuple[str, str]] = set()
+    override_modelo_aplicado = False
 
-    for bolsa_id in candidatas:
-        if bolsa_id in excluidas:
-            descartadas.append({"bolsa_id": bolsa_id, "motivo": "excluida_en_fallback"})
-            continue
+    for bolsa_id, modelo_paso in pasos_candidatos:
         bcfg = bolsas.get(bolsa_id)
         if not isinstance(bcfg, dict):
-            descartadas.append({"bolsa_id": bolsa_id, "motivo": "bolsa_no_configurada"})
-            continue
-        if not bcfg.get("habilitada", True):
-            descartadas.append({"bolsa_id": bolsa_id, "motivo": "deshabilitada"})
+            _registrar_descarte(descartadas, bolsa_id, "bolsa_no_configurada")
             continue
 
-        bloqueada, info_b = esta_bloqueada(bolsa_id, breaker, ahora)
+        grupo_cuota = bcfg.get("grupo_cuota")
+        if bolsa_id in excluidas:
+            _registrar_descarte(descartadas, bolsa_id, "excluida_en_fallback")
+            continue
+        if grupo_cuota and str(grupo_cuota) in grupos_excluidos:
+            _registrar_descarte(descartadas, bolsa_id, f"cuota_grupo_agotada:{grupo_cuota}")
+            continue
+        if not bcfg.get("habilitada", True):
+            _registrar_descarte(descartadas, bolsa_id, "deshabilitada")
+            continue
+
+        bloqueada, _bolsa_brk, info_b = _esta_bloqueada_bolsa_o_grupo(
+            bolsa_id, bcfg, bolsas, breaker, ahora
+        )
         if bloqueada and info_b is not None:
-            descartadas.append(
-                {
-                    "bolsa_id": bolsa_id,
-                    "motivo": f"circuit_breaker:{info_b.get('motivo')} (hasta {info_b.get('bloqueada_hasta_utc')})",
-                }
+            if grupo_cuota:
+                grupos_excluidos.add(str(grupo_cuota))
+            _registrar_descarte(
+                descartadas,
+                bolsa_id,
+                f"circuit_breaker:{info_b.get('motivo')} (hasta {info_b.get('bloqueada_hasta_utc')})",
             )
             continue
 
@@ -743,8 +1017,14 @@ def resolver_motor_rol(
                 cuotas_cache = leer_cuotas_agy(cfg, agy_bin=agy_bin, ejecutar=ejecutar_cuotas)
             info_cuota = (cuotas_cache.get("buckets_por_bolsa") or {}).get(bolsa_id)
             if not info_cuota or not info_cuota.get("disponible"):
-                motivo_c = (info_cuota or {}).get("motivo") or cuotas_cache.get("error") or "cuota_no_disponible"
-                descartadas.append({"bolsa_id": bolsa_id, "motivo": str(motivo_c)})
+                motivo_c = (
+                    (info_cuota or {}).get("motivo")
+                    or cuotas_cache.get("error")
+                    or "cuota_no_disponible"
+                )
+                if grupo_cuota:
+                    grupos_excluidos.add(str(grupo_cuota))
+                _registrar_descarte(descartadas, bolsa_id, str(motivo_c))
                 if persistir_breaker and str(motivo_c).startswith("cuota_baja_piso:"):
                     bloquear_bolsa(
                         bolsa_id,
@@ -756,29 +1036,70 @@ def resolver_motor_rol(
                     )
                 continue
 
-        motivo_sel = f"politica={politica}; bolsa={bolsa_id}"
+        usar_override_modelo = (
+            modelo_override is not None
+            and not override_modelo_aplicado
+            and (bolsa_override is None or bolsa_override == bolsa_id)
+            and (
+                bcfg.get("fuente_modelo") != "ssot"
+                or bolsa_override == bolsa_id
+                or politica == POLITICA_OPENROUTER
+            )
+        )
+        model_paso = _modelo_de_bolsa(
+            bolsa_id,
+            bcfg,
+            rol_norm,
+            model_ssot,
+            modelo_override if usar_override_modelo else modelo_paso,
+        )
+        clave_paso = (bolsa_id, model_paso)
+        if clave_paso in pasos_excl_set or (bolsa_id, None) in pasos_excl_set:
+            _registrar_descarte(descartadas, bolsa_id, "excluida_en_fallback", model=model_paso)
+            continue
+        if clave_paso in pasos_elegibles_vistos:
+            continue
+        if usar_override_modelo:
+            override_modelo_aplicado = True
+        pasos_elegibles_vistos.add(clave_paso)
+
+        motivo_sel = f"politica={politica}; tier={tier}; bolsa={bolsa_id}"
         if not elegibles:
             descartadas_antes_sel = list(descartadas)
             if descartadas:
-                motivo_sel += f"; tras_descartar={','.join(d['bolsa_id'] for d in descartadas)}"
-        elegibles.append((bolsa_id, bcfg, motivo_sel))
+                bolsas_desc = list(dict.fromkeys(d["bolsa_id"] for d in descartadas))
+                motivo_sel += f"; tras_descartar={','.join(bolsas_desc)}"
+        elegibles.append((bolsa_id, bcfg, model_paso, motivo_sel))
 
     if not elegibles:
         detalle = "; ".join(f"{d['bolsa_id']}:{d['motivo']}" for d in descartadas) or "sin candidatas"
         raise BolsaNoDisponibleError(
-            f"No hay bolsa disponible para '{rol_norm}' (politica={politica}): {detalle}"
+            f"No hay bolsa disponible para '{rol_norm}' (politica={politica}, tier={tier}): {detalle}"
         )
 
-    bolsa_sel, bcfg_sel, motivo_sel = elegibles[0]
-    model_sel = _modelo_de_bolsa(bolsa_sel, bcfg_sel, rol_norm, model_ssot, modelo_override)
+    bolsa_sel, bcfg_sel, model_sel, motivo_sel = elegibles[0]
     motor_sel = str(bcfg_sel.get("motor") or "")
     provider_sel = _provider_de_bolsa(bcfg_sel, provider_ssot)
-    restantes = [bid for bid, _, _ in elegibles[1:]] if politica == POLITICA_CASCADA else []
+    restantes = [bid for bid, _, _, _ in elegibles[1:]] if politica == POLITICA_CASCADA else []
+    pasos_restantes = (
+        [
+            {"bolsa_id": bid, "model": mod, "grupo_cuota": bcfg.get("grupo_cuota")}
+            for bid, bcfg, mod, _ in elegibles[1:]
+        ]
+        if politica == POLITICA_CASCADA
+        else []
+    )
 
     if es_override_cline:
         motivo_clasificado = MOTIVO_OVERRIDE_EXCEPCION
         motivo_detalle = motivo_ov_efectivo or motivo_sel
-    elif descartadas_antes_sel or excluidas or motivo_fallback_previo:
+    elif (
+        descartadas_antes_sel
+        or excluidas
+        or pasos_excl_set
+        or grupos_excl_iniciales
+        or motivo_fallback_previo
+    ):
         descartadas_reales = [
             d
             for d in descartadas_antes_sel
@@ -808,7 +1129,9 @@ def resolver_motor_rol(
 
     return {
         "agent_id": rol_norm,
+        "tier": tier,
         "bolsa_id": bolsa_sel,
+        "grupo_cuota": bcfg_sel.get("grupo_cuota"),
         "motor": motor_sel,
         "provider": provider_sel,
         "model": model_sel,
@@ -827,6 +1150,7 @@ def resolver_motor_rol(
         "motivo_override": motivo_ov_efectivo,
         "bolsas_descartadas": descartadas,
         "candidatas_restantes": restantes,
+        "pasos_restantes": pasos_restantes,
     }
 
 
@@ -852,7 +1176,7 @@ def resolver_modelo_agy_para_rol(
                 return str(por_rol[rol])
             if bcfg.get("modelo_default"):
                 return str(bcfg["modelo_default"])
-    return "gemini-helium-low"
+    return "gemini-4-neon-medium"
 
 
 # --- Helpers de ejecucion, traduccion JSON y trazabilidad para runner/cierre ---
@@ -1278,6 +1602,7 @@ def resultado_dry_run(
     """Construye la respuesta de `dry_run=True` conservando todos los campos existentes."""
     res = {
         "agent_id": seleccion["agent_id"],
+        "tier": seleccion.get("tier"),
         "provider": seleccion["provider"],
         "model": seleccion["model"],
         "prioridad": seleccion["prioridad"],
@@ -1289,6 +1614,7 @@ def resultado_dry_run(
         "motivo_clasificado": seleccion.get("motivo_clasificado") or MOTIVO_CASCADA_DEFAULT,
         "bolsas_descartadas": seleccion.get("bolsas_descartadas", []),
         "candidatas_restantes": seleccion.get("candidatas_restantes", []),
+        "pasos_restantes": seleccion.get("pasos_restantes", []),
         "profundidad": profundidad,
         "dry_run": True,
         "tope_usd": tope_efectivo,
@@ -1305,18 +1631,22 @@ def resultado_dry_run(
 
 
 def _anomalia_headless_agy(obj: dict | None, cierre_res: dict | None) -> str | None:
-    """Detecta fallos de entorno headless `agy` (no son cuota) para decidir fallback."""
+    """Detecta respuesta vacia de `agy` headless (no cuota ni denegacion de seguridad).
+
+    `acciones_denegadas_headless` / `denied_actions` son denegaciones de seguridad y cortan
+    la cascada en `_detectar_denegacion_seguridad`: ya no disparan fallback.
+    """
     if isinstance(obj, dict):
         info = _inspeccionar_salida_agy(obj)
         if info["tiene_denied"]:
-            return "acciones_denegadas_headless"
+            return None
         status = str(obj.get("status") or "").strip().upper()
         error_txt = str(obj.get("error") or "").strip()
         if status == "SUCCESS" and info["response_vacia"] and not error_txt:
             return "respuesta_vacia_agy"
     if isinstance(cierre_res, dict):
         motivo = cierre_res.get("motivo_fallo")
-        if motivo in _MOTIVOS_FALLO_HEADLESS_AGY:
+        if motivo == "respuesta_vacia_agy":
             return str(motivo)
     return None
 
@@ -1453,10 +1783,23 @@ def _detectar_error_motor(stdout: str, stderr: str, texto: str | None) -> str | 
         if token in stderr:
             return f"acciones_denegadas_headless ({token} en stderr)"
     for linea in stderr.splitlines():
+        if (
+            _PATRON_SEGURIDAD_NIVEL2.search(linea)
+            or _PATRON_SEGURIDAD_GUARD_AGY.search(linea)
+            or _PATRON_SEGURIDAD_PERMISO.search(linea)
+        ):
+            return f"denegacion_seguridad_stderr: {linea.strip()[:200]}"
         if _PATRON_ERROR_MOTOR.search(linea):
             return f"error_motor_stderr: {linea.strip()[:200]}"
-    if texto and len(texto) <= _MAX_TEXTO_STUB and _PATRON_ERROR_MOTOR.search(texto):
-        return f"respuesta_es_error_de_motor: {texto[:120]}"
+    if texto and len(texto) <= _MAX_TEXTO_STUB:
+        if (
+            _PATRON_SEGURIDAD_NIVEL2.search(texto)
+            or _PATRON_SEGURIDAD_GUARD_AGY.search(texto)
+            or _PATRON_SEGURIDAD_PERMISO.search(texto)
+        ):
+            return f"denegacion_seguridad: {texto[:120]}"
+        if _PATRON_ERROR_MOTOR.search(texto):
+            return f"respuesta_es_error_de_motor: {texto[:120]}"
     return None
 
 
@@ -1585,9 +1928,11 @@ def _validar_paso_cascada(seleccion: dict, resultado: dict, estado_fb: dict) -> 
 def _motivo_corte_cascada(resultado: dict, validacion: dict) -> str | None:
     """Fallos que NO deben reintentarse en otra bolsa aunque la validacion falle.
 
-    Frenos FinOps/tiempo (timeout, tope, iteraciones, tiempo), procedencia rechazada, barrera de
-    seguridad y errores de TAREA (rc != 0 con stderr propio y sin firma de motor): reintentar
-    repetiria efectos y gasto. Se registran en la traza y la cascada se detiene.
+    Frenos FinOps/tiempo (timeout, tope, iteraciones, tiempo), cualquier denegacion de
+    seguridad (`detenido_por_barrera`, `procedencia_rechazada`, `acciones_denegadas_headless` /
+    `denied_actions`, `Permission denied`, `guard_agy`, Nivel 2) y errores de TAREA (rc != 0
+    con stderr propio y sin firma de motor): reintentar repetiria efectos, gasto o saltaria
+    una barrera de seguridad. Se registran en la traza y la cascada se detiene.
     """
     for campo, motivo in (
         ("timeout", "timeout"),
@@ -1597,10 +1942,9 @@ def _motivo_corte_cascada(resultado: dict, validacion: dict) -> str | None:
     ):
         if resultado.get(campo):
             return motivo
-    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else {}
-    for estado in (resultado.get("estado"), cierre_res.get("estado")):
-        if estado in ("procedencia_rechazada", "detenido_por_barrera"):
-            return str(estado)
+    corte_seg = _detectar_denegacion_seguridad(resultado, validacion=validacion)
+    if corte_seg is not None:
+        return corte_seg
     rc = resultado.get("returncode")
     stderr = str(resultado.get("stderr") or "").strip()
     if (
@@ -1617,17 +1961,30 @@ def _adjuntar_validacion_cascada(resultado: dict, estado_fb: dict) -> dict:
     """Adjunta la traza y, si el ultimo nivel no valido, el error estructurado de la cascada."""
     traza = estado_fb.get("traza_validacion_cascada") or []
     if not traza:
+        if estado_fb.get("corte_cascada"):
+            resultado.setdefault("motivo", str(estado_fb["corte_cascada"]))
         return resultado
     resultado["traza_validacion_cascada"] = [dict(v) for v in traza]
     if traza[-1].get("ok"):
         return resultado
-    fallos = [{"bolsa": v.get("bolsa"), "motivo": v.get("motivo")} for v in traza if not v.get("ok")]
+    fallos = [
+        {
+            "bolsa": v.get("bolsa"),
+            **({"model": v["model"]} if v.get("model") else {}),
+            "motivo": v.get("motivo"),
+        }
+        for v in traza
+        if not v.get("ok")
+    ]
     motivo = "cascada_sin_resultado_valido: " + " | ".join(f"{f['bolsa']}: {f['motivo']}" for f in fallos)
     error = {
         "codigo": CODIGO_ERROR_CASCADA,
         "motivo": motivo,
         "fallos": fallos,
         "niveles_intentados": [v.get("bolsa") for v in traza],
+        "pasos_intentados": [
+            {"bolsa_id": v.get("bolsa"), "model": v.get("model")} for v in traza
+        ],
     }
     if estado_fb.get("corte_cascada"):
         error["cascada_detenida_por"] = estado_fb["corte_cascada"]
@@ -1648,8 +2005,21 @@ def evaluar_fallback_tras_ejecucion(
     ruta_breaker: Path | str | None = None,
     cuotas: dict | None = None,
     config: dict | None = None,
+    pasos_excluidos: Iterable[tuple[str, str | None] | list | dict] | None = None,
+    bolsas_excluidas: Iterable[str] | None = None,
+    grupos_cuota_excluidos: Iterable[str] | None = None,
 ) -> tuple[bool, list[str], list[str]]:
-    """Evalua si un fallo de `agy` dispara salto a la siguiente bolsa (con breaker solo en cuota/auth/bin)."""
+    """Evalua si un fallo de `agy` dispara salto al siguiente paso/bolsa.
+
+    - Cualquier denegacion de seguridad (`detenido_por_barrera`, `procedencia_rechazada`,
+      `acciones_denegadas_headless` / `denied_actions`, `Permission denied`, `guard_agy`,
+      Nivel 2) corta la cascada de inmediato y NUNCA cae a Cline/OpenRouter.
+    - Un agotamiento real de cuota (429, `resource_exhausted`, `quota`, `piso_reserva`,
+      breaker) bloquea la bolsa y excluye todo paso que comparta `grupo_cuota` (p. ej.
+      `"Gemini Models"`), evitando rotar a otro modelo Gemini.
+    - Un fallo de salida vacia (`respuesta_vacia_agy`) excluye solo `(bolsa_id, model)` sin
+      bloquear el breaker, permitiendo avanzar al siguiente paso del tier.
+    """
     if seleccion.get("motor") != "agy":
         return False, bolsas_saltadas, motivos_saltos
     if (
@@ -1664,35 +2034,63 @@ def evaluar_fallback_tras_ejecucion(
         # segundo cline-cli en el mismo workspace. La carrera "cerro justo despues de la ventana"
         # ya no llega aqui sin `returncode`: `runner` la resuelve con `_esperar_cierre_en_gracia`.
         return False, bolsas_saltadas, motivos_saltos
-    if seleccion.get("bolsa_id") in bolsas_saltadas:
-        return False, bolsas_saltadas, motivos_saltos
-    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else None
-    if cierre_res is not None and cierre_res.get("estado") == "procedencia_rechazada":
+
+    obj = parsear_salida_agy(str(resultado.get("stdout") or ""))
+    if _detectar_denegacion_seguridad(resultado, obj=obj) is not None:
         return False, bolsas_saltadas, motivos_saltos
 
+    bolsa_id = str(seleccion.get("bolsa_id") or "")
+    modelo_sel = seleccion.get("model")
+    paso_actual = (bolsa_id, None if modelo_sel is None else str(modelo_sel))
+    pasos_excl = _normalizar_pasos_excluidos(pasos_excluidos)
+    bolsas_excl = set(bolsas_excluidas or ())
+    grupos_excl = {str(g) for g in (grupos_cuota_excluidos or ()) if g}
+
+    if pasos_excluidos is None and bolsas_excluidas is None:
+        if bolsa_id in bolsas_saltadas:
+            return False, bolsas_saltadas, motivos_saltos
+    elif bolsa_id in bolsas_excl or paso_actual in pasos_excl:
+        return False, bolsas_saltadas, motivos_saltos
+
+    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else None
     rc = resultado.get("returncode")
     stderr = str(resultado.get("stderr") or "")
-    obj = parsear_salida_agy(str(resultado.get("stdout") or ""))
     status = str((obj or {}).get("status") or "").strip().upper()
     error_txt = str((obj or {}).get("error") or "").strip()
-    nuevas_saltadas = [*bolsas_saltadas, seleccion["bolsa_id"]]
-    candidatas_validas = [
-        b for b in (seleccion.get("candidatas_restantes") or []) if b not in nuevas_saltadas
-    ]
+    cfg = config
+    if cfg is None:
+        try:
+            cfg = cargar_config()
+        except ConfigBolsasError:
+            cfg = {}
+    grupo_actual = _grupo_cuota_de_bolsa(bolsa_id, seleccion=seleccion, config=cfg)
+    pasos_restantes = _pasos_restantes_de_seleccion(seleccion, config=cfg)
+    nuevas_saltadas = [*bolsas_saltadas, bolsa_id]
 
     fallo_motor = (rc is not None and rc != 0) or (status not in ("", "SUCCESS")) or bool(error_txt)
     es_fb, motivo_fb = es_error_fallback_agy(rc, stderr, error_txt) if fallo_motor else (False, "")
     if es_fb:
-        cfg = cargar_config() if config is None else config
         cooldown = int(cfg.get("cooldown_sin_reset_min", COOLDOWN_DEFAULT_MIN))
-        reset_ts = reset_time_para_fallback(seleccion["bolsa_id"], f"{stderr} {error_txt}", cuotas=cuotas, config=cfg)
+        reset_ts = reset_time_para_fallback(bolsa_id, f"{stderr} {error_txt}", cuotas=cuotas, config=cfg)
         bloquear_bolsa(
-            seleccion["bolsa_id"],
+            bolsa_id,
             motivo_fb,
             hasta_utc=reset_ts,
             cooldown_min=cooldown,
             ruta=ruta_breaker,
         )
+        excl_bolsas_sig = bolsas_excl | {bolsa_id}
+        excl_grupos_sig = set(grupos_excl)
+        if grupo_actual and _es_motivo_cuota_agotada(f"{stderr} {error_txt} {motivo_fb}"):
+            excl_grupos_sig.add(grupo_actual)
+        candidatas_validas = [
+            (b, m)
+            for b, m, grp in pasos_restantes
+            if b not in excl_bolsas_sig
+            and (not grp or grp not in excl_grupos_sig)
+            and (b, m) not in pasos_excl
+            and (m is not None or b not in nuevas_saltadas)
+        ]
         if politica != POLITICA_CASCADA or not candidatas_validas:
             return False, bolsas_saltadas, motivos_saltos
         return True, nuevas_saltadas, [*motivos_saltos, motivo_fb]
@@ -1700,6 +2098,15 @@ def evaluar_fallback_tras_ejecucion(
     anomalia = _anomalia_headless_agy(obj, cierre_res)
     if anomalia is None:
         return False, bolsas_saltadas, motivos_saltos
+    excl_pasos_sig = pasos_excl | {paso_actual}
+    candidatas_validas = [
+        (b, m)
+        for b, m, grp in pasos_restantes
+        if b not in bolsas_excl
+        and (not grp or grp not in grupos_excl)
+        and (b, m) not in excl_pasos_sig
+        and (m is not None or b not in nuevas_saltadas)
+    ]
     if politica != POLITICA_CASCADA or not candidatas_validas:
         return False, bolsas_saltadas, motivos_saltos
     return True, nuevas_saltadas, [*motivos_saltos, f"fallback_agy:{anomalia}"]
@@ -1734,6 +2141,8 @@ def registrar_intento_motor(estado_fb: dict, seleccion: dict) -> dict:
         "motivo_clasificado": motivo_clasificado,
         "motivo_detalle": motivo_detalle,
     }
+    if seleccion.get("tier"):
+        entrada["tier"] = seleccion["tier"]
     if seleccion.get("motivo_override"):
         entrada["motivo_override"] = seleccion["motivo_override"]
     intentos.append(entrada)
@@ -1753,6 +2162,8 @@ def enriquecer_resultado_bolsa(
     motor_pub = "openrouter" if seleccion.get("motor") == "cline" else seleccion.get("motor")
     if seleccion.get("politica") is not None:
         resultado["politica"] = seleccion.get("politica")
+    if seleccion.get("tier") is not None:
+        resultado["tier"] = seleccion.get("tier")
     resultado["motor"] = motor_pub
     resultado["bolsa_id"] = seleccion.get("bolsa_id")
     if seleccion.get("model") is not None and not resultado.get("model"):
@@ -1791,12 +2202,17 @@ def iniciar_estado_fallback(
     return {
         "bolsa_actual": bolsa,
         "modelo_actual": modelo,
+        "_en_fallback": False,
         "motivo_override": motivo_override,
         "bolsas_saltadas": [],
         "motivos_saltos": [],
         "bolsas_saltadas_prev": [],
         "motivos_saltos_prev": [],
+        "bolsas_excluidas": [],
+        "grupos_cuota_excluidos": set(),
+        "pasos_excluidos": [],
         "bolsas_intentadas": set(),
+        "pasos_intentados": set(),
         "intentos_motor": [],
         "_ultimo_intento_sel": None,
         "ultimo_resultado": None,
@@ -1813,16 +2229,21 @@ def resolver_siguiente_bolsa(
     politica: str | None,
     dry_run: bool,
 ) -> tuple[dict | None, dict | None]:
-    """Resuelve la bolsa siguiente y corta si no hay candidatas tras un salto o si se repite bolsa."""
+    """Resuelve el paso `(bolsa_id, model)` siguiente y corta si se agotan o se repite paso."""
+    en_fallback = bool(estado_fb.get("_en_fallback"))
     kwargs_resolver: dict = {
-        "bolsa_override": estado_fb["bolsa_actual"],
-        "modelo_override": estado_fb["modelo_actual"],
+        "bolsa_override": None if en_fallback else estado_fb["bolsa_actual"],
+        "modelo_override": None if en_fallback else estado_fb["modelo_actual"],
         "politica_override": politica,
         "motivo_override": estado_fb.get("motivo_override"),
         "persistir_breaker": not dry_run,
     }
-    if estado_fb["bolsas_saltadas"]:
-        kwargs_resolver["bolsas_excluidas"] = estado_fb["bolsas_saltadas"]
+    if estado_fb.get("bolsas_excluidas"):
+        kwargs_resolver["bolsas_excluidas"] = list(estado_fb["bolsas_excluidas"])
+    if estado_fb.get("pasos_excluidos"):
+        kwargs_resolver["pasos_excluidos"] = list(estado_fb["pasos_excluidos"])
+    if estado_fb.get("grupos_cuota_excluidos"):
+        kwargs_resolver["grupos_cuota_excluidos"] = sorted(estado_fb["grupos_cuota_excluidos"])
     if estado_fb.get("motivos_saltos"):
         kwargs_resolver["motivo_fallback_previo"] = estado_fb["motivos_saltos"][-1]
     try:
@@ -1840,8 +2261,13 @@ def resolver_siguiente_bolsa(
             )
             return None, _adjuntar_validacion_cascada(final, estado_fb)
         raise
+    paso_sel = (
+        str(seleccion["bolsa_id"]),
+        None if seleccion.get("model") is None else str(seleccion["model"]),
+    )
+    pasos_intentados = estado_fb.setdefault("pasos_intentados", set())
     if (
-        seleccion["bolsa_id"] in estado_fb["bolsas_intentadas"]
+        paso_sel in pasos_intentados
         and estado_fb["ultimo_resultado"] is not None
         and estado_fb["ultima_seleccion"] is not None
     ):
@@ -1853,6 +2279,7 @@ def resolver_siguiente_bolsa(
             intentos_motor=estado_fb.get("intentos_motor"),
         )
         return None, _adjuntar_validacion_cascada(final, estado_fb)
+    pasos_intentados.add(paso_sel)
     estado_fb["bolsas_intentadas"].add(seleccion["bolsa_id"])
     if not dry_run:
         registrar_intento_motor(estado_fb, seleccion)
@@ -1862,26 +2289,47 @@ def resolver_siguiente_bolsa(
 def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict) -> dict | None:
     """Evalua fallback tras ejecutar; devuelve None para reintentar o el resultado enriquecido final."""
     registrar_intento_motor(estado_fb, seleccion)
+    bolsa_id = str(seleccion["bolsa_id"])
+    model_sel = None if seleccion.get("model") is None else str(seleccion["model"])
+    paso_actual = (bolsa_id, model_sel)
+    pasos_intentados = estado_fb.setdefault("pasos_intentados", set())
+    pasos_intentados.add(paso_actual)
+    estado_fb["bolsas_intentadas"].add(bolsa_id)
+    bolsas_excluidas = estado_fb.setdefault("bolsas_excluidas", [])
+    grupos_excluidos = estado_fb.setdefault("grupos_cuota_excluidos", set())
+    pasos_excluidos = estado_fb.setdefault("pasos_excluidos", [])
+
     saltadas_prev = list(estado_fb["bolsas_saltadas"])
     motivos_prev = list(estado_fb["motivos_saltos"])
     estado_fb["bolsas_saltadas_prev"] = saltadas_prev
     estado_fb["motivos_saltos_prev"] = motivos_prev
     estado_fb["ultimo_resultado"] = resultado
     estado_fb["ultima_seleccion"] = seleccion
+
     debe_saltar, saltadas, motivos = evaluar_fallback_tras_ejecucion(
         seleccion,
         resultado,
         bolsas_saltadas=saltadas_prev,
         motivos_saltos=motivos_prev,
         politica=seleccion["politica"],
+        pasos_excluidos=pasos_excluidos,
+        bolsas_excluidas=bolsas_excluidas,
+        grupos_cuota_excluidos=grupos_excluidos,
     )
     estado_fb["bolsas_saltadas"] = saltadas
     estado_fb["motivos_saltos"] = motivos
 
     # Compuerta tras CADA nivel (`validar_cada_paso`): valida => detiene la cascada; no valida =>
-    # registra el motivo y cae al siguiente nivel (salvo frenos/errores de tarea, ver corte).
+    # registra el motivo y cae al siguiente paso/bolsa (salvo frenos, denegaciones de seguridad o
+    # errores de tarea, ver `_motivo_corte_cascada`).
     validacion = _validar_paso_cascada(seleccion, resultado, estado_fb)
-    if validacion is not None and validacion["ok"]:
+    corte_seg = _detectar_denegacion_seguridad(resultado, validacion=validacion)
+    if corte_seg is not None:
+        debe_saltar = False
+        estado_fb["corte_cascada"] = corte_seg
+        estado_fb["bolsas_saltadas"] = saltadas_prev
+        estado_fb["motivos_saltos"] = motivos_prev
+    elif validacion is not None and validacion["ok"]:
         debe_saltar = False
         estado_fb["bolsas_saltadas"] = saltadas_prev
         estado_fb["motivos_saltos"] = motivos_prev
@@ -1889,25 +2337,74 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
         corte = _motivo_corte_cascada(resultado, validacion)
         if corte is None and seleccion.get("politica") == POLITICA_CASCADA:
             debe_saltar = True
-            saltadas = [*saltadas_prev, seleccion["bolsa_id"]]
+            saltadas = [*saltadas_prev, bolsa_id]
             motivos = [*motivos_prev, f"validacion:{validacion['motivo']}"[:_MAX_MOTIVO_VALIDACION]]
             estado_fb["bolsas_saltadas"] = saltadas
             estado_fb["motivos_saltos"] = motivos
         elif corte is not None:
             estado_fb["corte_cascada"] = corte
 
+    stderr_str = str(resultado.get("stderr") or "")
+    motivo_ultimo = motivos[-1] if motivos else ""
+    motivo_val = str(validacion.get("motivo") or "") if isinstance(validacion, dict) else ""
+    es_cuota = _es_motivo_cuota_agotada(f"{stderr_str}\n{motivo_ultimo}\n{motivo_val}")
+    es_auth_o_bin = bool(_PATRON_AUTH_O_BINARIO.search(f"{stderr_str}\n{motivo_ultimo}\n{motivo_val}"))
+    grupo_actual = _grupo_cuota_de_bolsa(bolsa_id, seleccion=seleccion)
+
+    if es_cuota and corte_seg is None and not (validacion is not None and validacion["ok"]):
+        if bolsa_id not in bolsas_excluidas:
+            bolsas_excluidas.append(bolsa_id)
+        if grupo_actual:
+            grupos_excluidos.add(grupo_actual)
+        if seleccion.get("motor") == "agy":
+            bloqueada_ya, _ = esta_bloqueada(bolsa_id)
+            if not bloqueada_ya:
+                try:
+                    cfg_brk = cargar_config()
+                    cooldown_brk = int(cfg_brk.get("cooldown_sin_reset_min", COOLDOWN_DEFAULT_MIN))
+                except ConfigBolsasError:
+                    cooldown_brk = COOLDOWN_DEFAULT_MIN
+                bloquear_bolsa(
+                    bolsa_id,
+                    motivo_ultimo or motivo_val or "fallback_agy:cuota",
+                    cooldown_min=cooldown_brk,
+                )
+
     if debe_saltar:
-        candidatas_sig = [
-            b
-            for b in (seleccion.get("candidatas_restantes") or [])
-            if b not in saltadas and b not in estado_fb["bolsas_intentadas"]
+        if paso_actual not in pasos_excluidos:
+            pasos_excluidos.append(paso_actual)
+        if es_auth_o_bin and bolsa_id not in bolsas_excluidas:
+            bolsas_excluidas.append(bolsa_id)
+
+        pasos_restantes = _pasos_restantes_de_seleccion(seleccion)
+        pasos_sig = [
+            (cand_bolsa, cand_model)
+            for cand_bolsa, cand_model, cand_grupo in pasos_restantes
+            if cand_bolsa not in bolsas_excluidas
+            and (not cand_grupo or cand_grupo not in grupos_excluidos)
+            and (cand_bolsa, cand_model) not in pasos_excluidos
+            and (cand_bolsa, cand_model) not in pasos_intentados
+            and (cand_model is not None or cand_bolsa not in estado_fb["bolsas_intentadas"])
         ]
-        if candidatas_sig:
-            estado_fb["bolsa_actual"] = candidatas_sig[0]
-            estado_fb["modelo_actual"] = None
+        if pasos_sig:
+            sig_bolsa, sig_model = pasos_sig[0]
+            estado_fb["bolsa_actual"] = sig_bolsa
+            estado_fb["modelo_actual"] = sig_model
+            estado_fb["_en_fallback"] = True
             return None
+        if es_cuota and grupo_actual and not estado_fb.get("corte_cascada"):
+            estado_fb["corte_cascada"] = f"cuota_grupo_agotada:{grupo_actual}"
         estado_fb["bolsas_saltadas"] = saltadas_prev
         estado_fb["motivos_saltos"] = motivos_prev
+    elif (
+        es_cuota
+        and grupo_actual
+        and corte_seg is None
+        and not (validacion is not None and validacion["ok"])
+        and not estado_fb.get("corte_cascada")
+    ):
+        estado_fb["corte_cascada"] = f"cuota_grupo_agotada:{grupo_actual}"
+
     final = enriquecer_resultado_bolsa(
         resultado,
         seleccion,
@@ -2123,6 +2620,7 @@ def obtener_estado_sistema(
         "politica_activa": cfg.get("politica_activa"),
         "bolsa_forzada": cfg.get("bolsa_forzada"),
         "orden_cascada": list(cfg.get("orden_cascada") or []),
+        "cascada_por_tier": cfg.get("cascada_por_tier"),
         "cooldown_sin_reset_min": cfg.get("cooldown_sin_reset_min", COOLDOWN_DEFAULT_MIN),
         "agy_usage_ok": cuotas_res.get("ok"),
         "agy_usage_error": cuotas_res.get("error"),
