@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -177,30 +178,181 @@ def test_sin_rol_toda_escritura_es_denegada(tmp_path):
 # --------------------------------------------------------------------------- 2. run_command
 
 
-@pytest.mark.parametrize(
-    "comando",
-    [
-        "pytest -q",
-        "python -m pytest -q",
-        ".venv\\Scripts\\python.exe -m pytest -q",
-        "py -3 -m pytest",
-        "git status --short",
-        "git diff --stat",
-        "git log --oneline -5",
-        "git show HEAD",
-        "git branch --show-current",
-        "git rev-parse HEAD",
-        "ruff check .",
-        "ruff check src/core/guard_agy.py --no-cache",
-        "python -m ruff check .",
-        "py -3 -m ruff check src",
-        ".venv\\\\Scripts\\\\python.exe -m ruff check .",
-    ],
+_COMANDOS_PERMITIDOS_GUARDIA = (
+    "pytest",
+    "pytest -q",
+    "pytest.exe -q",
+    ".venv\\Scripts\\pytest.exe -q",
+    ".\\.venv\\Scripts\\pytest.exe -q",
+    ".venv/Scripts/pytest.exe -q",
+    "./.venv/Scripts/pytest.exe -q",
+    "python -m pytest -q",
+    "python.exe -m pytest -q",
+    "python3 -m pytest -q",
+    "py -m pytest -q",
+    "py -3 -m pytest",
+    ".venv\\Scripts\\python.exe -m pytest -q",
+    ".\\.venv\\Scripts\\python.exe -m pytest -q",
+    ".venv/Scripts/python.exe -m pytest -q",
+    "./.venv/Scripts/python.exe -m pytest -q",
+    "git status --short",
+    "git diff --stat",
+    "git log --oneline -5",
+    "git show HEAD",
+    "git branch --show-current",
+    "git rev-parse HEAD",
+    "ruff check .",
+    "ruff.exe check .",
+    ".venv\\Scripts\\ruff.exe check .",
+    ".venv/Scripts/ruff.exe check .",
+    "ruff check src/core/guard_agy.py --no-cache",
+    "python -m ruff check .",
+    "python.exe -m ruff check .",
+    "py -m ruff check .",
+    "py -3 -m ruff check src",
+    ".venv\\Scripts\\python.exe -m ruff check .",
+    ".\\.venv\\Scripts\\python.exe -m ruff check .",
+    ".venv\\\\Scripts\\\\python.exe -m ruff check .",
+    ".venv/Scripts/python.exe -m ruff check .",
+    "./.venv/Scripts/python.exe -m ruff check .",
 )
+
+
+@pytest.mark.parametrize("comando", _COMANDOS_PERMITIDOS_GUARDIA)
 def test_comandos_permitidos(tmp_path, comando):
     payload = _payload("run_command", {"CommandLine": comando})
     decision, motivo, _rc, _out = _decision(tmp_path, payload, rol="programador")
     assert decision == "allow", (comando, motivo)
+
+
+def _cargar_regex_command_settings() -> tuple[list[re.Pattern[str]], list[re.Pattern[str]]]:
+    """Compila las reglas `command(regex:...)` de allow y deny en `config_bolsas_motores.json`."""
+    permisos = json.loads(_CONFIG_BOLSAS.read_text(encoding="utf-8"))["permisos_headless_agy"][
+        "permissions"
+    ]
+    allow_raw = permisos["allow"]
+    deny_raw = permisos["deny"]
+    assert "command(*)" not in allow_raw
+    assert "write_file(*)" not in allow_raw
+
+    def _extraer(reglas: list[str]) -> list[re.Pattern[str]]:
+        compilados: list[re.Pattern[str]] = []
+        for regla in reglas:
+            if not regla.startswith("command(regex:"):
+                continue
+            assert regla.endswith(")"), regla
+            compilados.append(re.compile(regla[len("command(regex:") : -1]))
+        return compilados
+
+    return _extraer(allow_raw), _extraer(deny_raw)
+
+
+def _permitido_en_settings(
+    comando: str,
+    allow_re: list[re.Pattern[str]],
+    deny_re: list[re.Pattern[str]],
+) -> bool:
+    """Simula la precedencia `Deny > Ask > Allow` de `agy --settings` sobre `command(regex:...)`."""
+    if any(patron.search(comando) for patron in deny_re):
+        return False
+    return any(patron.search(comando) for patron in allow_re)
+
+
+def test_paridad_settings_y_guard_agy_comandos_permitidos():
+    """Toda forma permitida por `guard_agy._lista_blanca` coincide con `allow` y no cae en `deny`."""
+    allow_re, deny_re = _cargar_regex_command_settings()
+    for comando in _COMANDOS_PERMITIDOS_GUARDIA:
+        assert _permitido_en_settings(comando, allow_re, deny_re), (
+            f"desalineacion settings vs guard_agy: {comando!r} permitido por la guardia pero no "
+            "por permisos_headless_agy"
+        )
+
+
+@pytest.mark.parametrize(
+    "comando",
+    [
+        "cmd /c pytest -q",
+        "cmd /c .venv\\Scripts\\python.exe -m pytest -q",
+        "pytest; Remove-Item x",
+        "pytest -q; git push",
+        "pytest -q && git push",
+        "pytest -q || git push",
+        "pytest -q | more",
+        "pytest -q > salida.txt",
+        "pytest -q < entrada.txt",
+        "pytest -q $(whoami)",
+        "pytest -q `whoami`",
+        "pytest -q %USERPROFILE%",
+        "pytest -q\n git push",
+        "pytest\ngit push",
+        "pytest\r\nRemove-Item x",
+        "python\n-m pytest -q",
+        "python script.py",
+        'python -c "print(1)"',
+        "python -m http.server",
+        "py -m http.server",
+        "python -m pytest -q .env",
+        "ruff",
+        "ruff format .",
+        "ruff\ncheck .",
+        "python -m ruff format .",
+        ".venv\\Scripts\\python.exe -m ruff format .",
+        "ruff check --fix .",
+        "ruff.exe check --fix .",
+        ".venv\\Scripts\\ruff.exe check --fix .",
+        "ruff check --fix-only .",
+        "ruff check --unsafe-fixes .",
+        "ruff check --add-noqa .",
+        "ruff check --output-file out.txt .",
+        "ruff check --output-file=out.txt .",
+        ".venv\\Scripts\\python.exe -m ruff check --fix .",
+        ".venv\\\\Scripts\\\\python.exe -m ruff check --fix .",
+        "ruff check . && git push",
+        "git push origin main",
+        "git commit -m x",
+        "git checkout -- .",
+        "rm -rf src",
+        "Remove-Item -Recurse logs",
+        "curl https://example.com",
+        "Get-ChildItem env:",
+    ],
+)
+def test_paridad_settings_y_guard_agy_comandos_peligrosos(tmp_path, comando):
+    """Comandos peligrosos: bloqueados en `guard_agy` Y sin allow efectivo en `--settings`."""
+    allow_re, deny_re = _cargar_regex_command_settings()
+    assert not _permitido_en_settings(comando, allow_re, deny_re), (
+        f"comando peligroso permitido por --settings: {comando!r}"
+    )
+    decision, motivo, _rc, _out = _decision(
+        tmp_path, _payload("run_command", {"CommandLine": comando}), rol="programador"
+    )
+    assert decision == "deny", (comando, motivo)
+
+
+def test_settings_conserva_modulos_core_y_audit_secrets_sin_encadenar():
+    """La regla 3 conserva `-m src.core.<modulo>` y `-m src.systems.radar.audit_secrets` anclados."""
+    allow_re, deny_re = _cargar_regex_command_settings()
+    permitidos = (
+        ".venv\\Scripts\\python.exe -m src.core.candado_ssot --check",
+        ".\\.venv\\Scripts\\python.exe -m src.core.gen_indice_bitacora --check",
+        ".venv/Scripts/python.exe -m src.core.memoria_check --check",
+        "./.venv/Scripts/python.exe -m src.systems.radar.audit_secrets",
+        ".venv\\Scripts\\python.exe -m src.systems.radar.audit_secrets",
+    )
+    for comando in permitidos:
+        assert _permitido_en_settings(comando, allow_re, deny_re), comando
+
+    bloqueados = (
+        "cmd /c .venv\\Scripts\\python.exe -m src.core.candado_ssot --check",
+        ".venv\\Scripts\\python.exe -m src.core.candado_ssot --check; Remove-Item x",
+        ".venv\\Scripts\\python.exe -m src.core.candado_ssot --check && git push",
+        ".venv\\Scripts\\python.exe -m src.core.candado_ssot --check\ngit push",
+        ".venv\\Scripts\\python.exe -m src.core.candado_ssot > salida.txt",
+        ".venv\\Scripts\\python.exe -m src.core.candado_ssot --check .env",
+        ".venv\\Scripts\\python.exe -m http.server",
+    )
+    for comando in bloqueados:
+        assert not _permitido_en_settings(comando, allow_re, deny_re), comando
 
 
 @pytest.mark.parametrize(
@@ -213,6 +365,11 @@ def test_comandos_permitidos(tmp_path, comando):
         "Remove-Item -Recurse logs",
         "python script.py",
         "python -c \"print(1)\"",
+        "python -m http.server",
+        "py -m http.server",
+        "cmd /c pytest -q",
+        "cmd /c .venv\\Scripts\\python.exe -m pytest -q",
+        "pytest; Remove-Item x",
         "curl https://example.com",
         "Get-ChildItem env:",
         "pytest -q; git push",

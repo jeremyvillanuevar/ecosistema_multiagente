@@ -103,6 +103,26 @@ _RUFF_FLAGS_ESCRITURA = ("--fix", "--fix-only", "--unsafe-fixes", "--add-noqa", 
 #: Metacaracteres de cmd.exe/PowerShell que permiten encadenar, redirigir o expandir.
 _METACARACTERES_PROHIBIDOS = (";", "&", "|", ">", "<", "`", "$(", "\n", "\r", "%", "^", "!")
 
+# --- Modo PLANIFICADOR (solo lectura) -------------------------------------------------------
+#: Variable que marca un despacho como PLANIFICADOR. La fija `src/core/flujo.py` y SOLO mientras
+#: crea el proceso de ese despacho (el hijo la hereda en el `Popen`). Es DISTINTA de
+#: `ECOSISTEMA_DELEGATION_DEPTH`, que no se toca.
+ENV_MODO_PLANIFICADOR = "ECOSISTEMA_MODO_PLANIFICADOR"
+#: Valores que NO activan el modo (todo lo demas lo activa: fail-closed).
+_VALORES_INACTIVO = frozenset({"", "0", "false", "no", "off", "none"})
+
+
+def modo_planificador_activo(entorno: dict | None = None) -> bool:
+    """True si el despacho en curso es el PLANIFICADOR (solo lectura).
+
+    Fail-closed: cualquier valor que no sea explicitamente inactivo activa el modo, de modo que un
+    valor raro nunca deja escribir al planificador.
+    """
+    valores = os.environ if entorno is None else entorno
+    return str(valores.get(ENV_MODO_PLANIFICADOR, "")).strip().lower() not in _VALORES_INACTIVO
+
+
+
 _CLAVES_LLAMADA = ("toolCall", "tool_call", "toolUse", "tool_use", "tool")
 
 _BARRERA: tuple | None = None
@@ -555,8 +575,19 @@ def evaluar_llamada(
     herramienta = (nombre or "").strip().lower()
     if not herramienta:
         return True, "payload_invalido", "la llamada no declara herramienta"
+    # Capa del PLANIFICADOR (ADR-002 punto 7): un despacho de solo lectura no escribe NI ejecuta.
+    # Solo AGREGA denegaciones (la lectura sigue permitida): no debilita ninguna regla previa.
+    if modo_planificador_activo() and (
+        herramienta in _HERRAMIENTAS_ESCRITURA or herramienta in _HERRAMIENTAS_COMANDO
+    ):
+        return (
+            True,
+            "modo_planificador",
+            f"el despacho es PLANIFICADOR (solo lectura): '{herramienta}' esta denegada",
+        )
     if herramienta in _HERRAMIENTAS_ESCRITURA:
         return _evaluar_escritura(herramienta, args, raiz, cwd)
+
     if herramienta in _HERRAMIENTAS_COMANDO:
         return _evaluar_run_command(args, raiz)
     if herramienta in _HERRAMIENTAS_DENEGADAS or herramienta.startswith(

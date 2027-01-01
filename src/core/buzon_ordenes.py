@@ -90,6 +90,10 @@ DETALLE_SIN_CIERRE = "sin_cierre_en_espera"
 DETALLE_SIMULADO = "simulado"
 DETALLE_ROL_DESCONOCIDO = "rol_desconocido"
 DETALLE_PROFUNDIDAD = "profundidad_no_permitida"
+# Orden atendida por el orquestador determinista (`/flujo`, OPT-IN) y su rechazo por config.
+DETALLE_FLUJO = "flujo"
+DETALLE_FLUJO_DESACTIVADO = "flujo_desactivado"
+
 
 # Marca que encabeza la respuesta de una orden despachada por FALLBACK (S2.32): Jeremy debe ver en
 # el primer renglon que el rol no se infirio con seguridad y que la atendio el rol de respaldo.
@@ -120,6 +124,11 @@ ROL_SIN_CONTENIDO = "consulta-genealogia"
 # Prefijo explicito de rol en el texto: `/rol <id> <resto>` o `/rol@<bot> <id> <resto>`.
 _PATRON_ROL = re.compile(r"^\s*/rol(?:@\S+)?\s+(\S+)\s*(.*)$", re.IGNORECASE | re.DOTALL)
 
+# Prefijo OPT-IN del orquestador determinista: `/flujo <pedido>` o `/flujo@<bot> <pedido>`.
+# Solo se atiende si `flujo_activo` esta encendido en `config_buzon.json` (apagado por defecto).
+_PATRON_FLUJO = re.compile(r"^\s*/flujo(?:@\S+)?\b\s*(.*)$", re.IGNORECASE | re.DOTALL)
+
+
 _CONFIG = Path(__file__).resolve().parent / "config_buzon.json"
 
 # Defaults en el codigo: si `config_buzon.json` falta o trae basura, el buzon sigue con estos
@@ -147,6 +156,10 @@ _DEFECTOS = {
     "long_poll_s": 20.0,
     "limite_updates": 10,
     "telegram_activo": True,
+    # Orquestador determinista (`/flujo`, ADR-002 punto 7): APAGADO por defecto y activado SOLO
+    # por esta clave de configuracion (nunca por variable de entorno). Con `false`, una orden
+    # `/flujo` se rechaza con un mensaje claro y NO se despacha nada.
+    "flujo_activo": False,
 }
 
 
@@ -768,6 +781,114 @@ def _esperar_orden(salida, clave, resultado, config, monitorear) -> dict:
     return resp_mon
 
 
+def _pedido_flujo(orden) -> str | None:
+    """Pedido de una orden `/flujo ...` (None si la orden NO usa ese prefijo explicito)."""
+    coincidencia = _PATRON_FLUJO.match(orden.get("texto") or "")
+    if not coincidencia:
+        return None
+    return (coincidencia.group(1) or "").strip()
+
+
+def _procesar_orden_flujo(
+    orden,
+    pedido,
+    *,
+    config,
+    ejecutar_flujo=None,
+    ahora=None,
+):
+    """Atiende una orden `/flujo` con el orquestador determinista (OPT-IN, apagado por defecto).
+
+    Frenos que se mantienen igual que en la via directa: tope diario del buzon y tope por orden
+    (el flujo ademas trae sus propios topes: 5 pasos, 8 despachos y US$0.10). Si `flujo_activo`
+    esta apagado, la orden se BLOQUEA con un mensaje claro: nunca se despacha el texto crudo.
+    """
+    orden_id = int(orden["id"])
+    if not config.get("flujo_activo", False):
+        logger.warning(f"Buzon: orden {orden_id} pide /flujo con el flujo desactivado")
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.BLOQUEADA,
+            detalle=DETALLE_FLUJO_DESACTIVADO,
+            respuesta=(
+                "El orquestador de flujos esta desactivado (config_buzon.json: "
+                'flujo_activo=false). No se despacho nada. Actívalo con "flujo_activo": true.'
+            ),
+            ahora=ahora,
+        )
+    if not pedido:
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.BLOQUEADA,
+            detalle=DETALLE_FLUJO_DESACTIVADO,
+            respuesta="La orden /flujo no trae pedido: escribe '/flujo <pedido>'. No se despacho.",
+            ahora=ahora,
+        )
+    gasto = buzon_cola.gasto_del_dia(ahora=ahora)
+    if gasto >= config["tope_diario_usd"]:
+        logger.warning(f"Buzon: orden {orden_id} bloqueada por tope diario (US$ {gasto:.4f})")
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.BLOQUEADA,
+            detalle=DETALLE_TOPE_DIARIO,
+            respuesta=(
+                f"Tope diario del buzon alcanzado (US$ {gasto:.2f} de "
+                f"US$ {config['tope_diario_usd']:.2f}): no se despacho nada."
+            ),
+            ahora=ahora,
+        )
+    if ejecutar_flujo is None:
+        # Import perezoso: la via directa del buzon NO carga el orquestador.
+        from src.core.flujo import TOPE_USD_FLUJO
+        from src.core.flujo import ejecutar as ejecutar_flujo
+
+        tope = min(TOPE_USD_FLUJO, float(config["tope_orden_usd"]))
+    else:
+        tope = float(config["tope_orden_usd"])
+    try:
+        estado = ejecutar_flujo(pedido, tope_usd_total=tope)
+    except Exception as exc:  # noqa: BLE001 - un flujo roto no puede tumbar el buzon
+        logger.error(f"Buzon: el flujo de la orden {orden_id} fallo ({type(exc).__name__})")
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.ERROR,
+            detalle=f"flujo_fallo:{type(exc).__name__}",
+            respuesta="El orquestador de flujos fallo; revisa el log del ecosistema.",
+            ahora=ahora,
+        )
+    texto = getattr(estado, "estado", "") or "error"
+    costo = float(getattr(estado, "costo_usd", 0.0) or 0.0)
+    detalle = f"{DETALLE_FLUJO}:{texto}"
+    respuesta = _texto_respuesta(_informe_flujo(estado), config["max_largo_respuesta_guardada"])
+    if texto == "completado":
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.CERRADA,
+            detalle=detalle,
+            respuesta=respuesta,
+            costo_usd=costo,
+            ahora=ahora,
+        )
+    return buzon_cola.cerrar(
+        orden_id,
+        buzon_cola.ERROR,
+        detalle=detalle,
+        respuesta=respuesta,
+        costo_usd=costo,
+        ahora=ahora,
+    )
+
+
+def _informe_flujo(estado) -> str:
+    """Informe legible del flujo (delegado en `flujo.texto_informe`, con respaldo defensivo)."""
+    try:
+        from src.core.flujo import texto_informe
+
+        return texto_informe(estado)
+    except Exception:  # noqa: BLE001 - el informe nunca puede tumbar el cierre de la orden
+        return f"flujo {getattr(estado, 'flujo_id', '?')}: {getattr(estado, 'estado', 'error')}"
+
+
 def _procesar_orden(
     orden,
     config=None,
@@ -775,10 +896,15 @@ def _procesar_orden(
     monitorear=None,
     enrutar_fn=None,
     ahora=None,
+    ejecutar_flujo=None,
 ):
     """Atiende UNA orden ya tomada de la cola y devuelve su fila cerrada.
 
     Orden de comprobaciones (fail-closed; ninguna gasta dinero antes de decidir):
+    0. Prefijo `/flujo` (o `/flujo@bot`): la orden se atiende con el orquestador determinista
+       (`src/core/flujo.py`) SOLO si `flujo_activo` esta encendido en la configuracion; si esta
+       apagado se bloquea con un mensaje claro y no se despacha nada. Cualquier otra orden sigue
+       la via directa de siempre (pasos 1-4).
     1. Rol: explicito o `enrutar`. Si el enrutamiento cae en `fallback`, se despacha al rol de
        respaldo del SSOT (`arquitecto-ecosistema`) marcando la orden (S2.32): Jeremy pidio que una
        consulta abierta no se quede sin atender. Un rol de `roles_no_despachables` no se lanza.
@@ -801,6 +927,18 @@ def _procesar_orden(
     despachar = lanzar_agente_rol if despachar is None else despachar
     monitorear = monitorizar_compacto if monitorear is None else monitorear
     orden_id = int(orden["id"])
+
+    # OPT-IN del orquestador determinista: SOLO las ordenes que empiezan por `/flujo`. Cualquier
+    # otra orden sigue exactamente la via directa de siempre (mismo rol, mismo despacho).
+    pedido_flujo = _pedido_flujo(orden)
+    if pedido_flujo is not None:
+        return _procesar_orden_flujo(
+            orden,
+            pedido_flujo,
+            config=config,
+            ejecutar_flujo=ejecutar_flujo,
+            ahora=ahora,
+        )
 
     decision = _rol_de_orden(orden, enrutar_fn=enrutar_fn)
     por_fallback = decision["metodo"] == METODO_FALLBACK
