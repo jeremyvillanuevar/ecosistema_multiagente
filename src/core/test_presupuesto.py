@@ -552,6 +552,65 @@ def test_reporte_con_base_sin_tabla_finops_no_falla(tmp_path):
     assert datos["totales"]["por_fuente"] == {"agentes": 0.03}
 
 
+def test_fecha_lima_de_texto_normaliza_los_tres_formatos_a_lima():
+    # ISO con offset de Lima (-05:00) y llamada retrocompatible con 1 argumento.
+    assert presupuesto._fecha_lima_de_texto("2026-12-14T23:30:00-05:00") == "2026-12-14"
+    # ISO UTC con Z y +00:00 que caen en el dia/mes/anio anterior en America/Lima.
+    assert presupuesto._fecha_lima_de_texto("2026-12-01T02:30:00Z") == "2026-11-30"
+    assert (
+        presupuesto._fecha_lima_de_texto(
+            "2027-01-01T04:59:59+00:00", sistema="radar", agente="curador"
+        )
+        == "2026-12-31"
+    )
+    # Formato naive/UTC de SQLite/radar (con espacio) que cae en el dia/mes anterior en Lima.
+    assert (
+        presupuesto._fecha_lima_de_texto(
+            "2026-12-01 01:15:00", sistema="radar", agente="radar_v2"
+        )
+        == "2026-11-30"
+    )
+    assert (
+        presupuesto._fecha_lima_de_texto(
+            "2026-12-01 06:00:00", sistema="radar", agente="radar_v2"
+        )
+        == "2026-12-01"
+    )
+    # Entradas invalidas o vacias devuelven None.
+    assert presupuesto._fecha_lima_de_texto(None) is None
+    assert presupuesto._fecha_lima_de_texto("") is None
+    assert presupuesto._fecha_lima_de_texto("no-es-fecha") is None
+    assert presupuesto._fecha_lima_de_texto(12345) is None
+
+
+def test_reporte_mapea_timestamps_finops_utc_y_radar_al_dia_lima_correcto(tmp_path):
+    db = tmp_path / "ecosistema_utc.db"
+    _crear_db(
+        db,
+        [
+            ("2026-11-30T18:00:00-05:00", "genealogia", "AgenteTranscriptor", "gpt-4o", 0.01),
+            ("2026-12-01T02:00:00Z", "radar", "curador", "cohere/x", 0.02),
+            ("2026-12-01T03:30:00+00:00", "radar", "curador", "cohere/x", 0.03),
+            ("2026-12-01 01:45:00", "radar", "radar_v2", "cohere/x", 0.04),
+            ("2026-12-01 06:00:00", "radar", "radar_v2", "cohere/x", 0.05),
+        ],
+    )
+    sin_ledger = tmp_path / "no_existe.jsonl"
+
+    datos = reporte(sin_ledger, db)
+    assert datos["db"]["disponible"] is True
+    assert datos["totales"]["por_dia"] == {"2026-11-30": 0.1, "2026-12-01": 0.05}
+    assert datos["totales"]["general"] == pytest.approx(0.15)
+
+    nov = reporte(sin_ledger, db, desde="2026-11-01", hasta="2026-11-30")
+    assert nov["n_filas"] == 4
+    assert nov["totales"]["por_dia"] == {"2026-11-30": 0.1}
+
+    dic = reporte(sin_ledger, db, desde="2026-12-01", hasta="2026-12-31")
+    assert dic["n_filas"] == 1
+    assert dic["totales"]["por_dia"] == {"2026-12-01": 0.05}
+
+
 def test_cli_reporte_json_y_tabla(tmp_path, capsys):
     ledger = _ledger_demo(tmp_path)
     db = tmp_path / "ecosistema.db"

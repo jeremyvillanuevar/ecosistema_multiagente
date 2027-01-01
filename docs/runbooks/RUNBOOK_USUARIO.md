@@ -236,12 +236,12 @@ Resumen rápido:
 ## Fechas y horas (America/Lima, UTC-5)
 
 Toda fecha u hora escrita o mostrada por el ecosistema usa hora de Lima (`America/Lima`, UTC-5)
-a traves del helper central `src/core/tiempo_lima.py` (Python) y `scripts/tiempo_lima.ps1`
-(PowerShell). Los metadatos tecnicos internos en UTC (p. ej. timestamps de almacenamiento de
+a través del helper central `src/core/tiempo_lima.py` (Python) y `scripts/tiempo_lima.ps1`
+(PowerShell). Los metadatos técnicos internos en UTC (p. ej. timestamps de almacenamiento de
 despachos o sellos internos) solo se convierten a Lima al mostrarse a personas.
 
-La prueba estatica `src/core/test_tiempo_estatico.py` verifica esta regla automaticamente en CI
-(`pytest`) sobre todo el codigo Python y `scripts/*.ps1`.
+La prueba estática `src/core/test_tiempo_estatico.py` verifica esta regla automáticamente en CI
+(`pytest`) sobre todo el código Python y `scripts/*.ps1`.
 
 ## 7. Mantenimiento de este runbook
 

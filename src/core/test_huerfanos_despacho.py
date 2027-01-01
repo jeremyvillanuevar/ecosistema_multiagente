@@ -168,16 +168,18 @@ def test_cerrar_veta_un_pid_que_revive_y_un_grupo_que_no_es_huerfano(monkeypatch
 
 def test_check_devuelve_rc_1_con_huerfano_y_rc_0_sin_el(monkeypatch, tmp_path):
     _panel, logs = _aislar(monkeypatch, tmp_path)
+    monkeypatch.setattr(hd, "_pid_vivo_por_defecto", lambda pid: False)
     assert hd._main(["--dir", str(logs), "--check"]) == 0
 
     _grupo(logs, "lll", pid=1212)
-    # `--check` sin `--cerrar` no escribe nada y detecta el huerfano con el pid real (muerto).
+    # `--check` sin `--cerrar` no escribe nada y detecta el huerfano con el pid muerto.
     assert hd._main(["--dir", str(logs), "--check"]) == 1
     assert not (logs / "deleg_lll.cierre.json").exists()
 
 
 def test_la_cli_no_escribe_sin_cerrar(monkeypatch, tmp_path):
     _panel, logs = _aislar(monkeypatch, tmp_path)
+    monkeypatch.setattr(hd, "_pid_vivo_por_defecto", lambda pid: False)
     _grupo(logs, "mmm", pid=1313)
     antes = sorted(ruta.name for ruta in logs.iterdir())
     assert hd._main(["--dir", str(logs)]) == 0

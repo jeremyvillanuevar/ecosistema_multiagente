@@ -41,6 +41,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from src.core import tiempo_lima
 from src.core.tiempo_lima import ZONA_LIMA
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -730,14 +731,12 @@ def _fecha_lima_desde_ts(ts):
         return None
 
 
-def _fecha_lima_de_texto(texto):
-    """Fecha (YYYY-MM-DD) de un `timestamp_lima` ISO (`2026-12-14T10:00:00-05:00`)."""
-    if not isinstance(texto, str) or len(texto) < 10:
+def _fecha_lima_de_texto(texto, sistema=None, agente=None):
+    """Fecha (YYYY-MM-DD) en Lima (UTC-5) de un `timestamp_lima` de `finops_log`; None si no se puede parsear."""
+    dt = tiempo_lima.parsear_timestamp_finops(texto, sistema=sistema, agente=agente)
+    if dt is None:
         return None
-    fecha = texto[:10]
-    if fecha[4:5] == "-" and fecha[7:8] == "-":
-        return fecha
-    return None
+    return dt.date().isoformat()
 
 
 def _sesion_de_ledger(obj) -> str:
@@ -818,7 +817,9 @@ def _filas_finops(ruta_db):
             continue
         filas.append(
             {
-                "fecha_lima": _fecha_lima_de_texto(timestamp_lima),
+                "fecha_lima": _fecha_lima_de_texto(
+                    timestamp_lima, sistema=sistema, agente=agente
+                ),
                 "fuente": "finops_log",
                 "sistema": sistema or "finops_log",
                 "sesion": "finops_log",
