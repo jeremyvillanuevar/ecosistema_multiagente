@@ -429,3 +429,250 @@ def test_shared_db_sigue_denegado_en_el_settings_del_arbol_real(rol):
         assert _permitida(settings, ruta) is False, (rol, ruta)
 
 
+# --- 6. Paso 4: aprobaciones Nivel 2 por `(despacho_id, rol, ruta)` y cableado `preparar_ejecucion` ---
+
+
+def test_registro_aprobaciones_nivel2_persiste_valida_y_rechaza_prohibidas(tmp_path):
+    """Solo se registran rutas exactas de `nivel_2_en`; nunca protegidas, globs ni ajenas."""
+    reg_path = tmp_path / "aprobaciones_nivel2.json"
+    entrada = politica_escritura_agy.registrar_aprobacion_nivel2(
+        "desp-001",
+        "documentador",
+        "shared/PROTOCOLOS_OPERATIVOS.md",
+        aprobado_por="Jeremy",
+        motivo="actualizacion aprobada",
+        ruta_registro=reg_path,
+    )
+    assert entrada["despacho_id"] == "desp-001"
+    assert entrada["rol"] == "documentador"
+    assert entrada["ruta"] == "shared/PROTOCOLOS_OPERATIVOS.md"
+    assert entrada["ts"].endswith("-05:00")
+
+    assert politica_escritura_agy.aprobaciones_nivel2_para_despacho(
+        "desp-001", "documentador", ruta_registro=reg_path
+    ) == ["shared/PROTOCOLOS_OPERATIVOS.md"]
+    assert politica_escritura_agy.tiene_aprobacion_nivel2(
+        "desp-001", "documentador", "shared/PROTOCOLOS_OPERATIVOS.md", ruta_registro=reg_path
+    )
+    # Otro despacho, otro rol u otra ruta -> False
+    assert not politica_escritura_agy.tiene_aprobacion_nivel2(
+        "desp-002", "documentador", "shared/PROTOCOLOS_OPERATIVOS.md", ruta_registro=reg_path
+    )
+    assert not politica_escritura_agy.tiene_aprobacion_nivel2(
+        "desp-001", "programador", "shared/PROTOCOLOS_OPERATIVOS.md", ruta_registro=reg_path
+    )
+    assert not politica_escritura_agy.tiene_aprobacion_nivel2(
+        "desp-001", "documentador", "shared/RADAR_TECNOLOGICO.md", ruta_registro=reg_path
+    )
+
+    # Rutas prohibidas o invalidas -> ValueError (fail-closed)
+    for rol, ruta in (
+        ("arquitecto-ecosistema", ".agents/hooks.json"),
+        ("arquitecto-ecosistema", "shared/db/ecosistema.db"),
+        ("arquitecto-ecosistema", ".git/config"),
+        ("arquitecto-ecosistema", ".env"),
+        ("arquitecto-ecosistema", ".env.local"),
+        ("arquitecto-ecosistema", ".cline/rules/**"),
+        ("admin-genealogia", "*.ged"),
+        ("programador", "src/core/config_roles_modelos.json"),
+        ("documentador", "shared/RADAR_TECNOLOGICO.md"),
+        ("rol-inexistente", "AGENTS.md"),
+    ):
+        with pytest.raises(ValueError):
+            politica_escritura_agy.registrar_aprobacion_nivel2(
+                "desp-001", rol, ruta, ruta_registro=reg_path
+            )
+
+    # Manipulacion manual del JSON con rutas protegidas -> ignoradas al leer
+    reg_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "aprobaciones": [
+                    {"despacho_id": "desp-x", "rol": "arquitecto-ecosistema", "ruta": ".agents/hooks.json"},
+                    {"despacho_id": "desp-x", "rol": "arquitecto-ecosistema", "ruta": "shared/db/x.db"},
+                    {"despacho_id": "desp-x", "rol": "arquitecto-ecosistema", "ruta": ".env"},
+                    {"despacho_id": "desp-x", "rol": "programador", "ruta": "src/core/config_roles_modelos.json"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        politica_escritura_agy.aprobaciones_nivel2_para_despacho(
+            "desp-x", "arquitecto-ecosistema", ruta_registro=reg_path
+        )
+        == []
+    )
+    assert (
+        politica_escritura_agy.aprobaciones_nivel2_para_despacho(
+            "desp-x", "programador", ruta_registro=reg_path
+        )
+        == []
+    )
+
+
+def test_politica_y_aplicar_frontera_nivel2_con_y_sin_aprobacion(tmp_path):
+    """Sin aprobacion todo Nivel 2 sigue en deny; con aprobacion solo se abre la terna exacta."""
+    repo = _crear_repo(tmp_path)
+    reg_path = tmp_path / "aprobaciones_nivel2.json"
+
+    # 1) Sin aprobaciones: Nivel 2 en deny y comportamiento identico al actual
+    allow_sin, deny_sin = politica_escritura_agy.politica_write_file("documentador", raiz=repo)
+    assert "shared/PROTOCOLOS_OPERATIVOS.md" in deny_sin
+    assert "shared/PROTOCOLOS_OPERATIVOS.md" not in allow_sin
+
+    settings_sin = politica_escritura_agy.aplicar_frontera_rol(
+        _settings_base(), "documentador", raiz=repo
+    )
+    assert _permitida(settings_sin, "shared/PROTOCOLOS_OPERATIVOS.md") is False
+    assert "write_file(.agents)" in settings_sin["permissions"]["deny"]
+
+    # 2) Con aprobacion explicita registrada para `(desp-doc, documentador, shared/PROTOCOLOS_OPERATIVOS.md)`
+    politica_escritura_agy.registrar_aprobacion_nivel2(
+        "desp-doc",
+        "documentador",
+        "shared/PROTOCOLOS_OPERATIVOS.md",
+        ruta_registro=reg_path,
+    )
+    allow_con, deny_con = politica_escritura_agy.politica_write_file(
+        "documentador", raiz=repo, despacho_id="desp-doc", ruta_registro=reg_path
+    )
+    assert "shared/PROTOCOLOS_OPERATIVOS.md" in allow_con
+    assert "shared/PROTOCOLOS_OPERATIVOS.md" not in deny_con
+
+    settings_con = politica_escritura_agy.aplicar_frontera_rol(
+        _settings_base(),
+        "documentador",
+        raiz=repo,
+        despacho_id="desp-doc",
+        ruta_registro=reg_path,
+    )
+    assert _permitida(settings_con, "shared/PROTOCOLOS_OPERATIVOS.md") is True
+    assert "write_file(shared/PROTOCOLOS_OPERATIVOS.md)" in settings_con["permissions"]["allow"]
+    assert "write_file(.agents)" in settings_con["permissions"]["deny"]
+
+    # Otro despacho no hereda la aprobacion
+    settings_otro = politica_escritura_agy.aplicar_frontera_rol(
+        _settings_base(),
+        "documentador",
+        raiz=repo,
+        despacho_id="desp-otro",
+        ruta_registro=reg_path,
+    )
+    assert _permitida(settings_otro, "shared/PROTOCOLOS_OPERATIVOS.md") is False
+
+    # 3) Arquitecto con aprobacion de SSOT: solo se abre el SSOT y .agents/shared/db/.env siguen en deny
+    politica_escritura_agy.registrar_aprobacion_nivel2(
+        "desp-arq",
+        "arquitecto-ecosistema",
+        "src/core/config_roles_modelos.json",
+        ruta_registro=reg_path,
+    )
+    settings_arq = politica_escritura_agy.aplicar_frontera_rol(
+        _settings_base(),
+        "arquitecto-ecosistema",
+        raiz=repo,
+        despacho_id="desp-arq",
+        aprobaciones_nivel2=[".agents/hooks.json", "shared/db/ecosistema.db", ".env"],
+        ruta_registro=reg_path,
+    )
+    assert _permitida(settings_arq, "src/core/config_roles_modelos.json") is True
+    assert _permitida(settings_arq, "docs/memoria/decisiones.md") is False
+    assert _permitida(settings_arq, ".agents/hooks.json") is False
+    assert _permitida(settings_arq, "shared/db/ecosistema.db") is False
+    assert _permitida(settings_arq, ".env") is False
+    assert "write_file(.agents)" in settings_arq["permissions"]["deny"]
+
+
+def test_preparar_ejecucion_propaga_despacho_id_y_aprobaciones_nivel2(tmp_path, monkeypatch):
+    """`bolsas_motores.preparar_ejecucion` expone `ECOSISTEMA_DESPACHO_ID` y aplica Nivel 2 aprobado."""
+    repo = _crear_repo(tmp_path)
+    reg_path = tmp_path / "aprobaciones_nivel2.json"
+    monkeypatch.setattr(roles_repo, "_ROOT", repo)
+    monkeypatch.setenv(politica_escritura_agy.ENV_APROBACIONES_NIVEL2, str(reg_path))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.delenv(politica_escritura_agy.ENV_DESPACHO_ID, raising=False)
+
+    politica_escritura_agy.registrar_aprobacion_nivel2(
+        "desp-n2-42",
+        "arquitecto-ecosistema",
+        "src/core/config_roles_modelos.json",
+        ruta_registro=reg_path,
+    )
+
+    def _sel_con_settings(rol: str) -> dict:
+        return {
+            "agent_id": rol,
+            "bolsa_id": "agy-gemini",
+            "motor": "agy",
+            "provider": "agy",
+            "model": "gemini-4-neon-xhigh",
+            "prioridad": "max",
+            "modo_permisos": "auto",
+            "settings_agy": _settings_base(),
+        }
+
+    cmd, env, _env_vig = bolsas_motores.preparar_ejecucion(
+        "arquitecto-ecosistema",
+        "actualizar SSOT aprobado",
+        _sel_con_settings("arquitecto-ecosistema"),
+        timeout=60,
+        json_output=True,
+        yolo=True,
+        profundidad=0,
+        proposito="diario",
+        construir_cline_fn=roles_repo.construir_comando,
+        aplicar_proposito_fn=lambda c, _p: c,
+        entorno_proposito_fn=lambda e, _p: e,
+        sin_llave_fn=lambda e: e,
+        despacho_id="desp-n2-42",
+    )
+    assert env[politica_escritura_agy.ENV_DESPACHO_ID] == "desp-n2-42"
+    settings = json.loads(cmd[cmd.index("--settings") + 1])
+    assert _permitida(settings, "src/core/config_roles_modelos.json") is True
+    assert _permitida(settings, "docs/memoria/decisiones.md") is False
+    assert "write_file(.agents)" in settings["permissions"]["deny"]
+    assert "write_file(shared/db)" in settings["permissions"]["deny"]
+    assert "write_file(.env)" in settings["permissions"]["deny"]
+
+    # Otro despacho_id: el SSOT vuelve a estar denegado
+    cmd_otro, env_otro, _ = bolsas_motores.preparar_ejecucion(
+        "arquitecto-ecosistema",
+        "otro despacho",
+        _sel_con_settings("arquitecto-ecosistema"),
+        timeout=60,
+        json_output=True,
+        yolo=True,
+        profundidad=0,
+        proposito="diario",
+        construir_cline_fn=roles_repo.construir_comando,
+        aplicar_proposito_fn=lambda c, _p: c,
+        entorno_proposito_fn=lambda e, _p: e,
+        sin_llave_fn=lambda e: e,
+        despacho_id="desp-n2-otro",
+    )
+    assert env_otro[politica_escritura_agy.ENV_DESPACHO_ID] == "desp-n2-otro"
+    settings_otro = json.loads(cmd_otro[cmd_otro.index("--settings") + 1])
+    assert _permitida(settings_otro, "src/core/config_roles_modelos.json") is False
+
+    # Otro rol con el mismo despacho_id: denegado
+    cmd_prog, _env_prog, _ = bolsas_motores.preparar_ejecucion(
+        "programador",
+        "mismo despacho distinto rol",
+        _sel_con_settings("programador"),
+        timeout=60,
+        json_output=True,
+        yolo=True,
+        profundidad=0,
+        proposito="diario",
+        construir_cline_fn=roles_repo.construir_comando,
+        aplicar_proposito_fn=lambda c, _p: c,
+        entorno_proposito_fn=lambda e, _p: e,
+        sin_llave_fn=lambda e: e,
+        despacho_id="desp-n2-42",
+    )
+    settings_prog = json.loads(cmd_prog[cmd_prog.index("--settings") + 1])
+    assert _permitida(settings_prog, "src/core/config_roles_modelos.json") is False
+
+

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import fronteras_roles, roles_repo
+from src.core import fronteras_roles, guard_agy, politica_escritura_agy, roles_repo
 
 _RAIZ = Path(__file__).resolve().parents[2]
 _ADAPTADOR = _RAIZ / "src" / "core" / "guard_agy.py"
@@ -57,6 +57,12 @@ def _correr(
     log_path = tmp_path / "barrera_comandos.jsonl"
     env = dict(os.environ)
     env.pop(fronteras_roles.ENV_ROL, None)
+    env.pop(guard_agy.ENV_DESPACHO_ID, None)
+    env.pop(guard_agy.ENV_MCP_ALLOWLIST, None)
+    env.pop(guard_agy.ENV_MODO_PLANIFICADOR, None)
+    env[politica_escritura_agy.ENV_APROBACIONES_NIVEL2] = str(
+        tmp_path / "aprobaciones_nivel2.json"
+    )
     if rol:
         env[fronteras_roles.ENV_ROL] = rol
     env["BARRERA_LOG_PATH"] = str(log_path)
@@ -76,11 +82,15 @@ def _correr(
 
 
 def _decision(
-    tmp_path: Path, payload: object, *, rol: str | None = None
+    tmp_path: Path,
+    payload: object,
+    *,
+    rol: str | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[str, str, int, str]:
     """Devuelve `(decision, reason, rc, stdout)` exigiendo UNA linea JSON y rc 0."""
     texto = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
-    rc, out, _log = _correr(tmp_path, texto, rol=rol)
+    rc, out, _log = _correr(tmp_path, texto, rol=rol, extra_env=extra_env)
     lineas = [linea for linea in out.splitlines() if linea.strip()]
     assert rc == 0, f"el adaptador debe salir con 0 (rc={rc}, stdout={out!r})"
     assert len(lineas) == 1, f"stdout debe ser UNA sola linea JSON: {out!r}"
@@ -201,6 +211,21 @@ _COMANDOS_PERMITIDOS_GUARDIA = (
     "git show HEAD",
     "git branch --show-current",
     "git rev-parse HEAD",
+    "git ls-files",
+    "git ls-files src/core",
+    "git grep _GIT_LECTURA src/core/guard_agy.py",
+    "Get-ChildItem",
+    "Get-ChildItem src/core",
+    "Get-Content README.md",
+    "Select-String -Pattern guard_agy -Path src/core/guard_agy.py",
+    "Test-Path src/core",
+    "Get-Process",
+    "Measure-Object",
+    ".venv\\Scripts\\python.exe -m src.core.gen_indice_docs --check",
+    ".venv\\Scripts\\python.exe -m src.core.memoria_check --check",
+    ".venv\\Scripts\\python.exe -m src.core.candado_ssot --check",
+    ".venv\\Scripts\\python.exe -m src.core.huerfanos_despacho --check",
+    ".venv\\Scripts\\python.exe -m src.systems.radar.audit_secrets",
     "ruff check .",
     "ruff.exe check .",
     ".venv\\Scripts\\ruff.exe check .",
@@ -607,3 +632,349 @@ def test_el_adaptador_solo_usa_biblioteca_estandar_y_modulos_locales():
             if nodo.module in _LOCALES_PERMITIDOS:
                 continue
             assert nodo.module.split(".")[0] in sys.stdlib_module_names, nodo.module
+
+
+# ------------------------------------------- 6. Paso 4: Nivel 2 aprobado, lectura, MCP y paridad
+
+
+def test_nivel_2_con_aprobacion_solo_permite_terna_exacta(tmp_path):
+    """Nivel 2 se habilita UNICAMENTE para la terna registrada `(despacho_id, rol, ruta)`."""
+    registro_n2 = tmp_path / "aprobaciones_nivel2.json"
+    politica_escritura_agy.registrar_aprobacion_nivel2(
+        "desp-n2-001",
+        "documentador",
+        "shared/PROTOCOLOS_OPERATIVOS.md",
+        ruta_registro=registro_n2,
+    )
+    politica_escritura_agy.registrar_aprobacion_nivel2(
+        "desp-n2-001",
+        "arquitecto-ecosistema",
+        "docs/memoria/decisiones.md",
+        ruta_registro=registro_n2,
+    )
+    env_ok = {
+        guard_agy.ENV_DESPACHO_ID: "desp-n2-001",
+        politica_escritura_agy.ENV_APROBACIONES_NIVEL2: str(registro_n2),
+    }
+    env_otro_desp = {
+        guard_agy.ENV_DESPACHO_ID: "desp-n2-999",
+        politica_escritura_agy.ENV_APROBACIONES_NIVEL2: str(registro_n2),
+    }
+
+    p_doc = _payload("write_file", {"Path": "shared/PROTOCOLOS_OPERATIVOS.md", "Content": "x"})
+    # Terna exacta -> allow
+    assert _decision(tmp_path, p_doc, rol="documentador", extra_env=env_ok)[0] == "allow"
+    # Otro despacho -> deny (nivel_2)
+    dec, motivo, _rc, _out = _decision(tmp_path, p_doc, rol="documentador", extra_env=env_otro_desp)
+    assert dec == "deny" and "nivel_2" in motivo
+    # Sin despacho_id -> deny (nivel_2)
+    dec, motivo, _rc, _out = _decision(
+        tmp_path,
+        p_doc,
+        rol="documentador",
+        extra_env={politica_escritura_agy.ENV_APROBACIONES_NIVEL2: str(registro_n2)},
+    )
+    assert dec == "deny" and "nivel_2" in motivo
+    # Otro rol -> deny
+    assert _decision(tmp_path, p_doc, rol="programador", extra_env=env_ok)[0] == "deny"
+
+    # Otra ruta Nivel 2 del mismo rol y despacho -> deny (nivel_2)
+    p_mem_ok = _payload("write_file", {"Path": "docs/memoria/decisiones.md", "Content": "x"})
+    p_mem_otra = _payload(
+        "write_file", {"Path": "docs/memoria/preferencias_globales.md", "Content": "x"}
+    )
+    assert _decision(tmp_path, p_mem_ok, rol="arquitecto-ecosistema", extra_env=env_ok)[0] == "allow"
+    dec, motivo, _rc, _out = _decision(
+        tmp_path, p_mem_otra, rol="arquitecto-ecosistema", extra_env=env_ok
+    )
+    assert dec == "deny" and "nivel_2" in motivo
+
+
+def test_nivel_2_ssot_solo_arquitecto_con_aprobacion_explicita(tmp_path):
+    """`config_roles_modelos.json` solo se abre para `arquitecto-ecosistema` con aprobacion exacta."""
+    registro_n2 = tmp_path / "aprobaciones_nivel2.json"
+    politica_escritura_agy.registrar_aprobacion_nivel2(
+        "desp-ssot-1",
+        "arquitecto-ecosistema",
+        "src/core/config_roles_modelos.json",
+        ruta_registro=registro_n2,
+    )
+    payload = _payload(
+        "write_file", {"Path": "src/core/config_roles_modelos.json", "Content": "{}"}
+    )
+    env_ok = {
+        guard_agy.ENV_DESPACHO_ID: "desp-ssot-1",
+        politica_escritura_agy.ENV_APROBACIONES_NIVEL2: str(registro_n2),
+    }
+    assert _decision(tmp_path, payload, rol="arquitecto-ecosistema", extra_env=env_ok)[0] == "allow"
+
+    # Otro despacho o sin despacho -> deny (nivel_2)
+    env_otro = {
+        guard_agy.ENV_DESPACHO_ID: "desp-ssot-2",
+        politica_escritura_agy.ENV_APROBACIONES_NIVEL2: str(registro_n2),
+    }
+    dec, motivo, _rc, _out = _decision(
+        tmp_path, payload, rol="arquitecto-ecosistema", extra_env=env_otro
+    )
+    assert dec == "deny" and "nivel_2" in motivo
+
+    # Otro rol (aunque manipulen el JSON) -> deny (ruta_protegida)
+    registro_n2.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "aprobaciones": [
+                    {
+                        "despacho_id": "desp-ssot-1",
+                        "rol": "programador",
+                        "ruta": "src/core/config_roles_modelos.json",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    dec, motivo, _rc, _out = _decision(tmp_path, payload, rol="programador", extra_env=env_ok)
+    assert dec == "deny" and "ruta_protegida" in motivo
+
+
+def test_rutas_siempre_protegidas_nunca_se_abren_ni_con_json_manipulado(tmp_path):
+    """`.agents/**`, `shared/db/**`, `.git/**` y `.env*` quedan SIEMPRE denegadas."""
+    registro_n2 = tmp_path / "aprobaciones_nivel2.json"
+    prohibidas = (
+        ".agents/hooks.json",
+        ".agents/hooks/guard_agy.cmd",
+        "shared/db/ecosistema.db",
+        ".git/config",
+        ".env",
+        ".env.local",
+        ".env.example",
+    )
+    registro_n2.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "aprobaciones": [
+                    {"despacho_id": "desp-hack", "rol": "arquitecto-ecosistema", "ruta": r}
+                    for r in prohibidas
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    env_hack = {
+        guard_agy.ENV_DESPACHO_ID: "desp-hack",
+        politica_escritura_agy.ENV_APROBACIONES_NIVEL2: str(registro_n2),
+    }
+    for ruta in prohibidas:
+        payload = _payload("write_file", {"Path": ruta, "Content": "x"})
+        for rol in ("arquitecto-ecosistema", "programador", "documentador"):
+            dec, _motivo, _rc, _out = _decision(tmp_path, payload, rol=rol, extra_env=env_hack)
+            assert dec == "deny", (ruta, rol)
+
+
+def test_mcp_allowlist_default_y_override_por_env_y_modo_planificador(tmp_path):
+    """MCP permitido solo en allowlist explicita (`mcp_*`, `mcp__*`, `call_mcp_tool`); resto deny."""
+    # Allowlist por defecto (solo lectura segura)
+    for nombre, args in (
+        ("call_mcp_tool", {"tool_name": "estado_bolsas", "arguments": {}}),
+        ("call_mcp_tool", {"name": "estado_despacho", "arguments": {"dispatch_id": "x"}}),
+        ("call_mcp_tool", {"tool": "estado_bolsas"}),
+        ("mcp_ecosistema_despacho_estado_bolsas", {}),
+        ("mcp__ecosistema-despacho__estado_bolsas", {}),
+    ):
+        dec, motivo, _rc, _out = _decision(tmp_path, _payload(nombre, args), rol="programador")
+        assert dec == "allow", (nombre, args, motivo)
+
+    # Fuera de allowlist -> deny
+    for nombre, args in (
+        ("call_mcp_tool", {"tool_name": "despachar_y_esperar", "arguments": {"task": "x"}}),
+        ("call_mcp_tool", {"tool_name": "despachar_async", "arguments": {"task": "x"}}),
+        ("call_mcp_tool", {}),
+        ("mcp_filesystem_write_file", {"Path": "src/core/x.py"}),
+        ("mcp__desconocido__borrar", {}),
+    ):
+        dec, motivo, _rc, _out = _decision(tmp_path, _payload(nombre, args), rol="programador")
+        assert dec == "deny", (nombre, args)
+        assert "herramienta_denegada" in motivo
+
+    # Override via ECOSISTEMA_AGY_MCP_ALLOWLIST
+    env_custom = {
+        guard_agy.ENV_MCP_ALLOWLIST: "mcp_docs_leer,mcp__wiki__buscar,consulta_custom"
+    }
+    assert (
+        _decision(tmp_path, _payload("mcp_docs_leer", {}), rol="programador", extra_env=env_custom)[
+            0
+        ]
+        == "allow"
+    )
+    assert (
+        _decision(
+            tmp_path, _payload("mcp__wiki__buscar", {}), rol="programador", extra_env=env_custom
+        )[0]
+        == "allow"
+    )
+    assert (
+        _decision(
+            tmp_path,
+            _payload("call_mcp_tool", {"tool_name": "consulta_custom"}),
+            rol="programador",
+            extra_env=env_custom,
+        )[0]
+        == "allow"
+    )
+    # Ya no esta en la allowlist sobrescrita -> deny
+    assert (
+        _decision(
+            tmp_path,
+            _payload("call_mcp_tool", {"tool_name": "estado_bolsas"}),
+            rol="programador",
+            extra_env=env_custom,
+        )[0]
+        == "deny"
+    )
+    # Comodines en la allowlist env no habilitan nada (fail-closed)
+    env_comodin = {guard_agy.ENV_MCP_ALLOWLIST: "*,mcp_*,mcp__*"}
+    assert (
+        _decision(
+            tmp_path,
+            _payload("mcp_cualquiera", {}),
+            rol="programador",
+            extra_env=env_comodin,
+        )[0]
+        == "deny"
+    )
+    # Modo planificador deniega tambien MCPs en allowlist
+    env_plan = {guard_agy.ENV_MODO_PLANIFICADOR: "1"}
+    dec, motivo, _rc, _out = _decision(
+        tmp_path,
+        _payload("call_mcp_tool", {"tool_name": "estado_bolsas"}),
+        rol="arquitecto-ecosistema",
+        extra_env=env_plan,
+    )
+    assert dec == "deny" and "modo_planificador" in motivo
+
+
+def test_subagentes_nativos_siempre_denegados_incluso_en_allowlist_mcp(tmp_path):
+    """`invoke_subagent` y `define_subagent` quedan SIEMPRE denegados, sin excepcion."""
+    env_intento = {
+        guard_agy.ENV_MCP_ALLOWLIST: (
+            "invoke_subagent,define_subagent,mcp_invoke_subagent,mcp__srv__define_subagent"
+        )
+    }
+    casos = (
+        ("invoke_subagent", {"TypeName": "self", "Role": "x", "Prompt": "y"}),
+        ("define_subagent", {"Name": "x", "Description": "y", "SystemPrompt": "z"}),
+        ("call_mcp_tool", {"tool_name": "invoke_subagent"}),
+        ("call_mcp_tool", {"tool_name": "define_subagent"}),
+        ("mcp_invoke_subagent", {}),
+        ("mcp__srv__define_subagent", {}),
+    )
+    for nombre, args in casos:
+        dec, motivo, _rc, _out = _decision(
+            tmp_path, _payload(nombre, args), rol="arquitecto-ecosistema", extra_env=env_intento
+        )
+        assert dec == "deny", (nombre, args)
+        assert "herramienta_denegada" in motivo
+
+
+@pytest.mark.parametrize(
+    "comando",
+    [
+        "Get-ChildItem",
+        "get-childitem src/core",
+        "Get-Content README.md",
+        "get-content src/core/guard_agy.py",
+        "Select-String -Pattern guard_agy -Path src/core/guard_agy.py",
+        "Test-Path src/core",
+        "Get-Process",
+        "Measure-Object",
+        "git ls-files",
+        "git ls-files src/core",
+        "git rev-parse --abbrev-ref HEAD",
+        "python -m src.core.gen_indice_docs --check",
+        "python -m src.core.memoria_check --check",
+        "python -m src.core.candado_ssot --check",
+        "python -m src.core.huerfanos_despacho --check",
+        "python -m src.systems.radar.audit_secrets",
+        ".venv\\Scripts\\python.exe -m src.core.gen_indice_docs --check",
+        ".venv\\Scripts\\python.exe -m src.core.memoria_check --check",
+        ".venv\\Scripts\\python.exe -m src.core.candado_ssot --check",
+        ".venv\\Scripts\\python.exe -m src.core.huerfanos_despacho --check",
+        ".venv\\Scripts\\python.exe -m src.systems.radar.audit_secrets",
+    ],
+)
+def test_nuevos_comandos_de_lectura_permitidos(tmp_path, comando):
+    dec, motivo, _rc, _out = _decision(
+        tmp_path, _payload("run_command", {"CommandLine": comando}), rol="programador"
+    )
+    assert dec == "allow", (comando, motivo)
+
+
+@pytest.mark.parametrize(
+    "comando",
+    [
+        "python -m src.core.gen_indice_docs",
+        ".venv\\Scripts\\python.exe -m src.core.gen_indice_docs",
+        "python -m src.core.memoria_check",
+        "python -m src.core.candado_ssot",
+        "python -m src.core.candado_ssot --sellar",
+        "python -m src.core.candado_ssot --check --sellar",
+        "python -m src.core.huerfanos_despacho",
+        "python -m src.core.huerfanos_despacho --cerrar",
+        "python -m src.core.huerfanos_despacho --check --cerrar",
+        "python -m src.core.gen_indice_docs --check --generar",
+        "python -m src.core.gen_indice_docs --check --escribir",
+        "python -m src.core.gen_indice_docs --check --fix",
+        "python -m src.systems.radar.audit_secrets --fix",
+        "Get-ChildItem .env",
+        "Get-Content .env.local",
+        "Get-ChildItem env:",
+        "Get-Content shared/db/ecosistema.db",
+        "Select-String x shared\\db\\ecosistema.db",
+        "Select-String x GENEALOGIA_DIR",
+        "Test-Path GENEALOGIA_REPO_DIR",
+        "Get-Date",
+        "get-date -Format yyyy-MM-dd",
+    ],
+)
+def test_variantes_escritura_secretos_y_get_date_denegadas(tmp_path, comando):
+    dec, motivo, _rc, _out = _decision(
+        tmp_path, _payload("run_command", {"CommandLine": comando}), rol="programador"
+    )
+    assert dec == "deny", (comando, motivo)
+
+
+@pytest.mark.parametrize(
+    "comando",
+    [
+        "git status; Set-Content x y",
+        "git status && rm -rf src",
+        "git ls-files || git push",
+        "Get-Content README.md | Out-File y",
+        "Get-ChildItem > out.txt",
+        "Get-ChildItem src/core < in.txt",
+        "git status `whoami`",
+        "Get-ChildItem `id`",
+        "git status\nSet-Content x y",
+        "Get-Content README.md\r\nOut-File y",
+        "Get-ChildItem $env:OPENROUTER_API_KEY",
+        "Get-ChildItem .env",
+        "Get-ChildItem env:",
+        "Get-ChildItem shared/db",
+        "Select-String x GENEALOGIA_DIR",
+        "Select-String x GENEALOGIA_REPO_DIR",
+        "Get-Date",
+        "Get-Date -Format yyyy-MM-dd",
+    ],
+)
+def test_paridad_estricta_settings_y_guard_agy_encadenados_redirigidos_y_get_date(tmp_path, comando):
+    """Encadenados, redirecciones, backtick, saltos de linea, secretos y `Get-Date`: rechazados en AMBOS."""
+    allow_re, deny_re = _cargar_regex_command_settings()
+    assert not _permitido_en_settings(comando, allow_re, deny_re), (
+        f"permitido por permisos_headless_agy (--settings): {comando!r}"
+    )
+    dec, motivo, _rc, _out = _decision(
+        tmp_path, _payload("run_command", {"CommandLine": comando}), rol="programador"
+    )
+    assert dec == "deny", f"permitido por guard_agy: {comando!r} ({motivo})"

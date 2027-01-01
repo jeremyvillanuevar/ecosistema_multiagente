@@ -7,8 +7,8 @@
         "command(regex:^(?:(?:(?:\\.[/\\\\]+)?\\.venv[/\\\\]+Scripts[/\\\\]+)?pytest(?:\\.exe)?|(?:(?:(?:\\.[/\\\\]+)?\\.venv[/\\\\]+Scripts[/\\\\]+)?python(?:3(?:\\.\\d+)?)?(?:\\.exe)?|py(?:\\.exe)?(?:[ \\t]+-[23](?:\\.\\d+)?)?)[ \\t]+-m[ \\t]+pytest)(?:[ \\t]+[^\\r\\n;&|><`%^!$]+)?$)",
         "command(regex:^(?:(?:(?:\\.[/\\\\]+)?\\.venv[/\\\\]+Scripts[/\\\\]+)?ruff(?:\\.exe)?|(?:(?:(?:\\.[/\\\\]+)?\\.venv[/\\\\]+Scripts[/\\\\]+)?python(?:3(?:\\.\\d+)?)?(?:\\.exe)?|py(?:\\.exe)?(?:[ \\t]+-[23](?:\\.\\d+)?)?)[ \\t]+-m[ \\t]+ruff)[ \\t]+check(?:[ \\t]+[^\\r\\n;&|><`%^!$]+)?$)",
         "command(regex:^(?:\\.[/\\\\]+)?\\.venv[/\\\\]+Scripts[/\\\\]+python\\.exe[ \\t]+-m[ \\t]+(?:src\\.core\\.[a-z_]+|src\\.systems\\.radar\\.audit_secrets)(?:[ \\t]+[^\\r\\n;&|><`%^!$]+)?$)",
-        "command(regex:git (status|diff|log|grep|show|ls-files|branch|rev-parse)(\\s+.*)?)",
-        "command(regex:(Get-ChildItem|Get-Content|Select-String|Test-Path|Get-Process|Get-Date|Measure-Object)(\\s+.*)?)"
+        "command(regex:^git[ \\t]+(?:status|diff|log|grep|show|ls-files|branch|rev-parse)(?:[ \\t]+[^\\r\\n;&|><`%^!$]+)?$)",
+        "command(regex:^(?:Get-ChildItem|Get-Content|Select-String|Test-Path|Get-Process|Measure-Object)(?:[ \\t]+[^\\r\\n;&|><`%^!$]+)?$)"
       ],
       "deny": [
         "write_file(.env)",

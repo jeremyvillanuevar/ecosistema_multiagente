@@ -13,15 +13,20 @@ Reutiliza, SIN duplicar:
 
 Capas propias de este adaptador (agy no tiene las de Cline):
   1. Denegacion SIEMPRE, sea cual sea el rol: `.agents/**` (agy no edita su propio hook),
-     `shared/db/**`, `.env*`, el SSOT sellado, `.git/**` y cualquier ruta fuera del repo.
-  2. Nivel 2 (`nivel_2_en` del SSOT): se DENIEGA. No existe en el repo un mecanismo de aprobacion
-     registrada de Nivel 2 (`fronteras_roles.evaluar_escritura` no lo mira) y el despacho headless
-     de agy ya lo deniega con `--settings`, asi que agy no queda mas abierto que hoy.
-  3. `run_command` con lista blanca: `pytest`, `<python> -m pytest`, `ruff check` (sin `--fix` ni
-     `format`) y `git` de solo lectura. Se deniega cualquier encadenamiento, redireccion o
-     subexpresion.
-  4. Herramientas que se saltarian la barrera (`invoke_subagent`, `define_subagent`,
-     `call_mcp_tool`/`mcp_*`, y `manage_task` que no sea de consulta): denegadas.
+     `shared/db/**`, `.env*`, `.git/**` y cualquier ruta fuera del repo.
+  2. Nivel 2 (`nivel_2_en` del SSOT): se DENIEGA salvo aprobacion registrada verificable para la
+     terna exacta `(despacho_id, rol, ruta_relativa)` (`politica_escritura_agy`,
+     `ECOSISTEMA_DESPACHO_ID`). `src/core/config_roles_modelos.json` solo admite aprobacion para
+     `arquitecto-ecosistema` y queda denegada en cualquier otro caso.
+  3. `run_command` con lista blanca en paridad con `permisos_headless_agy`: `pytest`,
+     `<python> -m pytest`, `ruff check` (sin `--fix` ni `format`), modulos Python de solo lectura
+     (`--check` obligatorio cuando el modulo escribe por defecto), `git` de solo lectura y cmdlets
+     PowerShell de solo lectura (sin `Get-Date`). Se deniega cualquier encadenamiento, redireccion,
+     expansion o mencion a secretos/rutas protegidas.
+  4. Subagentes nativos (`invoke_subagent`, `define_subagent`) SIEMPRE denegados; herramientas MCP
+     (`call_mcp_tool`, `mcp_*`, `mcp__*`) solo si figuran en la allowlist explicita
+     (`MCP_HERRAMIENTAS_PERMITIDAS` / `ECOSISTEMA_AGY_MCP_ALLOWLIST`, respetando modo planificador);
+     `manage_task` solo acciones de consulta.
   5. Herramientas NO clasificadas: DENEGADAS. Solo se permite la lista explicita de herramientas
      de lectura (`_HERRAMIENTAS_LECTURA`); una herramienta nueva de agy no se auto-habilita.
 
@@ -43,6 +48,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -76,32 +82,113 @@ _HERRAMIENTAS_LECTURA = frozenset(
         "search_files",
     }
 )
-#: Delegan o hablan con procesos/MCP: se saltarian la barrera F2.
-_HERRAMIENTAS_DENEGADAS = frozenset({"invoke_subagent", "define_subagent", "call_mcp_tool"})
-_PREFIJOS_HERRAMIENTA_DENEGADA = ("mcp_", "mcp__")
+#: Subagentes nativos SIEMPRE denegados (ni una allowlist MCP puede habilitarlos).
+_SUBAGENTES_NATIVOS_DENEGADOS = frozenset({"invoke_subagent", "define_subagent"})
+_HERRAMIENTAS_DENEGADAS = _SUBAGENTES_NATIVOS_DENEGADOS
+_CALL_MCP_TOOL = "call_mcp_tool"
+_PREFIJOS_HERRAMIENTA_MCP = ("mcp_", "mcp__")
+#: Variable de entorno para configurar/sobrescribir la allowlist explicita de herramientas MCP.
+ENV_MCP_ALLOWLIST = "ECOSISTEMA_AGY_MCP_ALLOWLIST"
+#: Allowlist explicita por defecto de herramientas MCP de solo lectura permitidas en agy.
+MCP_HERRAMIENTAS_PERMITIDAS: frozenset[str] = frozenset(
+    {
+        "estado_bolsas",
+        "estado_despacho",
+        "mcp_ecosistema_despacho_estado_bolsas",
+        "mcp_ecosistema_despacho_estado_despacho",
+        "mcp__ecosistema-despacho__estado_bolsas",
+        "mcp__ecosistema-despacho__estado_despacho",
+    }
+)
 _MANAGE_TASK = "manage_task"
 #: Unicas acciones de `manage_task` que no inyectan entrada en un proceso.
 _MANAGE_TASK_LECTURA = frozenset({"list", "status", "get", "read", "wait", "output", "info"})
 
 # --- Protecciones independientes del rol ----------------------------------------------------
-#: Globs/rutas que NINGUN rol puede escribir desde agy (ademas de lo que diga la matriz).
+#: Globs/rutas que NINGUN rol puede escribir desde agy (sin excepcion ni aprobacion posible).
 _PROTEGIDAS_SIEMPRE = (
     ".agents",
     "shared/db",
-    "src/core/config_roles_modelos.json",
     ".git",
 )
+#: SSOT sellado: denegado salvo `arquitecto-ecosistema` con aprobacion Nivel 2 explicita.
+_RUTA_SSOT = "src/core/config_roles_modelos.json"
+_ROL_DUENO_SSOT = "arquitecto-ecosistema"
+#: Variable de entorno con el identificador del despacho actual (para validar Nivel 2).
+ENV_DESPACHO_ID = "ECOSISTEMA_DESPACHO_ID"
 
 # --- Lista blanca de comandos ---------------------------------------------------------------
 _VERBOS_PYTHON = frozenset({"python", "python3", "py"})
-_GIT_LECTURA = frozenset({"status", "diff", "log", "show", "rev-parse", "branch"})
+_GIT_LECTURA = frozenset(
+    {"status", "diff", "log", "grep", "show", "ls-files", "rev-parse", "branch"}
+)
+#: Cmdlets PowerShell de solo lectura en paridad exacta con `config_bolsas_motores.json` (sin Get-Date).
+_PS_CMDLETS_LECTURA = frozenset(
+    {
+        "get-childitem",
+        "get-content",
+        "select-string",
+        "test-path",
+        "get-process",
+        "measure-object",
+    }
+)
+#: Modulos Python permitidos SOLO cuando se invocan con `--check` (sin flags de escritura).
+_MODULOS_PYTHON_SOLO_CHECK = frozenset(
+    {
+        "src.core.gen_indice_docs",
+        "src.core.gen_indice_bitacora",
+        "src.core.gen_registro_roles",
+        "src.core.memoria_check",
+        "src.core.candado_ssot",
+        "src.core.huerfanos_despacho",
+        "src.core.politica_ramas",
+        "src.core.fronteras_roles",
+        "src.core.skillopt_gobierno",
+    }
+)
+#: Modulos Python estrictamente de solo lectura que no requieren `--check`.
+_MODULOS_PYTHON_LECTURA_SIN_CHECK = frozenset({"src.systems.radar.audit_secrets"})
+#: Flags de escritura prohibidos en modulos Python de solo lectura.
+_PYTHON_MODULO_FLAGS_ESCRITURA = (
+    "--sellar",
+    "--cerrar",
+    "--generar",
+    "--escribir",
+    "--fix",
+    "--fix-only",
+    "--unsafe-fixes",
+    "--aplicar",
+    "--output",
+    "--output-file",
+    "-o",
+)
 #: Unico subcomando de `ruff` permitido: `check` no escribe archivos.
 _RUFF_SUBCOMANDO = "check"
 #: Flags de `ruff` que ESCRIBEN (o reescriben) archivos: prohibidos en agy headless.
 _RUFF_FLAGS_ESCRITURA = ("--fix", "--fix-only", "--unsafe-fixes", "--add-noqa", "--output-file")
 
 #: Metacaracteres de cmd.exe/PowerShell que permiten encadenar, redirigir o expandir.
-_METACARACTERES_PROHIBIDOS = (";", "&", "|", ">", "<", "`", "$(", "\n", "\r", "%", "^", "!")
+_METACARACTERES_PROHIBIDOS = (";", "&", "|", ">", "<", "`", "$", "\n", "\r", "%", "^", "!")
+
+#: Patrones de secretos o rutas protegidas prohibidos en cualquier `run_command` (paridad --settings).
+_PATRONES_COMANDO_SENSIBLE: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    (
+        "secretos",
+        "el comando menciona una ruta de secreto (.env*)",
+        re.compile(r"(?i)\.env(?:\.[A-Za-z0-9_.-]+)?(?![A-Za-z0-9_])"),
+    ),
+    (
+        "secretos",
+        "el comando intenta consultar variables de entorno (env:/os.environ/printenv)",
+        re.compile(r"(?i)(?:\benv:|os\.environ|\bprintenv\b)"),
+    ),
+    (
+        "ruta_protegida",
+        "el comando menciona una ruta protegida (shared/db o variables de genealogia)",
+        re.compile(r"(?i)(?:shared[/\\]db|\bGENEALOGIA_DIR\b|\bGENEALOGIA_REPO_DIR\b)"),
+    ),
+)
 
 # --- Modo PLANIFICADOR (solo lectura) -------------------------------------------------------
 #: Variable que marca un despacho como PLANIFICADOR. La fija `src/core/flujo.py` y SOLO mientras
@@ -132,7 +219,7 @@ _BARRERA: tuple | None = None
 
 
 def _barrera():
-    """Importa (una vez) la barrera y la matriz del SSOT insertando la raiz en `sys.path`.
+    """Importa (una vez) la barrera, la matriz del SSOT y la politica Nivel 2 de agy.
 
     Se hace de forma perezosa porque el archivo se ejecuta como script desde `src/core/`
     (`sys.path[0]` es esa carpeta) y porque un import fallido debe acabar en `deny`, no en
@@ -142,9 +229,9 @@ def _barrera():
     if _BARRERA is None:
         if str(_RAIZ_REPO) not in sys.path:
             sys.path.insert(0, str(_RAIZ_REPO))
-        from src.core import barrera_comandos, fronteras_roles
+        from src.core import barrera_comandos, fronteras_roles, politica_escritura_agy
 
-        _BARRERA = (barrera_comandos, fronteras_roles)
+        _BARRERA = (barrera_comandos, fronteras_roles, politica_escritura_agy)
     return _BARRERA
 
 
@@ -187,7 +274,7 @@ def _redactar_minimo(texto: str, max_len: int = 300) -> str:
 
 def _redactar(texto: str) -> str:
     try:
-        barrera, _f = _barrera()
+        barrera, _f, _p = _barrera()
         return barrera.redactar_comando(texto, max_len=300)
     except Exception:  # noqa: BLE001 - el log nunca debe romper la respuesta del hook
         return _redactar_minimo(texto)
@@ -310,14 +397,14 @@ def _relativa(ruta: Path, raiz: Path) -> str | None:
 
 
 def _motivo_protegida(relativa: str) -> tuple[str, str] | None:
-    """Denegacion incondicional (`.agents`, `shared/db`, `.env*`, SSOT, `.git`) o `None`."""
+    """Denegacion incondicional (`.agents`, `shared/db`, `.git`, `.env*`) o `None`."""
     bajo = relativa.lower()
-    nombre = bajo.rsplit("/", 1)[-1]
     for patron in _PROTEGIDAS_SIEMPRE:
         if bajo == patron or bajo.startswith(patron + "/"):
             return "ruta_protegida", f"escritura en '{patron}' ({relativa}) prohibida para agy"
-    if nombre == ".env" or nombre.startswith(".env."):
-        return "secretos", f"escritura sobre ruta de secreto ({relativa})"
+    for seg in bajo.split("/"):
+        if seg == ".env" or seg.startswith(".env.") or ".env." in seg or seg.endswith(".env"):
+            return "secretos", f"escritura sobre ruta de secreto ({relativa})"
     return None
 
 
@@ -327,7 +414,7 @@ def _motivo_protegida(relativa: str) -> tuple[str, str] | None:
 def _evaluar_escritura(
     herramienta: str, args: dict, raiz: Path, cwd: str | None
 ) -> tuple[bool, str | None, str | None]:
-    """Evalua `write_file`/`edit_file`: protecciones fijas, Nivel 2 y matriz del SSOT."""
+    """Evalua `write_file`/`edit_file`: protecciones fijas, Nivel 2 aprobado y matriz del SSOT."""
     ruta_texto = _valor(args, "path", "file_path", "filepath", "target_file", "targetfile", "file")
     if not isinstance(ruta_texto, str) or not ruta_texto.strip():
         return True, "payload_invalido", f"'{herramienta}' sin ruta: no se puede evaluar la frontera"
@@ -342,16 +429,29 @@ def _evaluar_escritura(
     if protegida is not None:
         return True, protegida[0], protegida[1]
 
-    barrera, fronteras = _barrera()
+    barrera, fronteras, politica = _barrera()
     rol = fronteras.rol_actual()
+    despacho_id = (os.environ.get(ENV_DESPACHO_ID) or "").strip() or None
+
+    if fronteras.normalizar_ruta(relativa) == _RUTA_SSOT and rol != _ROL_DUENO_SSOT:
+        return (
+            True,
+            "ruta_protegida",
+            f"escritura en '{_RUTA_SSOT}' ({relativa}) prohibida para agy",
+        )
+
     if rol:
         f = fronteras.frontera(rol)
         if f is not None:
             for patron in f.nivel_2_en:
                 if fronteras.coincide(patron, relativa):
+                    if despacho_id and politica.tiene_aprobacion_nivel2(
+                        despacho_id, f.rol, relativa
+                    ):
+                        break
                     motivo = (
-                        f"Nivel 2 ({patron}): '{rol}' exige aprobacion de Jeremy; "
-                        "el despacho headless de agy no es supervisado"
+                        f"Nivel 2 ({patron}): '{rol}' exige aprobacion registrada "
+                        "para (despacho_id, rol, ruta)"
                     )
                     return True, "nivel_2", motivo
 
@@ -382,7 +482,7 @@ def _frontera_por_defecto(relativa: str) -> tuple[bool, str | None, str | None]:
     permitia (se imitaba el hook de Cline), lo que dejaba a agy escribiendo sin rol conocido
     --justo el caso en que la matriz no puede decidir--; el hook de Cline es interactivo y agy no.
     """
-    _barrera_mod, fronteras = _barrera()
+    _barrera_mod, fronteras, _politica = _barrera()
     rol = fronteras.rol_actual()
     if not rol:
         return (
@@ -411,7 +511,7 @@ def _evaluar_lectura(
     resuelta = _resolver(ruta_texto, raiz, cwd)
     if resuelta is None:
         return True, "payload_invalido", "lectura con ruta invalida"
-    barrera, _f = _barrera()
+    barrera, _f, _p = _barrera()
     payload = {"tool_call": {"name": "read_file", "input": {"path": str(resuelta)}}}
     return barrera.evaluar(payload, raiz_repo=raiz)
 
@@ -467,7 +567,7 @@ def _git_lectura(args: list[str]) -> tuple[bool, str | None, str | None]:
     resto = [a.lower() for a in args[1:]]
     if any(a.startswith("--output") for a in resto):
         return True, "comando_no_permitido", "git con --output escribe archivos"
-    if subcomando == "branch" and "--show-current" not in resto:
+    if subcomando == "branch" and resto != ["--show-current"]:
         return True, "comando_no_permitido", "solo se permite 'git branch --show-current'"
     return False, None, None
 
@@ -498,8 +598,40 @@ def _ruff_check(args: list[str]) -> tuple[bool, str | None, str | None]:
     return False, None, None
 
 
+def _python_modulo_lectura(
+    verbo: str, modulo: str, args: list[str]
+) -> tuple[bool, str | None, str | None]:
+    """Permite modulos Python de solo lectura y rechaza invocaciones sin `--check` o con escritura."""
+    bajos = [a.lower() for a in args]
+    for argumento, bajo in zip(args, bajos):
+        if any(
+            bajo == flag or bajo.startswith(flag + "=")
+            for flag in _PYTHON_MODULO_FLAGS_ESCRITURA
+        ):
+            return (
+                True,
+                "comando_no_permitido",
+                f"'{verbo} -m {modulo} {argumento}' usa flag de escritura: prohibido en agy",
+            )
+    if modulo in _MODULOS_PYTHON_SOLO_CHECK:
+        if "--check" not in bajos:
+            return (
+                True,
+                "comando_no_permitido",
+                f"'{verbo} -m {modulo}' requiere '--check' en agy (solo lectura)",
+            )
+        return False, None, None
+    if modulo in _MODULOS_PYTHON_LECTURA_SIN_CHECK:
+        return False, None, None
+    return (
+        True,
+        "comando_no_permitido",
+        f"'{verbo} -m {modulo}' no esta permitido en agy (solo pytest, ruff check y modulos de lectura)",
+    )
+
+
 def _lista_blanca(comando: str) -> tuple[bool, str | None, str | None]:
-    """Solo `pytest`, `<python> -m pytest`, `ruff check` y `git` de solo lectura."""
+    """Solo `pytest`, `ruff check`, modulos Python de lectura, `git` y cmdlets PS de lectura."""
     tokens = _tokenizar(comando)
     if not tokens:
         return True, "comando_no_permitido", "comando vacio"
@@ -517,28 +649,43 @@ def _lista_blanca(comando: str) -> tuple[bool, str | None, str | None]:
                 return False, None, None
             if modulo == "ruff":
                 return _ruff_check(resto[2:])
-            return (
-                True,
-                "comando_no_permitido",
-                f"'{verbo} -m {modulo}' no esta permitido en agy (solo pytest y ruff check)",
-            )
-        return True, "comando_no_permitido", f"'{verbo}' solo se permite con '-m pytest|ruff check'"
+            return _python_modulo_lectura(verbo, modulo, resto[2:])
+        return (
+            True,
+            "comando_no_permitido",
+            f"'{verbo}' solo se permite con '-m pytest|ruff check|<modulo de lectura>'",
+        )
     if verbo == "git":
         return _git_lectura(resto)
+    if verbo in _PS_CMDLETS_LECTURA:
+        return False, None, None
     return (
         True,
         "comando_no_permitido",
-        f"comando '{verbo}' no permitido en agy (solo pytest, ruff check y git de lectura)",
+        (
+            f"comando '{verbo}' no permitido en agy "
+            "(solo pytest, ruff check, modulos de lectura, git y cmdlets PS de lectura)"
+        ),
     )
-
 
 
 def _menciona_secreto(comando: str) -> str | None:
     """Nombre de `.env*` mencionado como token del comando (`pytest -q .env`), o `None`."""
     for token in _tokenizar(comando):
         nombre = token.replace("\\", "/").rsplit("/", 1)[-1].lower()
-        if nombre == ".env" or nombre.startswith(".env."):
+        if nombre == ".env" or nombre.startswith(".env.") or ".env." in nombre or nombre.endswith(".env"):
             return nombre
+    return None
+
+
+def _comando_sensible(comando: str) -> tuple[str, str] | None:
+    """Detecta secretos o rutas protegidas en el comando (paridad con `permisos_headless_agy`)."""
+    for regla, motivo, patron in _PATRONES_COMANDO_SENSIBLE:
+        if patron.search(comando):
+            return regla, motivo
+    secreto = _menciona_secreto(comando)
+    if secreto:
+        return "secretos", f"el comando menciona una ruta de secreto ({secreto})"
     return None
 
 
@@ -556,16 +703,106 @@ def _evaluar_run_command(args: dict, raiz: Path) -> tuple[bool, str | None, str 
                 "comando_encadenado",
                 f"el comando contiene '{metacaracter}' (encadenado, redireccion o subexpresion)",
             )
-    secreto = _menciona_secreto(comando)
-    if secreto:
-        return True, "secretos", f"el comando menciona una ruta de secreto ({secreto})"
+    sensible = _comando_sensible(comando)
+    if sensible is not None:
+        return True, sensible[0], sensible[1]
     bloquear, regla, motivo = _lista_blanca(comando)
     if bloquear:
         return bloquear, regla, motivo
-    barrera, _f = _barrera()
+    barrera, _f, _p = _barrera()
     payload = {"tool_call": {"name": "execute_command", "input": {"commands": [comando]}}}
     return barrera.evaluar(
         payload, raiz_repo=raiz, genealogia_root=barrera.leer_genealogia_root_env(raiz)
+    )
+
+
+def _es_subagente_nativo(nombre: str) -> bool:
+    limpio = str(nombre or "").strip().lower()
+    if limpio in _SUBAGENTES_NATIVOS_DENEGADOS:
+        return True
+    return any(limpio.endswith("_" + prohibida) for prohibida in _SUBAGENTES_NATIVOS_DENEGADOS)
+
+
+def mcp_allowlist_efectiva(
+    mcp_allowlist: Iterable[str] | None = None,
+    entorno: Mapping[str, str] | None = None,
+) -> frozenset[str]:
+    """Allowlist efectiva de herramientas MCP (siempre excluye subagentes nativos y comodines)."""
+    if mcp_allowlist is not None:
+        crudos: Iterable[str] = mcp_allowlist
+    else:
+        valores = os.environ if entorno is None else entorno
+        if ENV_MCP_ALLOWLIST in valores:
+            texto = str(valores.get(ENV_MCP_ALLOWLIST) or "")
+            crudos = (item.strip() for item in texto.split(","))
+        else:
+            crudos = MCP_HERRAMIENTAS_PERMITIDAS
+    salida: set[str] = set()
+    for item in crudos:
+        limpio = str(item or "").strip().lower()
+        if not limpio or any(caracter in limpio for caracter in "*?["):
+            continue
+        if _es_subagente_nativo(limpio):
+            continue
+        salida.add(limpio)
+    return frozenset(salida)
+
+
+def _evaluar_mcp(
+    herramienta: str,
+    args: dict,
+    *,
+    mcp_allowlist: Iterable[str] | None = None,
+) -> tuple[bool, str | None, str | None]:
+    """Permite herramientas MCP SOLO si figuran en la allowlist explicita (nunca subagentes)."""
+    permitidas = mcp_allowlist_efectiva(mcp_allowlist)
+    if herramienta == _CALL_MCP_TOOL:
+        objetivo_raw = _valor(args, "tool_name", "toolname", "name", "tool")
+        if not isinstance(objetivo_raw, str) or not objetivo_raw.strip():
+            return (
+                True,
+                "herramienta_denegada",
+                "'call_mcp_tool' sin nombre de herramienta MCP explicito",
+            )
+        objetivo = objetivo_raw.strip().lower()
+        if _es_subagente_nativo(objetivo):
+            return (
+                True,
+                "herramienta_denegada",
+                f"'{objetivo}' es un subagente nativo y esta siempre denegado en agy",
+            )
+        candidatos = [objetivo]
+        servidor_raw = _valor(args, "server_name", "servername", "server")
+        if isinstance(servidor_raw, str) and servidor_raw.strip():
+            srv = servidor_raw.strip().lower()
+            candidatos.extend(
+                (
+                    f"mcp__{srv}__{objetivo}",
+                    f"mcp_{srv}_{objetivo}",
+                    f"{srv}.{objetivo}",
+                    f"{srv}:{objetivo}",
+                )
+            )
+        if any(cand in permitidas for cand in candidatos):
+            return False, None, None
+        return (
+            True,
+            "herramienta_denegada",
+            f"herramienta MCP '{objetivo}' fuera de la allowlist permitida en agy",
+        )
+
+    if _es_subagente_nativo(herramienta):
+        return (
+            True,
+            "herramienta_denegada",
+            f"'{herramienta}' refiere a un subagente nativo y esta siempre denegado en agy",
+        )
+    if herramienta in permitidas:
+        return False, None, None
+    return (
+        True,
+        "herramienta_denegada",
+        f"herramienta MCP '{herramienta}' fuera de la allowlist permitida en agy",
     )
 
 
@@ -581,16 +818,31 @@ def _evaluar_manage_task(args: dict) -> tuple[bool, str | None, str | None]:
 
 
 def evaluar_llamada(
-    nombre: str, args: dict, raiz: Path, cwd: str | None = None
+    nombre: str,
+    args: dict,
+    raiz: Path,
+    cwd: str | None = None,
+    *,
+    mcp_allowlist: Iterable[str] | None = None,
 ) -> tuple[bool, str | None, str | None]:
     """Evalua una llamada de agy y devuelve `(bloquear, regla, motivo)`."""
     herramienta = (nombre or "").strip().lower()
     if not herramienta:
         return True, "payload_invalido", "la llamada no declara herramienta"
-    # Capa del PLANIFICADOR (ADR-002 punto 7): un despacho de solo lectura no escribe NI ejecuta.
-    # Solo AGREGA denegaciones (la lectura sigue permitida): no debilita ninguna regla previa.
+    # Subagentes nativos: SIEMPRE denegados, sin excepcion (ni allowlist MCP ni rol).
+    if herramienta in _SUBAGENTES_NATIVOS_DENEGADOS:
+        return (
+            True,
+            "herramienta_denegada",
+            f"'{herramienta}' puede saltarse la barrera F2 en agy",
+        )
+    es_mcp = herramienta == _CALL_MCP_TOOL or herramienta.startswith(_PREFIJOS_HERRAMIENTA_MCP)
+    # Capa del PLANIFICADOR (ADR-002 punto 7): un despacho de solo lectura no escribe, no ejecuta
+    # comandos y no invoca herramientas MCP.
     if modo_planificador_activo() and (
-        herramienta in _HERRAMIENTAS_ESCRITURA or herramienta in _HERRAMIENTAS_COMANDO
+        herramienta in _HERRAMIENTAS_ESCRITURA
+        or herramienta in _HERRAMIENTAS_COMANDO
+        or es_mcp
     ):
         return (
             True,
@@ -599,17 +851,10 @@ def evaluar_llamada(
         )
     if herramienta in _HERRAMIENTAS_ESCRITURA:
         return _evaluar_escritura(herramienta, args, raiz, cwd)
-
     if herramienta in _HERRAMIENTAS_COMANDO:
         return _evaluar_run_command(args, raiz)
-    if herramienta in _HERRAMIENTAS_DENEGADAS or herramienta.startswith(
-        _PREFIJOS_HERRAMIENTA_DENEGADA
-    ):
-        return (
-            True,
-            "herramienta_denegada",
-            f"'{herramienta}' puede saltarse la barrera F2 en agy",
-        )
+    if es_mcp:
+        return _evaluar_mcp(herramienta, args, mcp_allowlist=mcp_allowlist)
     if herramienta == _MANAGE_TASK:
         return _evaluar_manage_task(args)
     if herramienta in _HERRAMIENTAS_LECTURA:
@@ -621,7 +866,7 @@ def evaluar_llamada(
         "herramienta_no_reconocida",
         (
             f"'{herramienta}' no esta en la lista de herramientas reconocidas para agy "
-            "(solo lectura, escritura, run_command y manage_task de consulta)"
+            "(solo lectura, escritura, run_command, MCP en allowlist y manage_task de consulta)"
         ),
     )
 

@@ -38,10 +38,15 @@ Uso CLI (diagnostico, US$0):
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import json
 import os
 import sys
+import tempfile
+import time
+from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from src.core import fronteras_roles
@@ -54,9 +59,30 @@ _DIRS_IGNORADOS = frozenset({".git", ".venv", "node_modules", "__pycache__"})
 _SUFIJO_BYTECODE = ".pyc"
 _RAIZ_REPO = Path(__file__).resolve().parents[2]
 
+#: Variable de entorno que identifica el despacho actual para validar aprobaciones Nivel 2.
+ENV_DESPACHO_ID = "ECOSISTEMA_DESPACHO_ID"
+#: Variable de entorno para sobreescribir la ruta del registro JSON de aprobaciones Nivel 2.
+ENV_APROBACIONES_NIVEL2 = "ECOSISTEMA_APROBACIONES_NIVEL2"
+#: Ruta persistente por defecto del registro verificable de aprobaciones Nivel 2.
+RUTA_APROBACIONES_NIVEL2_DEFAULT = _RAIZ_REPO / "logs" / "aprobaciones_nivel2.json"
+#: Rutas SIEMPRE denegadas sin excepcion ni aprobacion posible.
+_PROTEGIDAS_INCONDICIONALES = (".agents", "shared/db", ".git")
+_RUTA_SSOT = "src/core/config_roles_modelos.json"
+_ROL_DUENO_SSOT = "arquitecto-ecosistema"
+
 
 class PoliticaNoConstruibleError(ValueError):
     """No se pudo derivar la politica de escritura del rol (fail-closed: sin allow de escritura)."""
+
+
+def _iso_lima_seguro() -> str:
+    """Timestamp ISO-8601 en America/Lima (`-05:00`) con fallback stdlib."""
+    try:
+        from src.core import tiempo_lima
+
+        return tiempo_lima.iso_lima()
+    except Exception:  # noqa: BLE001 - sin romper ejecucion con py -3 global
+        return datetime.now(timezone(timedelta(hours=-5))).isoformat(timespec="seconds")
 
 
 def _limpiar_patron(patron: str | None) -> str:
@@ -68,6 +94,259 @@ def _limpiar_patron(patron: str | None) -> str:
 
 def _con_comodin(segmento: str) -> bool:
     return any(caracter in segmento for caracter in "*?[")
+
+
+def _limpiar_ruta_exacta(ruta: str | os.PathLike | None) -> str | None:
+    """Normaliza una ruta relativa exacta para Nivel 2; `None` si es absoluta, glob o `..`."""
+    texto = str(ruta or "").strip()
+    if not texto or "://" in texto:
+        return None
+    texto = texto.replace("\\", "/")
+    if texto.startswith("/") or (len(texto) >= 2 and texto[1] == ":" and texto[0].isalpha()):
+        return None
+    while texto.startswith("./"):
+        texto = texto[2:]
+    texto = texto.strip("/")
+    if not texto or texto == "." or _con_comodin(texto):
+        return None
+    segmentos = texto.split("/")
+    if any(seg in ("", ".", "..") for seg in segmentos):
+        return None
+    return "/".join(segmentos)
+
+
+def es_ruta_protegida_incondicional(relativa: str | os.PathLike | None) -> bool:
+    """True si la ruta es incondicionalmente protegida (`.agents/**`, `shared/db/**`, `.git/**`, `.env*`)."""
+    limpia = _limpiar_ruta_exacta(relativa)
+    if limpia is None:
+        return True
+    bajo = limpia.lower()
+    for prefijo in _PROTEGIDAS_INCONDICIONALES:
+        if bajo == prefijo or bajo.startswith(prefijo + "/"):
+            return True
+    for seg in bajo.split("/"):
+        if seg == ".env" or seg.startswith(".env.") or ".env." in seg or seg.endswith(".env"):
+            return True
+    return False
+
+
+def ruta_aprobaciones_nivel2(
+    ruta: Path | str | None = None,
+    entorno: Mapping[str, str] | None = None,
+) -> Path:
+    """Ruta del registro JSON de aprobaciones Nivel 2 (parametro > env > default en `logs/`)."""
+    if ruta is not None:
+        return Path(ruta)
+    valores = os.environ if entorno is None else entorno
+    override = str(valores.get(ENV_APROBACIONES_NIVEL2) or "").strip()
+    if override:
+        return Path(override)
+    return RUTA_APROBACIONES_NIVEL2_DEFAULT
+
+
+def _validar_aprobacion_nivel2_rol(
+    rol: str | None,
+    ruta_relativa: str | os.PathLike | None,
+    registro: dict | None = None,
+) -> tuple[bool, str | None, str]:
+    """Valida si `(rol, ruta_relativa)` es elegible para aprobacion Nivel 2."""
+    f = fronteras_roles.frontera(rol, registro)
+    if f is None:
+        return False, None, f"rol '{rol}' no esta en el SSOT"
+    limpia = _limpiar_ruta_exacta(ruta_relativa)
+    if limpia is None:
+        return False, None, f"ruta invalida para aprobacion Nivel 2: {ruta_relativa!r}"
+    if es_ruta_protegida_incondicional(limpia):
+        return (
+            False,
+            None,
+            f"ruta '{limpia}' esta protegida incondicionalmente y nunca admite aprobacion",
+        )
+    clave = fronteras_roles.normalizar_ruta(limpia)
+    if clave == _RUTA_SSOT and f.rol != _ROL_DUENO_SSOT:
+        return (
+            False,
+            None,
+            f"solo '{_ROL_DUENO_SSOT}' puede recibir aprobacion Nivel 2 para '{_RUTA_SSOT}'",
+        )
+    if fronteras_roles.prohibida(f, limpia):
+        return False, None, f"'{limpia}' esta en no_escribe_en del rol '{f.rol}'"
+    if not any(fronteras_roles.coincide(patron, limpia) for patron in f.nivel_2_en):
+        return False, None, f"'{limpia}' no pertenece a nivel_2_en del rol '{f.rol}'"
+    return True, limpia, ""
+
+
+def _leer_aprobaciones_crudo(destino: Path) -> list[dict]:
+    """Lee las entradas del JSON de aprobaciones Nivel 2 (fail-closed: lista vacia ante error)."""
+    if not destino.is_file():
+        return []
+    try:
+        datos = json.loads(destino.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return []
+    if not isinstance(datos, dict):
+        return []
+    lista = datos.get("aprobaciones")
+    if not isinstance(lista, list):
+        return []
+    return [item for item in lista if isinstance(item, dict)]
+
+
+def _escribir_json_atomico(destino: Path, datos: dict) -> None:
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp_n2_", suffix=".json", dir=destino.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(datos, ensure_ascii=False, indent=2) + "\n")
+        for intento in range(5):
+            try:
+                os.replace(tmp, destino)
+                break
+            except PermissionError:
+                if intento == 4:
+                    raise
+                time.sleep(0.05)
+    finally:
+        with contextlib.suppress(OSError):
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+
+def registrar_aprobacion_nivel2(
+    despacho_id: str,
+    rol: str,
+    ruta_relativa: str,
+    *,
+    aprobado_por: str = "Jeremy",
+    motivo: str = "",
+    ruta_registro: Path | str | None = None,
+    registro: dict | None = None,
+) -> dict:
+    """Registra una aprobacion verificable Nivel 2 para la terna exacta `(despacho_id, rol, ruta)`.
+
+    Fail-closed: rechaza (`ValueError`) rutas protegidas incondicionalmente (`.agents/**`,
+    `shared/db/**`, `.git/**`, `.env*`), globs, rutas fuera de `nivel_2_en` o roles desconocidos.
+    """
+    desp = str(despacho_id or "").strip()
+    if not desp:
+        raise ValueError("despacho_id es obligatorio para registrar una aprobacion Nivel 2")
+    rol_norm = fronteras_roles.normalizar_rol(rol)
+    ok, limpia, error = _validar_aprobacion_nivel2_rol(rol_norm, ruta_relativa, registro=registro)
+    if not ok or limpia is None:
+        raise ValueError(error)
+
+    destino = ruta_aprobaciones_nivel2(ruta_registro)
+    existentes = _leer_aprobaciones_crudo(destino)
+    clave_ruta = fronteras_roles.normalizar_ruta(limpia)
+    entrada = {
+        "despacho_id": desp,
+        "rol": rol_norm,
+        "ruta": limpia,
+        "aprobado_por": str(aprobado_por or "Jeremy").strip() or "Jeremy",
+        "motivo": str(motivo or "").strip(),
+        "ts": _iso_lima_seguro(),
+    }
+    actualizadas: list[dict] = []
+    reemplazada = False
+    for item in existentes:
+        mismo = (
+            str(item.get("despacho_id") or "").strip() == desp
+            and fronteras_roles.normalizar_rol(item.get("rol")) == rol_norm
+            and fronteras_roles.normalizar_ruta(item.get("ruta")) == clave_ruta
+        )
+        if mismo:
+            if not reemplazada:
+                actualizadas.append(entrada)
+                reemplazada = True
+        else:
+            actualizadas.append(item)
+    if not reemplazada:
+        actualizadas.append(entrada)
+    _escribir_json_atomico(destino, {"version": 1, "aprobaciones": actualizadas})
+    return entrada
+
+
+def aprobaciones_nivel2_para_despacho(
+    despacho_id: str | None,
+    rol: str | None,
+    *,
+    ruta_registro: Path | str | None = None,
+    registro: dict | None = None,
+    entorno: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Rutas Nivel 2 validas aprobadas para `(despacho_id, rol)` (re-validadas al leer)."""
+    desp = str(despacho_id or "").strip()
+    rol_norm = fronteras_roles.normalizar_rol(rol)
+    if not desp or not rol_norm:
+        return []
+    destino = ruta_aprobaciones_nivel2(ruta_registro, entorno=entorno)
+    rutas: list[str] = []
+    for item in _leer_aprobaciones_crudo(destino):
+        if str(item.get("despacho_id") or "").strip() != desp:
+            continue
+        if fronteras_roles.normalizar_rol(item.get("rol")) != rol_norm:
+            continue
+        ok, limpia, _err = _validar_aprobacion_nivel2_rol(
+            rol_norm, item.get("ruta"), registro=registro
+        )
+        if ok and limpia is not None:
+            rutas.append(limpia)
+    return _unicas(rutas)
+
+
+def tiene_aprobacion_nivel2(
+    despacho_id: str | None,
+    rol: str | None,
+    relativa: str | None,
+    *,
+    ruta_registro: Path | str | None = None,
+    registro: dict | None = None,
+    entorno: Mapping[str, str] | None = None,
+) -> bool:
+    """True SOLO si existe aprobacion Nivel 2 valida para la terna exacta `(despacho_id, rol, relativa)`."""
+    limpia = _limpiar_ruta_exacta(relativa)
+    if limpia is None or es_ruta_protegida_incondicional(limpia):
+        return False
+    aprobadas = aprobaciones_nivel2_para_despacho(
+        despacho_id,
+        rol,
+        ruta_registro=ruta_registro,
+        registro=registro,
+        entorno=entorno,
+    )
+    if not aprobadas:
+        return False
+    objetivo = fronteras_roles.normalizar_ruta(limpia)
+    return any(fronteras_roles.normalizar_ruta(ruta) == objetivo for ruta in aprobadas)
+
+
+def _aprobaciones_validas_efectivas(
+    rol: str | None,
+    *,
+    aprobaciones_nivel2: Iterable[str] | None = None,
+    despacho_id: str | None = None,
+    ruta_registro: Path | str | None = None,
+    registro: dict | None = None,
+) -> list[str]:
+    """Combina y valida `aprobaciones_nivel2` explicitas y las registradas para `despacho_id`."""
+    if not rol:
+        return []
+    candidatas: list[str] = []
+    if aprobaciones_nivel2 is not None:
+        for ruta in aprobaciones_nivel2:
+            ok, limpia, _err = _validar_aprobacion_nivel2_rol(rol, ruta, registro=registro)
+            if ok and limpia is not None:
+                candidatas.append(limpia)
+    if despacho_id:
+        candidatas.extend(
+            aprobaciones_nivel2_para_despacho(
+                despacho_id,
+                rol,
+                ruta_registro=ruta_registro,
+                registro=registro,
+            )
+        )
+    return _unicas(candidatas)
 
 
 def _unicas(rutas: list[str]) -> list[str]:
@@ -302,15 +581,30 @@ def _deny_de_patron(
     return deny
 
 
+def _regla_write_file_ruta(regla: str) -> str | None:
+    """Extrae `<ruta>` de `write_file(<ruta>)`, o `None` si la regla no es `write_file(...)`."""
+    texto = str(regla).strip()
+    if texto.startswith("write_file(") and texto.endswith(")"):
+        return texto[len("write_file(") : -1].strip()
+    return None
+
+
 def politica_write_file(
     rol: str | None,
     raiz: Path | str | None = None,
     registro: dict | None = None,
+    *,
+    aprobaciones_nivel2: Iterable[str] | None = None,
+    despacho_id: str | None = None,
+    ruta_registro: Path | str | None = None,
 ) -> tuple[list[str], list[str]]:
     """Rutas LITERALES `(allow, deny)` de `write_file(...)` para `rol`, derivadas del SSOT.
 
     Fail-closed: un rol que no esta en el SSOT no obtiene politica (`PoliticaNoConstruibleError`),
     nunca un allow generico. Ninguna ruta lleva comodines (en `agy` los globs no protegen) ni `"."`.
+    Sin aprobaciones Nivel 2, todas las rutas de `nivel_2_en` quedan en `deny`. Con aprobaciones
+    explicitas validas para el rol, esas rutas exactas salen del `deny` de Nivel 2 y se agregan a
+    `allow` (nunca `.agents/**`, `shared/db/**`, `.git/**` ni `.env*`).
     """
     f = fronteras_roles.frontera(rol, registro)
     if f is None:
@@ -319,15 +613,41 @@ def politica_write_file(
         )
     base = Path(raiz) if raiz is not None else _RAIZ_REPO
     cache: dict[str, list[str]] = {}
+    aprobadas_validas = _aprobaciones_validas_efectivas(
+        f.rol,
+        aprobaciones_nivel2=aprobaciones_nivel2,
+        despacho_id=despacho_id,
+        ruta_registro=ruta_registro,
+        registro=registro,
+    )
+    aprobadas_claves = {fronteras_roles.normalizar_ruta(ruta) for ruta in aprobadas_validas}
+
     allow: list[str] = []
     deny: list[str] = []
     for patron in f.escribe_en:
         rutas_allow, rutas_deny = _allow_de_patron(base, patron)
         allow.extend(rutas_allow)
         deny.extend(rutas_deny)
+    if aprobadas_validas:
+        allow.extend(aprobadas_validas)
+        deny = [r for r in deny if fronteras_roles.normalizar_ruta(r) not in aprobadas_claves]
     allow = [ruta for ruta in _unicas(allow) if ruta != "."]
-    for patron in (*f.no_escribe_en, *f.nivel_2_en):
+
+    for patron in f.no_escribe_en:
         deny.extend(_deny_de_patron(base, patron, allow, cache))
+    for patron in f.nivel_2_en:
+        for ruta_n2 in _deny_de_patron(base, patron, allow, cache):
+            clave_n2 = fronteras_roles.normalizar_ruta(ruta_n2)
+            if clave_n2 in aprobadas_claves:
+                continue
+            if any(ap.startswith(clave_n2 + "/") for ap in aprobadas_claves):
+                # Si un patron de directorio cubria una ruta Nivel 2 aprobada, niega los demas
+                # archivos existentes bajo ese directorio en lugar de bloquear el directorio entero.
+                for rel in _recorrer(base, ruta_n2, cache):
+                    if fronteras_roles.normalizar_ruta(rel) not in aprobadas_claves:
+                        deny.append(rel)
+                continue
+            deny.append(ruta_n2)
     deny = [ruta for ruta in _unicas(deny) if ruta != "."]
     for ruta in (*allow, *deny):
         if _con_comodin(ruta):
@@ -340,13 +660,23 @@ def politica_write_file(
     return allow, deny
 
 
-
-def aplicar_frontera_rol(settings: dict, rol: str | None, raiz: Path | str | None = None) -> dict:
+def aplicar_frontera_rol(
+    settings: dict,
+    rol: str | None,
+    raiz: Path | str | None = None,
+    *,
+    aprobaciones_nivel2: Iterable[str] | None = None,
+    despacho_id: str | None = None,
+    ruta_registro: Path | str | None = None,
+    registro: dict | None = None,
+) -> dict:
     """Sustituye el allow generico de escritura por la frontera LITERAL del rol (fail-closed).
 
     Todo `write_file(...)` del allow base se descarta: la unica fuente es la matriz del SSOT. Con
     `rol=None` no se concede ninguna escritura (no se inventa un rol). Las reglas de comando se
-    conservan tal cual. Muta y devuelve `settings` (el llamador ya trabaja sobre una copia).
+    conservan tal cual. Con aprobaciones Nivel 2 validas para el rol, esas rutas exactas se
+    excluyen del `deny` y se agregan al `allow`. `write_file(.agents)` permanece SIEMPRE en `deny`.
+    Muta y devuelve `settings` (el llamador ya trabaja sobre una copia).
     """
     permisos = settings.get("permissions")
     if not isinstance(permisos, dict):
@@ -365,16 +695,48 @@ def aplicar_frontera_rol(settings: dict, rol: str | None, raiz: Path | str | Non
     else:
         deny = list(deny)
 
-    rutas_allow, rutas_deny = politica_write_file(rol, raiz=raiz) if rol else ([], [])
+    aprobadas_validas = _aprobaciones_validas_efectivas(
+        rol,
+        aprobaciones_nivel2=aprobaciones_nivel2,
+        despacho_id=despacho_id,
+        ruta_registro=ruta_registro,
+        registro=registro,
+    )
+    aprobadas_claves = {fronteras_roles.normalizar_ruta(ruta) for ruta in aprobadas_validas}
+
+    rutas_allow, rutas_deny = (
+        politica_write_file(
+            rol,
+            raiz=raiz,
+            registro=registro,
+            aprobaciones_nivel2=aprobadas_validas,
+        )
+        if rol
+        else ([], [])
+    )
     sin_write = [str(regla) for regla in allow if not str(regla).strip().startswith("write_file(")]
     permisos["allow"] = sin_write + [f"write_file({ruta})" for ruta in rutas_allow]
-    existentes = {str(regla).strip() for regla in deny}
+
+    deny_filtrado: list[str] = []
+    for regla in deny:
+        ruta_regla = _regla_write_file_ruta(str(regla))
+        if (
+            ruta_regla is not None
+            and not es_ruta_protegida_incondicional(ruta_regla)
+            and fronteras_roles.normalizar_ruta(ruta_regla) in aprobadas_claves
+        ):
+            continue
+        deny_filtrado.append(regla)
+
+    existentes = {str(regla).strip() for regla in deny_filtrado}
     for ruta in rutas_deny:
         regla = f"write_file({ruta})"
         if regla not in existentes:
-            deny.append(regla)
+            deny_filtrado.append(regla)
             existentes.add(regla)
-    permisos["deny"] = deny
+    if "write_file(.agents)" not in existentes:
+        deny_filtrado.append("write_file(.agents)")
+    permisos["deny"] = deny_filtrado
     return settings
 
 

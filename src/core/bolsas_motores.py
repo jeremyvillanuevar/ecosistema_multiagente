@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from src.core import contexto_workspace, presupuesto, roles_repo
+from src.core import contexto_workspace, politica_escritura_agy, presupuesto, roles_repo
 from src.core.clasificacion_fallos import (  # noqa: F401
     _CAPACIDAD_REASONS,
     _ESTADOS_CONFLICTO_GIT,
@@ -1490,6 +1490,9 @@ def preparar_ejecucion(
     sin_llave_fn,
     proposito_diario: str = "diario",
     dry_run: bool = False,
+    despacho_id: str | None = None,
+    aprobaciones_nivel2: Iterable[str] | None = None,
+    ruta_aprobaciones_nivel2: Path | str | None = None,
 ) -> tuple[list[str], dict[str, str], dict[str, str] | None]:
     """Construye comando y entorno del hijo segun el motor resuelto (`agy` o `cline`)."""
     # El rol viaja SIEMPRE en el entorno del hijo: es lo que permite al hook `PreToolUse`
@@ -1502,8 +1505,36 @@ def preparar_ejecucion(
         # `hooks.json`, algun adaptador o los archivos de reglas, NO se lanza agy: un fallback
         # silencioso lo dejaria corriendo sin barrera F2 y sin contexto.
         contexto_workspace.verificar_hooks_agy()
-        cmd = roles_repo.construir_comando_agy(
+        rol_norm = roles_repo.normalizar_rol(agent_id)
+        if despacho_id is not None:
+            despacho_eff = str(despacho_id).strip() or None
+        else:
+            crudo_desp = (
+                seleccion.get("despacho_id")
+                or seleccion.get("clave")
+                or base_env.get(politica_escritura_agy.ENV_DESPACHO_ID)
+            )
+            despacho_eff = str(crudo_desp).strip() if crudo_desp else None
+        if despacho_eff:
+            base_env[politica_escritura_agy.ENV_DESPACHO_ID] = despacho_eff
+        else:
+            base_env.pop(politica_escritura_agy.ENV_DESPACHO_ID, None)
 
+        aprobaciones_eff: list[str] = []
+        if aprobaciones_nivel2 is not None:
+            aprobaciones_eff.extend(
+                str(ruta).strip() for ruta in aprobaciones_nivel2 if str(ruta).strip()
+            )
+        if despacho_eff:
+            aprobaciones_eff.extend(
+                politica_escritura_agy.aprobaciones_nivel2_para_despacho(
+                    despacho_eff,
+                    rol_norm,
+                    ruta_registro=ruta_aprobaciones_nivel2,
+                )
+            )
+
+        cmd = roles_repo.construir_comando_agy(
             agent_id,
             task,
             seleccion["model"],
@@ -1512,6 +1543,30 @@ def preparar_ejecucion(
             json_output=json_output,
             settings_json=seleccion.get("settings_agy"),
         )
+        if aprobaciones_eff and "--settings" in cmd:
+            idx_settings = cmd.index("--settings") + 1
+            if idx_settings < len(cmd):
+                settings_obj = json.loads(cmd[idx_settings])
+                settings_obj = politica_escritura_agy.aplicar_frontera_rol(
+                    settings_obj,
+                    rol_norm,
+                    raiz=roles_repo._ROOT,
+                    aprobaciones_nivel2=aprobaciones_eff,
+                    despacho_id=despacho_eff,
+                    ruta_registro=ruta_aprobaciones_nivel2,
+                )
+                permisos_finales = settings_obj.get("permissions") or {}
+                total_reglas = len(permisos_finales.get("allow") or []) + len(
+                    permisos_finales.get("deny") or []
+                )
+                if total_reglas > roles_repo._LIMITE_REGLAS_DINAMICAS:
+                    raise ValueError(
+                        f"demasiadas reglas para --settings ({total_reglas} > "
+                        f"{roles_repo._LIMITE_REGLAS_DINAMICAS}) en el rol '{rol_norm}'"
+                    )
+                cmd[idx_settings] = json.dumps(
+                    settings_obj, ensure_ascii=False, separators=(",", ":")
+                )
         if dry_run:
             return cmd, base_env, None
         env = entorno_sin_openrouter(base_env)
