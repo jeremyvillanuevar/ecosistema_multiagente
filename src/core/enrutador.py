@@ -22,7 +22,7 @@ Contrato fail-closed (sin degradacion silenciosa):
       escribe por encima del umbral => tampoco se despacha: se pregunta y se propone el rol con
       escritura (`Decision.propuesta`). Mandar una orden de escritura a un rol que solo lee es
       una muerte silenciosa: el dato no se inscribe en ningun lado.
-    - Etapa 2 OPCIONAL (`clasificador`): un clasificador acotado (p.ej. LLM Bionic) solo
+    - Etapa 2 OPCIONAL (`clasificador`): un clasificador acotado (agy primero, con respaldo OpenRouter) solo
       puede ELEGIR entre los `top_k` candidatos de la etapa 1; cualquier salida fuera del
       conjunto cerrado se descarta (se mantiene el fallback).
 
@@ -441,15 +441,15 @@ def enrutar(
 
 
 
-def clasificador_bionic(
+def clasificador_llm(
     consulta: str, candidatos: list[str], descripciones: dict[str, str]
 ) -> str | None:
-    """Etapa 2 acotada: pide al modelo local (Bionic, via guardrail) elegir UN candidato.
+    """Etapa 2 acotada: pide al LLM (agy solo-lectura primero, respaldo OpenRouter) elegir UN candidato.
 
-    Solo se invoca con `--llm`. Pasa por `llamar_llm_seguro` (allowlist fail-closed).
+    Solo se invoca con `--llm`. Pasa por `llamar_llm_agy_primero` (allowlist fail-closed).
     Devuelve el rol si la respuesta contiene exactamente un candidato; si no, None.
     """
-    from src.core.guardrails_llm import llamar_llm_seguro
+    from src.core.guardrails_llm import llamar_llm_agy_primero
 
     opciones = "\n".join(f"- {r}: {descripciones.get(r, '')}" for r in candidatos)
     mensajes = [
@@ -459,7 +459,7 @@ def clasificador_bionic(
         },
         {"role": "user", "content": f"Consulta: {consulta}\nOpciones:\n{opciones}\nRespuesta:"},
     ]
-    contenido = llamar_llm_seguro(mensajes, model="qwen2.5-coder-7b-instruct", timeout=30)["content"]
+    contenido = llamar_llm_agy_primero(mensajes, timeout=30)["content"]
     hallados = [r for r in candidatos if r in contenido]
     return hallados[0] if len(hallados) == 1 else None
 
@@ -473,9 +473,13 @@ def _main(argv=None) -> int:
     habilitar_utf8()
     parser = argparse.ArgumentParser(description="Enrutamiento dinamico intencion -> rol (SSOT).")
     parser.add_argument("--query", required=True, help="Consulta del usuario")
-    parser.add_argument("--llm", action="store_true", help="Etapa 2: desempate acotado con Bionic")
+    parser.add_argument(
+        "--llm",
+        action="store_true",
+        help="Etapa 2: desempate acotado con LLM (agy primero, respaldo OpenRouter)",
+    )
     args = parser.parse_args(argv)
-    decision = enrutar(args.query, clasificador=clasificador_bionic if args.llm else None)
+    decision = enrutar(args.query, clasificador=clasificador_llm if args.llm else None)
     print(json.dumps(decision.a_dict(), ensure_ascii=False, indent=2))
     return 0
 

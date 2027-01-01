@@ -140,9 +140,58 @@ def test_clasificador_que_falla_no_rompe_el_ruteo():
     reg["_enrutamiento"]["umbral_confianza"] = 1.5
 
     def roto(q, c, d):
-        raise TimeoutError("bionic caido")
+        raise TimeoutError("llm caido")
 
     assert enrutar("hola", registro=reg, clasificador=roto).metodo == METODO_FALLBACK
+
+
+def test_clasificador_llm_usa_agy_primero_y_respeta_conjunto_cerrado(monkeypatch):
+    """Etapa 2 migrada: llama a `llamar_llm_agy_primero` y descarta salidas fuera del top-k."""
+    from src.core import guardrails_llm
+
+    assert not hasattr(enrutador, "clasificador_bionic")
+
+    llamadas = []
+
+    def falso_agy_primero(mensajes, **kwargs):
+        llamadas.append({"mensajes": mensajes, "kwargs": kwargs})
+        return {"content": "investigador-ia", "provider": "agy", "fallback_usado": False}
+
+    monkeypatch.setattr(guardrails_llm, "llamar_llm_agy_primero", falso_agy_primero)
+
+    reg = json.loads(json.dumps(_REGISTRO))
+    reg["_enrutamiento"]["umbral_confianza"] = 1.5  # fuerza etapa 2
+    d = enrutar("investigar herramientas de IA", registro=reg, clasificador=enrutador.clasificador_llm)
+    assert len(llamadas) == 1
+    assert llamadas[0]["kwargs"].get("timeout") == 30
+    assert d.metodo == METODO_CLASIFICADOR
+    assert d.rol == "investigador-ia"
+
+    # Salida libre fuera del conjunto cerrado -> None -> fail-closed a rol_fallback.
+    for respuesta_invalida in ("despachador", "rol-inventado", "ninguno"):
+        monkeypatch.setattr(
+            guardrails_llm,
+            "llamar_llm_agy_primero",
+            lambda m, r=respuesta_invalida, **kw: {"content": r, "provider": "agy", "fallback_usado": False},
+        )
+        d_fb = enrutar("investigar herramientas de IA", registro=reg, clasificador=enrutador.clasificador_llm)
+        assert d_fb.metodo == METODO_FALLBACK
+        assert d_fb.rol == _REGISTRO["_enrutamiento"]["rol_fallback"]
+
+    # Salida ambigua con dos candidatos presentes -> clasificador_llm devuelve None.
+    monkeypatch.setattr(
+        guardrails_llm,
+        "llamar_llm_agy_primero",
+        lambda m, **kw: {"content": "investigador-ia o programador", "provider": "agy", "fallback_usado": False},
+    )
+    assert (
+        enrutador.clasificador_llm(
+            "consulta",
+            ["investigador-ia", "programador"],
+            {"investigador-ia": "ia", "programador": "codigo"},
+        )
+        is None
+    )
 
 
 def test_fallback_invalido_falla_cerrado():

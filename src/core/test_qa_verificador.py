@@ -61,12 +61,15 @@ def test_h8_main_propaga_el_exit_code(monkeypatch):
     assert qa_verificador.main([]) == 0
 
 
-def test_h8_bionic_logs_sin_variable_no_usa_ruta_de_usuario(monkeypatch, capsys):
+def test_bionic_retirado_de_qa_verificador():
     from src.core import qa_verificador
 
-    monkeypatch.delenv("BIONIC_LOG_PATH", raising=False)
-    qa_verificador.main(["--bionic-logs"])
-    assert "BIONIC_LOG_PATH" in capsys.readouterr().out
+    assert not hasattr(qa_verificador, "bionic_health")
+    assert not hasattr(qa_verificador, "bionic_logs")
+    with pytest.raises(SystemExit):
+        qa_verificador.main(["--bionic-health"])
+    with pytest.raises(SystemExit):
+        qa_verificador.main(["--bionic-logs"])
 
 
 # --- E4 (H-16): la suite de QA no lleva rutas fijas de tests ---

@@ -1,15 +1,19 @@
 {
-    "_comentario": "Allowlist fail-closed del guardrail LLM (src/core/guardrails_llm.py). SSOT de los modelos invocables via llamar_llm_seguro (alias deprecado: llamar_bionic_seguro) y del timeout minimo operativo. Si el modelo no figura aqui, la llamada se BLOQUEA (ValueError).",
+    "_comentario": "Allowlist fail-closed del guardrail LLM (src/core/guardrails_llm.py). Bionic fue retirado: agy en modo solo lectura es el motor por defecto (llamar_llm_agy_primero) con respaldo OpenRouter. SSOT de los modelos invocables via llamar_llm_seguro y del timeout minimo operativo. Si el modelo no figura aqui, la llamada se BLOQUEA (ValueError).",
     "timeout_minimo": 5,
+    "agy_defecto": "gemini-4-neon-high",
+    "openrouter_respaldo_defecto": "google/gemini-3.5-flash-lite",
     "modelos": {
-        "qwen2.5-coder-7b-instruct": "bionic",
+        "gemini-4-neon-low": "agy",
+        "gemini-4-neon-medium": "agy",
+        "gemini-4-neon-high": "agy",
+        "gemini-4-neon-xhigh": "agy",
         "openai/gpt-4o-mini": "openrouter",
         "anthropic/claude-haiku-5.5": "openrouter",
         "anthropic/claude-sonnet-5.5": "openrouter",
         "google/gemini-3.5-flash-lite": "openrouter",
         "deepseek/deepseek-v4.1-flash": "openrouter",
         "@preset/ejecutor-cohere-fp8": "openrouter",
-        "deepseek-flash": "deepseek",
-        "gemma-4-e2b": "bionic"
+        "deepseek-flash": "deepseek"
     }
 }

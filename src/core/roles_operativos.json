@@ -3,7 +3,7 @@
   "roles": {
     "despachador": {"skills": ["cline-cli", "agy-antigravity"]},
     "arquitecto-ecosistema": {"skills": ["cline-cli", "openrouter", "python-pytest-ruff"]},
-    "programador": {"skills": ["python-pytest-ruff", "sqlite", "openrouter", "agy-antigravity", "bionic-local"]},
+    "programador": {"skills": ["python-pytest-ruff", "sqlite", "openrouter", "agy-antigravity"]},
     "documentador": {"skills": ["cline-cli"]},
     "investigador-ia": {"skills": ["openrouter", "cline-cli"]},
     "control-costos": {"skills": ["openrouter", "sqlite", "python-pytest-ruff"]},

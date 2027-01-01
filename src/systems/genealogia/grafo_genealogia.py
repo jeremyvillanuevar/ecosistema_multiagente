@@ -4,7 +4,7 @@ INICIO (START) -> admision -> transcripcion -> {rama_paterna, rama_materna} -> a
 
 Alcance ("hasta donde puede revisar") de cada nodo, segun los campos del State que lee:
 - admision:      lee input_file; escribe sha256, categoria, raw_text.
-- transcripcion: lee categoria/input_file; escribe raw_text, bionic_request_id.
+- transcripcion: lee categoria/input_file; escribe raw_text, llm_request_id.
                  (interrupt HITL si la categoria es MANUSCRITO).
 - rama_paterna:  lee raw_text (STUB: aun NO revisa datos; devuelve propuestas=[]).
 - rama_materna:  lee raw_text (STUB: aun NO revisa datos; devuelve propuestas=[]).
@@ -27,7 +27,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from src.core.guardrails_llm import llamar_llm_seguro
+from src.core.guardrails_llm import llamar_llm_agy_primero
 from src.core.init_db import init_db as _init_db
 from src.core.tiempo_lima import iso_lima
 from src.systems.genealogia.ontologia import CategoriaFuente, PropuestaActa
@@ -39,7 +39,7 @@ class State(TypedDict):
     sha256: str
     categoria: CategoriaFuente
     raw_text: str
-    bionic_request_id: str
+    llm_request_id: str
     propuestas: Annotated[list[PropuestaActa], operator.add]
     aprobado: bool
     logs: Annotated[list[str], operator.add]
@@ -125,14 +125,21 @@ def transcripcion(state: State):
         registrar_costo("Genealogia", "AgenteTranscriptor", "openrouter-gpt-4o", 500, 100, 0.05)
         return {"raw_text": resultado}
     
-    # Llamada a API local (Qwen) mediante guardrail
-    messages = [{"role": "user", "content": f"Transcribe este archivo: {state['input_file']}"}]
-    resultado = llamar_llm_seguro(messages=messages, model="qwen2.5-coder-7b-instruct", timeout=60)
-    
+    # Llamada agy primero (solo lectura) con respaldo OpenRouter via guardrail.
+    # Privacidad estricta: enviar solo el nombre del archivo, nunca rutas locales completas
+    # ni metadatos personales, y nunca escribir prompts o transcripciones en logs.
+    nombre_archivo = Path(state["input_file"]).name
+    messages = [{"role": "user", "content": f"Transcribe este archivo: {nombre_archivo}"}]
+    resultado = llamar_llm_agy_primero(
+        messages=messages,
+        timeout=60,
+        permitir_respaldo_openrouter=True,
+    )
+
     raw_text = resultado["content"]
-    bionic_request_id = resultado.get("request_id") or ""
-    
-    return {"raw_text": raw_text, "bionic_request_id": bionic_request_id}
+    llm_request_id = resultado.get("request_id") or ""
+
+    return {"raw_text": raw_text, "llm_request_id": llm_request_id}
 
 def rama_paterna(state: State):
     return {"propuestas": []}
