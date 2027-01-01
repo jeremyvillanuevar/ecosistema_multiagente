@@ -37,6 +37,16 @@ $NombreTarea = 'EcosistemaBuzonOrdenes'
 # Raiz del repo = carpeta padre de este script (scripts\..).
 $RaizRepo = Split-Path -Parent $PSScriptRoot
 $PythonVenv = Join-Path $RaizRepo '.venv\Scripts\python.exe'
+. (Join-Path $PSScriptRoot 'tiempo_lima.ps1')
+
+function Formatear-FechaTarea($valor) {
+    if ($null -eq $valor) { return '' }
+    if ($valor -is [DateTime]) {
+        if ($valor -le [DateTime]::MinValue.AddDays(1)) { return '' }
+        return Get-AhoraLimaIso -Instante $valor
+    }
+    return [string]$valor
+}
 
 function Get-TareaBuzon {
     Get-ScheduledTask -TaskName $NombreTarea -ErrorAction SilentlyContinue
@@ -94,8 +104,8 @@ function Mostrar-Estado {
     Write-Output "Tarea: $NombreTarea"
     Write-Output "Estado: $($tarea.State)"
     Write-Output "Ultimo resultado: $($info.LastTaskResult)"
-    Write-Output "Ultima ejecucion: $($info.LastRunTime)"
-    Write-Output "Proxima ejecucion: $($info.NextRunTime)"
+    Write-Output "Ultima ejecucion: $(Formatear-FechaTarea $info.LastRunTime)"
+    Write-Output "Proxima ejecucion: $(Formatear-FechaTarea $info.NextRunTime)"
     exit 0
 }
 

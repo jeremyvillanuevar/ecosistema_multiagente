@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -13,6 +14,7 @@ import pytest
 RAIZ = Path(__file__).resolve().parents[2]
 PUSH_PC = RAIZ / "scripts" / "push_rama_pc.ps1"
 SYNC_PC = RAIZ / "scripts" / "sincronizar_pc.ps1"
+TIEMPO_LIMA_PS1 = RAIZ / "scripts" / "tiempo_lima.ps1"
 
 
 def _shell():
@@ -42,6 +44,7 @@ def _repo_temporal(tmp_path: Path, rama: str):
     subprocess.run([git, "checkout", "-q", "-B", rama], cwd=repo, check=True, capture_output=True)
     shutil.copyfile(PUSH_PC, repo / "scripts" / "push_rama_pc.ps1")
     shutil.copyfile(SYNC_PC, repo / "scripts" / "sincronizar_pc.ps1")
+    shutil.copyfile(TIEMPO_LIMA_PS1, repo / "scripts" / "tiempo_lima.ps1")
     return repo, git, shell
 
 
@@ -131,6 +134,7 @@ def test_push_rama_pc_desacoplado_escribe_estado(tmp_path):
     assert datos["fase"] == "abortado"
     assert datos["rc"] == 1
     assert "historica" in datos["mensaje"]
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}-05:00", datos["ts"]), datos["ts"]
 
 
 def test_sincronizar_pc_texto_cumple_reglas():
@@ -196,3 +200,44 @@ def test_sincronizar_pc_inicio_aborta_con_arbol_sucio(tmp_path):
     proc = _ejecutar(shell, repo / "scripts" / "sincronizar_pc.ps1", repo, "-Inicio")
     assert proc.returncode != 0
     assert "cambios rastreados sin commit" in proc.stdout
+
+
+def test_tiempo_lima_ps1_devuelve_offset_lima_y_fallback():
+    shell = _shell()
+    if shell is None:
+        pytest.skip("no hay PowerShell disponible en esta maquina")
+    assert TIEMPO_LIMA_PS1.is_file(), "falta scripts/tiempo_lima.ps1"
+    ruta_ps1 = str(TIEMPO_LIMA_PS1).replace("'", "''")
+    comando = (
+        f". '{ruta_ps1}'; "
+        "$isoAhora = Get-AhoraLimaIso; "
+        "$utc = [DateTime]::new(2027, 1, 1, 3, 0, 0, [DateTimeKind]::Utc); "
+        "$limaDt = Get-AhoraLima -Instante $utc; "
+        "$limaIso = Get-AhoraLimaIso -Instante $utc; "
+        "$tzFallback = Get-ZonaLima -IdsZona @('ZonaInexistente/UTC5Test'); "
+        "$fallbackIso = Get-AhoraLimaIso -Instante $utc -Zona $tzFallback; "
+        "@{ "
+        "iso_ahora = $isoAhora; "
+        "dt_tipo = $limaDt.GetType().FullName; "
+        "dt_fmt = $limaDt.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); "
+        "lima_iso = $limaIso; "
+        "fallback_iso = $fallbackIso "
+        "} | ConvertTo-Json -Compress"
+    )
+    proc = subprocess.run(
+        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", comando],
+        cwd=RAIZ,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    datos = json.loads(proc.stdout.strip())
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}-05:00", datos["iso_ahora"]), datos
+    assert datos["dt_tipo"] == "System.DateTime"
+    assert datos["dt_fmt"] == "2026-12-31 22:00:00"
+    assert datos["lima_iso"] == "2026-12-31T22:00:00-05:00"
+    assert datos["fallback_iso"] == "2026-12-31T22:00:00-05:00"

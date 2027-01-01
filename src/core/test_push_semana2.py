@@ -11,6 +11,7 @@ import pytest
 RAIZ = Path(__file__).resolve().parents[2]
 SCRIPT = RAIZ / "scripts" / "push_semana2.ps1"
 DESTINO = RAIZ / "scripts" / "push_rama_pc.ps1"
+TIEMPO_LIMA_PS1 = RAIZ / "scripts" / "tiempo_lima.ps1"
 
 
 def _texto() -> str:
@@ -56,6 +57,7 @@ def test_push_semana2_reenvia_abortado_desde_push_rama_pc(tmp_path):
     subprocess.run([git, "checkout", "-q", "-b", "semana2"], cwd=repo, check=True, capture_output=True)
     shutil.copyfile(SCRIPT, repo / "scripts" / "push_semana2.ps1")
     shutil.copyfile(DESTINO, repo / "scripts" / "push_rama_pc.ps1")
+    shutil.copyfile(TIEMPO_LIMA_PS1, repo / "scripts" / "tiempo_lima.ps1")
 
     proc = subprocess.run(
         [

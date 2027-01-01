@@ -83,3 +83,9 @@ def test_no_eleva_privilegios_ni_toca_el_repositorio():
 def test_el_nombre_de_la_tarea_es_unico_en_el_archivo():
     """Una sola definición del nombre: registrar dos veces REEMPLAZA, no crea una segunda tarea."""
     assert _texto().count(NOMBRE_TAREA) == 1
+
+
+def test_fechas_de_estado_usan_tiempo_lima():
+    texto = _texto()
+    assert "tiempo_lima.ps1" in texto
+    assert "Get-AhoraLimaIso" in texto

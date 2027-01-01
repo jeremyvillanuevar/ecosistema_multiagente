@@ -49,6 +49,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = $utf8
 
 $Raiz = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'tiempo_lima.ps1')
 $RamasHistoricas = @('semana2', 'PER1', 'version-unificada')
 $PatronPC = '^[A-Z][A-Z0-9]{1,15}$'
 $PatronSesion = '^sesion/[a-z0-9][a-z0-9._-]*$'
@@ -61,7 +62,7 @@ function Escribir-Estado([string]$fase, $rc, [string]$mensaje) {
         fase = $fase
         rc = $rc
         mensaje = $mensaje
-        ts = (Get-Date).ToString('o')
+        ts = Get-AhoraLimaIso
         pid = $PID
     }
     # Sin BOM: el archivo lo leen PowerShell (-Estado) y las pruebas (JSON estricto).

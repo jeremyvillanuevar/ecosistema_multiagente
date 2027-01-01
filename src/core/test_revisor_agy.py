@@ -60,8 +60,20 @@ def test_genealogia_se_lee_del_env_sin_imprimirla(tmp_path, capsys):
 
 def test_script_ps1_tiene_la_ruta_validada_y_no_hace_commit_ni_push():
     texto = PS1.read_text(encoding="utf-8")
-    for esperado in ("--mode plan", "--sandbox", "--print-timeout", ".env*", "auditar_diff", "Codigo = 5", "origin/main"):
+    for esperado in (
+        "--mode plan",
+        "--sandbox",
+        "--print-timeout",
+        ".env*",
+        "auditar_diff",
+        "Codigo = 5",
+        "origin/main",
+        "tiempo_lima.ps1",
+        "Get-AhoraLimaIso",
+        "Stopwatch",
+    ):
         assert esperado in texto, esperado
+    assert "Get-Date" not in texto
     assert "origin/semana2" not in texto
     assert "git push" not in texto and "git commit" not in texto
 

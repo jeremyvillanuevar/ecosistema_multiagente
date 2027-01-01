@@ -50,6 +50,7 @@ $OutputEncoding = $utf8
 $nl = [string][char]10
 
 if (-not $Raiz) { $Raiz = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path }
+. (Join-Path $PSScriptRoot 'tiempo_lima.ps1')
 $Dir = Join-Path $env:TEMP 'agy_review'
 $DiffFile = Join-Path $Dir 'revision.diff'
 $Salida = Join-Path $Dir 'revision_agy.txt'
@@ -229,11 +230,12 @@ function Invoke-Revision {
             'Responde en espanol, una linea por hallazgo, con este formato exacto: HALLAZGO | archivo | linea aproximada | gravedad (alta/media/baja) | problema | sugerencia. ' +
             'Reporta solo problemas concretos y verificables en el diff, sin cambios de estilo. Si no hay problemas, responde solo: SIN_HALLAZGOS. Termina con una linea: FIN.'
         $errFile = Join-Path $Dir 'agy_stderr.txt'
-        $t0 = Get-Date
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
         Push-Location $Dir
         try { $resp = (& $agy --mode plan --sandbox --print-timeout 10m -p $prompt 2>$errFile | Out-String).Trim(); $codAgy = $LASTEXITCODE }
         finally { Pop-Location }
-        $seg = [int]((Get-Date) - $t0).TotalSeconds
+        $sw.Stop()
+        $seg = [int]$sw.Elapsed.TotalSeconds
         $err = if (Test-Path $errFile) { (Get-Content -LiteralPath $errFile -Raw) } else { '' }
         if ($codAgy -ne 0 -or -not $resp) {
             $todo = "$resp $err"
@@ -244,7 +246,7 @@ function Invoke-Revision {
             return
         }
         $cuotaDespues = Leer-Cuota $agy
-        $cab = "REVISION AGY - $(Get-Date -Format 's') - $modo - $($texto.Length) caracteres - $seg s$nl" +
+        $cab = "REVISION AGY - $(Get-AhoraLimaIso) - $modo - $($texto.Length) caracteres - $seg s$nl" +
                "CUOTA ANTES:$nl$cuotaAntes$($nl)CUOTA DESPUES:$nl$cuotaDespues$nl----$nl"
         [IO.File]::WriteAllText($Salida, $cab + $resp + $nl, $utf8)
         Write-Host $cab
@@ -263,7 +265,7 @@ function Invoke-Revision {
 New-Item -ItemType Directory -Force $Dir | Out-Null
 
 if ($Estado) {
-    $t0 = Get-Date
+    $swEstado = [System.Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         $e = if (Test-Path $EstadoFile) { (Get-Content -LiteralPath $EstadoFile -Raw).Trim() } else { 'SIN_EJECUCION' }
         if ($e -eq 'SIN_EJECUCION') {
@@ -284,7 +286,7 @@ if ($Estado) {
             Write-Host 'LISTO codigo=7 (el proceso termino sin dejar resultado; revisa agy_review\ejecucion.log)'
             exit 7
         }
-        if (((Get-Date) - $t0).TotalSeconds -ge 25) { Write-Host "EJECUTANDO ($e)"; exit 10 }
+        if ($swEstado.Elapsed.TotalSeconds -ge 25) { Write-Host "EJECUTANDO ($e)"; exit 10 }
         Start-Sleep -Seconds 2
     }
 }
@@ -293,7 +295,7 @@ if ($EnSegundoPlano) {
     Remove-Item -LiteralPath $EstadoFile, $Salida -Force -ErrorAction SilentlyContinue
     $p = @{ Commit = $Commit; Rango = $Rango; Contexto = $Contexto; Excluir = $Excluir; MaxCaracteres = $MaxCaracteres; Raiz = $Raiz; SinAgy = [bool]$SinAgy }
     [IO.File]::WriteAllText($ParamsFile, ($p | ConvertTo-Json), $utf8)
-    Escribir-Estado "EJECUTANDO pid=0 inicio=$(Get-Date -Format 's')"
+    Escribir-Estado "EJECUTANDO pid=0 inicio=$(Get-AhoraLimaIso)"
     $exe = (Get-Process -Id $PID).Path
     $argsHijo = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Interno')
     $hijo = Start-Process -FilePath $exe -ArgumentList $argsHijo -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Dir 'ejecucion.log') -RedirectStandardError (Join-Path $Dir 'ejecucion_err.log')
@@ -305,7 +307,7 @@ if ($Interno) {
     $p = Get-Content -LiteralPath $ParamsFile -Raw | ConvertFrom-Json
     $Commit = [string]$p.Commit; $Rango = [string]$p.Rango; $Contexto = [string]$p.Contexto
     $Excluir = [string]$p.Excluir; $MaxCaracteres = [int]$p.MaxCaracteres; $Raiz = [string]$p.Raiz; $SinAgy = [bool]$p.SinAgy
-    Escribir-Estado "EJECUTANDO pid=$PID inicio=$(Get-Date -Format 's')"
+    Escribir-Estado "EJECUTANDO pid=$PID inicio=$(Get-AhoraLimaIso)"
     Invoke-Revision
     Escribir-Estado "LISTO codigo=$($script:Codigo)"
     exit $script:Codigo
