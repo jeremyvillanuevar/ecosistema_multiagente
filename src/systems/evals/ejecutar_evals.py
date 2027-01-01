@@ -35,8 +35,10 @@ from src.systems.evals import clon as clon_mod
 from src.systems.evals.juez import (
     JUEZ_DEFAULT,
     MODELO_JUEZ_AGY_DEFAULT,
+    es_modelo_claude,
     juzgar_seleccionable,
     obtener_api_key,
+    resolver_modelo_respaldo_openrouter,
     seleccionar_muestra_calibracion,
 )
 from src.systems.evals.juez import juzgar as juzgar_real
@@ -253,12 +255,18 @@ def _resolver_modelo_evaluado(clon: Path | None, raiz: Path, rol: str | None) ->
 
 
 def cargar_config(ruta: Path | None = None) -> dict:
-    """Lee `config_evals.json` y exige las claves minimas (nada cableado en el codigo)."""
+    """Lee `config_evals.json` y exige las claves minimas (nada cableado en el codigo).
+
+    Salvaguarda Paso 5b: si el archivo aun trae un modelo Claude en `modelo_juez`, se normaliza
+    al respaldo barato no-Claude (`MODELO_RESPALDO_OPENROUTER_DEFAULT`) para no invocar Claude.
+    """
     with open(ruta or RUTA_CONFIG, encoding="utf-8") as f:
         config = json.load(f)
     faltan = [clave for clave in _CLAVES_CONFIG if clave not in config]
     if faltan:
         raise ErrorConfiguracion(f"config_evals.json sin claves obligatorias: {', '.join(faltan)}")
+    if es_modelo_claude(config.get("modelo_juez")):
+        config["modelo_juez"] = resolver_modelo_respaldo_openrouter(config.get("modelo_juez"))
     return config
 
 
@@ -539,7 +547,26 @@ def _juzgar_caso(
 ) -> tuple[str | None, dict]:
     """Resuelve la clave (lazy), llama al juez configurado y devuelve (clave, cambios)."""
     texto = despacho.get("texto") or ""
-    if "juez" not in config and juzgar is not juzgar_real:
+    # Si el juez esta en modo agy por defecto (o se inyecto `juzgar_agy`), siempre entra por
+    # `juzgar_seleccionable` (agy primero, respaldo OpenRouter barato no-Claude). Solo en
+    # pruebas legadas que omiten `juez` y no inyectan `juzgar_agy` pero si un mock `juzgar`
+    # se mantiene la compatibilidad directa con ese mock (nunca con Claude).
+    if "juez" not in config and juzgar is not juzgar_real and juzgar_agy is None:
+        if es_modelo_claude(config.get("modelo_juez")):
+            return api_key, {
+                "estado": "error_juez",
+                "puntaje": None,
+                "cumple_criterios": [],
+                "justificacion": (
+                    f"Modelo Claude no permitido como juez OpenRouter: {config.get('modelo_juez')}"
+                ),
+                "costo_juez_usd": 0.0,
+                "juez_usado": "openrouter",
+                "modelo_juez_usado": config.get("modelo_juez"),
+                "fallback_juez": False,
+                "calibracion": None,
+                "crudo": None,
+            }
         clave = _api_key_vigente(api_key)
         try:
             juicio = juzgar(

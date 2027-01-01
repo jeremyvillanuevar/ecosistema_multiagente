@@ -19,7 +19,9 @@ import tempfile
 from pathlib import Path
 
 from src.core import llaves_proposito
-from src.systems.radar.cliente_openrouter import chat
+from src.systems.radar.cliente_openrouter import chat as _CHAT_OPENROUTER_DEFAULT
+
+chat = _CHAT_OPENROUTER_DEFAULT
 
 SYSTEM_JUEZ = (
     "Eres un juez estricto e imparcial de un ecosistema multiagente. Evaluas UNA respuesta "
@@ -35,9 +37,24 @@ _EXTRA_RAZONAMIENTO_APAGADO = {"reasoning": {"enabled": False}}
 _MARCA_RECORTE = "\n[... respuesta recortada ...]"
 JUEZ_DEFAULT = "agy"
 MODELO_JUEZ_AGY_DEFAULT = "gemini-4-neon-high"
+MODELO_RESPALDO_OPENROUTER_DEFAULT = "google/gemini-3.5-flash-lite"
 JUECES_VALIDOS = ("agy", "openrouter")
 MAX_PROMPT_CLI_CHARS = 7000
 _ARCHIVO_PROMPT_AGY = "prompt_agy.txt"
+
+
+def es_modelo_claude(modelo: str | None) -> bool:
+    """True si el identificador corresponde a un modelo Claude/Anthropic (prohibido en respaldo)."""
+    texto = str(modelo or "").strip().lower()
+    return "claude" in texto or texto.startswith("anthropic/")
+
+
+def resolver_modelo_respaldo_openrouter(modelo: str | None) -> str:
+    """Devuelve un modelo OpenRouter barato no-Claude; reemplaza cualquier Claude por el defecto."""
+    texto = str(modelo or "").strip()
+    if not texto or es_modelo_claude(texto):
+        return MODELO_RESPALDO_OPENROUTER_DEFAULT
+    return texto
 
 SCHEMA_JUICIO = {
     "type": "object",
@@ -182,7 +199,7 @@ def juzgar(
     caso: dict,
     respuesta: str,
     *,
-    chat=chat,
+    chat=None,
     api_key: str,
     modelo: str,
     max_tokens: int = 400,
@@ -190,17 +207,25 @@ def juzgar(
     max_caracteres: int = 6000,
     extra: dict | None = None,
 ) -> dict:
-    """Una llamada al juez. Devuelve estado `ok` o `error_juez`; el costo se registra siempre."""
-    mensajes = construir_mensajes(caso, respuesta, max_caracteres=max_caracteres)
-    try:
-        texto, _usage, costo = chat(
-            mensajes,
-            api_key=api_key,
-            max_tokens=max_tokens,
-            modelo=modelo,
-            timeout=timeout,
-            extra=dict(extra or _EXTRA_RAZONAMIENTO_APAGADO),
+    """Una llamada al juez OpenRouter de respaldo. Nunca permite modelos Claude (fail-closed)."""
+    if es_modelo_claude(modelo):
+        return _resultado_error_juez(
+            f"Modelo Claude no permitido como respaldo OpenRouter del juez: {modelo}"
         )
+    chat_fn = globals()["chat"] if chat is None else chat
+    mensajes = construir_mensajes(caso, respuesta, max_caracteres=max_caracteres)
+    kwargs_chat: dict = {
+        "api_key": api_key,
+        "max_tokens": max_tokens,
+        "modelo": modelo,
+        "timeout": timeout,
+        "extra": dict(extra or _EXTRA_RAZONAMIENTO_APAGADO),
+    }
+    if chat_fn is _CHAT_OPENROUTER_DEFAULT:
+        # `juzgar` es el respaldo OpenRouter explicito; el camino principal ya intento agy.
+        kwargs_chat["usar_agy"] = False
+    try:
+        texto, _usage, costo = chat_fn(mensajes, **kwargs_chat)
     except Exception as exc:  # noqa: BLE001  un juez caido no debe romper la corrida
         return _resultado_error_juez(f"{type(exc).__name__}: {exc}")
     costo_usd = float(costo or 0.0)
@@ -404,7 +429,7 @@ def juzgar_seleccionable(
     juzgar_openrouter_fn=juzgar,
     obtener_key_fn=obtener_api_key,
 ) -> tuple[str | None, dict]:
-    """Juzga con `agy` o `openrouter` (config_evals.json), fallback a Haiku y calibracion opcional."""
+    """Juzga con `agy` por defecto (o `openrouter` si se pide), respaldo no-Claude y calibracion opcional."""
     tipo = str(config.get("juez") or JUEZ_DEFAULT).strip().lower()
     if tipo not in JUECES_VALIDOS:
         return api_key, {
@@ -421,7 +446,12 @@ def juzgar_seleccionable(
             "crudo": None,
         }
 
-    modelo_or = config["modelo_juez"]
+    modelo_or_raw = config.get("modelo_juez") or MODELO_RESPALDO_OPENROUTER_DEFAULT
+    modelo_or = (
+        resolver_modelo_respaldo_openrouter(modelo_or_raw)
+        if juzgar_openrouter_fn is juzgar
+        else modelo_or_raw
+    )
     modelo_agy = config.get("modelo_juez_agy") or MODELO_JUEZ_AGY_DEFAULT
     max_tokens = int(config.get("max_tokens_juez", 400))
     max_caracteres = int(config.get("max_caracteres_respuesta", 6000))

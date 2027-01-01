@@ -119,13 +119,58 @@ def test_etapa4_es_bajo_demanda_sin_bus_ni_bucles():
     assert "bus.subscribe" not in texto and "while True" not in texto and "threading" not in texto
 
 
-def test_sin_clave_falla_antes_de_llamar_al_modelo(radar, monkeypatch):
+def _agy_falla(*_args, **_kwargs):
+    raise FileNotFoundError("agy no disponible en prueba")
+
+
+def test_proponer_funciona_con_agy_primero_sin_openrouter_api_key(radar, monkeypatch):
     (radar / "reportes" / "r.md").write_text(REPORTE_OK, encoding="utf-8")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    llamadas = []
+    llamadas_agy = []
+
+    def fake_agy(messages, **kwargs):
+        llamadas_agy.append(messages)
+        return {"content": json.dumps(DELTA), "provider": "agy", "usage": {}}
+
+    monkeypatch.setattr(e4.cliente_openrouter, "llamar_llm_agy_primero", fake_agy)
+    res = e4.proponer(hoy="2026-12-12")
+    assert len(llamadas_agy) == 1
+    assert res["propuestas"] == 1
+    assert res["costo_usd"] == 0.0
+
+
+def test_sin_clave_falla_si_agy_falla_y_no_llama_red(radar, monkeypatch):
+    (radar / "reportes" / "r.md").write_text(REPORTE_OK, encoding="utf-8")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(e4.cliente_openrouter, "llamar_llm_agy_primero", _agy_falla)
     with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
-        e4.proponer(chat=_chat("[]", registro=llamadas), hoy="2026-12-12")
-    assert llamadas == []
+        e4.proponer(hoy="2026-12-12")
+
+
+def test_proponer_hace_fallback_a_openrouter_si_agy_falla(radar, monkeypatch):
+    (radar / "reportes" / "r.md").write_text(REPORTE_OK, encoding="utf-8")
+    monkeypatch.setattr(e4.cliente_openrouter, "llamar_llm_agy_primero", _agy_falla)
+
+    class Resp:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": json.dumps(DELTA)}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0005},
+            }
+
+    llamadas_or = []
+    monkeypatch.setattr(
+        e4.cliente_openrouter.requests,
+        "post",
+        lambda *a, **k: llamadas_or.append(k["json"]) or Resp(),
+    )
+    res = e4.proponer(hoy="2026-12-12")
+    assert len(llamadas_or) == 1
+    assert res["propuestas"] == 1
+    assert res["costo_usd"] == pytest.approx(0.0005)
 
 
 # ---- S2.6 (piloto del flujo autonomo): robustez de la etapa 4 ----
@@ -172,8 +217,9 @@ def test_sin_clave_conserva_lo_omitido(radar, monkeypatch):
     (radar / "reportes" / "a_legado.md").write_text("Texto sin cabecera", encoding="utf-8")
     (radar / "reportes" / "b.md").write_text(REPORTE_OK, encoding="utf-8")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(e4.cliente_openrouter, "llamar_llm_agy_primero", _agy_falla)
     with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
-        e4.proponer(chat=_chat("[]"), hoy="2026-12-12")
+        e4.proponer(hoy="2026-12-12")
     assert _leer(radar / "estado.json")["reportes"]["a_legado.md"]["resultado"] == "omitido"
 
 

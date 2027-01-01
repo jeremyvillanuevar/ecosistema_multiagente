@@ -149,15 +149,110 @@ def test_parseo_tolerante_acepta_cercas_y_texto_alrededor():
     assert e1.parsear_veredicto('{"capa": "NO_EXISTE", "relevante": true, "razon_corta": "x"}') is None
 
 
-def test_falta_la_clave_lanza_y_no_llama(db, monkeypatch):
+def _agy_no_disponible(*_args, **_kwargs):
+    raise FileNotFoundError("agy no instalado en prueba")
+
+
+def test_sin_clave_funciona_si_agy_responde(db, monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    chat = _chat_fijo(VEREDICTO_RELEVANTE)
-    monkeypatch.setattr(cliente_openrouter, "chat", chat)
+    monkeypatch.delenv("OPENROUTER_ANALYST_MODEL", raising=False)
+    monkeypatch.setattr(e1, "cargar_skill", lambda: "SKILL")
     monkeypatch.setattr(e1, "get_rss_sources", lambda: ["http://feed"])
+    monkeypatch.setattr(e1, "obtener_noticias_rss", lambda *_a, **_k: _noticias(1))
+    llamadas_agy = []
+
+    def fake_agy(messages, **kwargs):
+        llamadas_agy.append({"messages": messages, "kwargs": kwargs})
+        return {
+            "content": VEREDICTO_RELEVANTE,
+            "provider": "agy",
+            "model": "gemini-4-neon-high",
+            "modelo": "gemini-4-neon-high",
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+            "fallback_usado": False,
+        }
+
+    monkeypatch.setattr(cliente_openrouter, "llamar_llm_agy_primero", fake_agy)
+    monkeypatch.setattr(
+        cliente_openrouter.requests,
+        "post",
+        lambda *a, **k: pytest.fail("no debe llamar a OpenRouter si agy responde"),
+    )
+
+    resumen = e1.main()
+    assert len(llamadas_agy) == 1
+    assert resumen["evaluados"] == 1
+    assert resumen["relevantes"] == 1
+    assert resumen["costo_usd"] == 0.0
+
+
+def test_falta_la_clave_lanza_si_agy_falla_y_no_llama_red(db, monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_ANALYST_MODEL", raising=False)
+    monkeypatch.setattr(e1, "cargar_skill", lambda: "SKILL")
+    monkeypatch.setattr(e1, "get_rss_sources", lambda: ["http://feed"])
+    monkeypatch.setattr(e1, "obtener_noticias_rss", lambda *_a, **_k: _noticias(1))
+    monkeypatch.setattr(cliente_openrouter, "llamar_llm_agy_primero", _agy_no_disponible)
+    llamadas_red = []
+    monkeypatch.setattr(
+        cliente_openrouter.requests,
+        "post",
+        lambda *a, **k: llamadas_red.append(a),
+    )
 
     with pytest.raises(RuntimeError):
         e1.main()
-    assert chat.llamadas == []
+    assert llamadas_red == []
+
+
+def test_cliente_chat_usa_agy_primero_y_hace_fallback_a_openrouter(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_ANALYST_MODEL", raising=False)
+    mensajes = [{"role": "user", "content": "hola"}]
+
+    # 1) agy responde -> costo 0.0 y sin llamar a OpenRouter ni requerir api_key.
+    llamadas_agy = []
+
+    def fake_agy(msgs, **kwargs):
+        llamadas_agy.append(msgs)
+        return {"content": "desde-agy", "provider": "agy", "usage": {"input_tokens": 5}}
+
+    monkeypatch.setattr(cliente_openrouter, "llamar_llm_agy_primero", fake_agy)
+    monkeypatch.setattr(
+        cliente_openrouter.requests,
+        "post",
+        lambda *a, **k: pytest.fail("no debe llamar a OpenRouter si agy responde"),
+    )
+    texto, usage, costo = cliente_openrouter.chat(mensajes, api_key="", max_tokens=100)
+    assert len(llamadas_agy) == 1
+    assert texto == "desde-agy"
+    assert usage == {"input_tokens": 5}
+    assert costo == 0.0
+
+    # 2) agy falla -> cae a OpenRouter como respaldo.
+    monkeypatch.setattr(cliente_openrouter, "llamar_llm_agy_primero", _agy_no_disponible)
+
+    class Respuesta:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "desde-openrouter"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0004},
+            }
+
+    llamadas_or = []
+    monkeypatch.setattr(
+        cliente_openrouter.requests,
+        "post",
+        lambda *a, **k: llamadas_or.append(k["json"]) or Respuesta(),
+    )
+    texto_fb, _usage_fb, costo_fb = cliente_openrouter.chat(
+        mensajes, api_key=CLAVE_FALSA, max_tokens=100
+    )
+    assert len(llamadas_or) == 1
+    assert texto_fb == "desde-openrouter"
+    assert costo_fb == pytest.approx(0.0004)
 
 
 def test_la_etapa2_arranca_con_el_gasto_de_la_etapa1(db, monkeypatch):
@@ -320,6 +415,7 @@ def test_cliente_chat_manda_extra_en_el_cuerpo_y_sin_extra_no_cambia(monkeypatch
         capturado["cuerpo"] = json
         return Respuesta()
 
+    monkeypatch.setattr(cliente_openrouter, "llamar_llm_agy_primero", _agy_no_disponible)
     monkeypatch.setattr(cliente_openrouter.requests, "post", falso_post)
     monkeypatch.delenv("OPENROUTER_ANALYST_MODEL", raising=False)
     mensajes = [{"role": "user", "content": "x"}]

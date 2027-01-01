@@ -1,12 +1,16 @@
-"""Cliente minimo de OpenRouter para el radar: modelo y precios salen de config_radar.json."""
+"""Cliente LLM para el radar: `agy` solo-lectura primero y OpenRouter como ultimo respaldo."""
 
 import json
+import logging
 import os
+import subprocess
 from pathlib import Path
 
 import requests
 
-from src.core.guardrails_llm import exigir_modelo_permitido
+from src.core.guardrails_llm import exigir_modelo_permitido, llamar_llm_agy_primero
+
+logger = logging.getLogger(__name__)
 
 RUTA_CONFIG = Path(__file__).resolve().parent / "config_radar.json"
 
@@ -36,21 +40,57 @@ def costo_de_uso(usage: dict, precios: dict) -> float:
 def chat(
     messages: list[dict],
     *,
-    api_key: str,
+    api_key: str | None = None,
     max_tokens: int,
     modelo: str | None = None,
     timeout: int = 60,
     extra: dict | None = None,
+    usar_agy: bool = True,
 ):
-    """Una llamada. Devuelve (texto, usage, costo_usd); lanza RuntimeError si la API responde mal.
+    """Una llamada LLM. Intenta `agy` primero y cae a OpenRouter solo si `agy` falla.
 
-    `extra` (opcional) se mezcla en el cuerpo JSON de la peticion: sirve para parametros del
-    proveedor como `reasoning` o `response_format`. Sin `extra` el cuerpo es el de siempre.
+    Devuelve `(texto, usage, costo_usd)`. Cuando responde `agy`, `costo_usd` es `0.0` y no
+    requiere `OPENROUTER_API_KEY`. Si `agy` falla (o `usar_agy=False`), cae a OpenRouter como
+    ultimo respaldo (requiere `api_key`). La allowlist fail-closed (`exigir_modelo_permitido`)
+    se valida ANTES de cualquier proceso o llamada de red.
+
+    `extra` (opcional) se mezcla en el cuerpo JSON de la peticion al respaldo OpenRouter: sirve
+    para parametros del proveedor como `reasoning` o `response_format`. Sin `extra` el cuerpo es
+    el de siempre.
     """
     cfg = cargar_config()
     modelo = modelo or modelo_analista()
-    # Allowlist fail-closed ANTES de la red (incluye el caso OPENROUTER_ANALYST_MODEL arbitrario).
+    # Allowlist fail-closed ANTES de cualquier red o subproceso (incluye OPENROUTER_ANALYST_MODEL).
     exigir_modelo_permitido(modelo)
+
+    if usar_agy:
+        try:
+            resp_agy = llamar_llm_agy_primero(
+                messages,
+                timeout=timeout,
+                permitir_respaldo_openrouter=False,
+                max_tokens=max_tokens,
+                extra=extra,
+            )
+            usage_agy = resp_agy.get("usage") if isinstance(resp_agy.get("usage"), dict) else {}
+            return resp_agy["content"], usage_agy, 0.0
+        except (
+            OSError,
+            subprocess.SubprocessError,
+            RuntimeError,
+            TimeoutError,
+            json.JSONDecodeError,
+        ) as exc:
+            logger.warning(
+                "Fallo agy en cliente_openrouter (%s); usando respaldo OpenRouter.",
+                type(exc).__name__,
+            )
+
+    if not api_key:
+        raise RuntimeError(
+            "OPENROUTER_API_KEY no encontrada: agy fallo y se requiere clave para el respaldo OpenRouter."
+        )
+
     cuerpo = {"model": modelo, "messages": messages, "max_tokens": max_tokens}
     respuesta = requests.post(
         f"{os.getenv('OPENROUTER_BASE_URL', cfg['base_url'])}/chat/completions",

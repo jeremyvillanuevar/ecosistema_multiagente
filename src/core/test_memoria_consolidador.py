@@ -386,3 +386,89 @@ def test_cli_dry_run_imprime_resumen_lecciones_skillopt(tmp_path, monkeypatch, c
     salida = capsys.readouterr().out
     assert rc == 0
     assert "SkillOpt lecciones (dry-run): nuevas_detectadas=2 | duplicadas=0 | total_actual=0 (sin escribir)" in salida
+
+
+def test_ejecutor_agy_aisla_openrouter_y_registra_en_ledger(tmp_path, monkeypatch):
+    from src.core import ledger
+
+    _preparar_hooks_agy(tmp_path)
+    panel = tmp_path / "ledger_consolidacion.jsonl"
+    monkeypatch.setenv("OPENROUTER_API_KEY", "clave-falsa-no-debe-pasar")
+    monkeypatch.setenv("ECOSISTEMA_PROPOSITO_LLAVE", "diario")
+    capturado: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):
+        if _es_git(cmd):
+            return _proc(0, "abc123 commit\n")
+        capturado["env"] = dict(kwargs.get("env") or {})
+        return _proc(0, "Consolidacion OK")
+
+    res = mc.consolidar_memoria(
+        raiz=tmp_path,
+        resumen="Cierre Paso 5b",
+        ejecutor="agy",
+        dry_run=False,
+        ejecutar=fake_run,
+        verificar_fn=lambda _r: (True, []),
+        agy_bin="agy-falso.exe",
+        panel=panel,
+    )
+
+    assert res["ok"] is True
+    assert res["motor"] == "agy"
+    assert res["ledger_clave"]
+    # entorno_sin_openrouter elimina cualquier llave OpenRouter y el proposito heredado.
+    assert "OPENROUTER_API_KEY" not in capturado["env"]
+    assert "ECOSISTEMA_PROPOSITO_LLAVE" not in capturado["env"]
+    assert capturado["env"]["ECOSISTEMA_ROL_ACTUAL"] == "documentador"
+
+    registros = ledger.leer_ledger(panel)
+    assert len(registros) == 1
+    reg = registros[0]
+    assert reg["clave"] == res["ledger_clave"]
+    assert reg["estado"] == "completado"
+    assert reg["origen"] == "memoria_consolidador"
+    assert reg["agent_id"] == "documentador"
+    assert reg["motor"] == "agy"
+    assert reg["costo_usd"] == 0.0
+    assert reg["check_ok"] is True
+
+
+def test_ejecutor_agy_fallido_se_registra_en_ledger_y_dry_run_no_escribe_ledger(tmp_path):
+    from src.core import ledger
+
+    _preparar_hooks_agy(tmp_path)
+    panel = tmp_path / "ledger_fallo.jsonl"
+
+    res_dry = mc.consolidar_memoria(
+        raiz=tmp_path,
+        resumen="Solo dry run",
+        dry_run=True,
+        ejecutar=lambda *a, **k: _proc(0, ""),
+        verificar_fn=lambda _r: (True, []),
+        panel=panel,
+    )
+    assert res_dry["ok"] is True
+    assert not panel.exists()
+
+    def fake_run_fail(cmd, **kwargs):
+        if _es_git(cmd):
+            return _proc(0, "")
+        return _proc(2, "", "fallo interno")
+
+    res_fail = mc.consolidar_memoria(
+        raiz=tmp_path,
+        resumen="Cierre fallido",
+        ejecutor="agy",
+        dry_run=False,
+        ejecutar=fake_run_fail,
+        verificar_fn=lambda _r: (True, []),
+        agy_bin="agy-falso.exe",
+        panel=panel,
+    )
+    assert res_fail["ok"] is False
+    registros = ledger.leer_ledger(panel)
+    assert len(registros) == 1
+    assert registros[0]["estado"] == "fallido"
+    assert registros[0]["rc"] == 2
+    assert registros[0]["motor"] == "agy"

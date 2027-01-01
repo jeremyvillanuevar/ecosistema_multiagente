@@ -191,8 +191,8 @@ def proponer(chat=cliente_openrouter.chat, hoy: str | None = None) -> dict:
                 continue
             if resumen["costo_usd"] >= TOPE_USD_POR_CORRIDA:
                 break  # queda sin marcar: se lee en la proxima corrida
-            if not api_key:
-                raise RuntimeError("OPENROUTER_API_KEY no encontrada (va en .env, nunca en el chat)")
+            # OPENROUTER_API_KEY es opcional al arrancar: cliente_openrouter intenta agy primero y
+            # solo exige la clave si necesita caer al respaldo OpenRouter.
             salida, _uso, costo = chat(construir_mensajes(tabla_md, texto), api_key=api_key, max_tokens=MAX_TOKENS)
             resumen["costo_usd"] += costo
             crudos = extraer_arreglo(salida)

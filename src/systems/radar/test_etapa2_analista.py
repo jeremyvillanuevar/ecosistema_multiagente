@@ -68,6 +68,10 @@ def test_process_radar_logic(temp_db, monkeypatch):
                 "usage": {"prompt_tokens": 10, "completion_tokens": 10}
             }
             
+    monkeypatch.setattr(
+        "src.systems.radar.cliente_openrouter.llamar_llm_agy_primero",
+        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("sin agy")),
+    )
     monkeypatch.setattr("requests.post", lambda *args, **kwargs: MockResponse())
     monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.DB_PATH", db_path)
     # Hermeticidad: la clave y el directorio de reportes no deben depender del entorno real.
@@ -107,6 +111,11 @@ def _preparar(monkeypatch, db_path, respuestas):
         llamadas.append(kwargs["json"])
         return Resp(respuestas[min(len(llamadas) - 1, len(respuestas) - 1)])
 
+    monkeypatch.setattr(
+        cliente_openrouter,
+        "llamar_llm_agy_primero",
+        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("sin agy")),
+    )
     monkeypatch.setattr("requests.post", falso_post)
     monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.DB_PATH", db_path)
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
@@ -290,5 +299,52 @@ def test_process_radar_con_auditoria_fallida_no_llama_al_modelo(temp_db, monkeyp
     with pytest.raises(RuntimeError, match="Auditoría de secretos"):
         process_radar()
     assert llamado["chat"] is False
+
+
+def test_process_radar_usa_agy_primero_sin_openrouter_api_key(temp_db, monkeypatch):
+    db_path, conn = temp_db
+    llamadas_agy = []
+
+    def fake_agy(messages, **kwargs):
+        llamadas_agy.append(messages)
+        return {
+            "content": "Informe generado por agy",
+            "provider": "agy",
+            "usage": {"input_tokens": 20, "output_tokens": 10},
+        }
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_ANALYST_MODEL", raising=False)
+    monkeypatch.setattr(cliente_openrouter, "llamar_llm_agy_primero", fake_agy)
+    monkeypatch.setattr(
+        cliente_openrouter.requests,
+        "post",
+        lambda *a, **k: pytest.fail("no debe llamar a OpenRouter si agy responde"),
+    )
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.DB_PATH", db_path)
+    monkeypatch.setattr(
+        "src.systems.radar.etapa2_analista_openrouter.REPORT_DIR", db_path.parent / "reportes"
+    )
+    monkeypatch.setattr("src.systems.radar.etapa2_analista_openrouter.run_security_audit", lambda: None)
+
+    process_radar()
+
+    assert len(llamadas_agy) == 1
+    assert conn.execute("SELECT analizado FROM radar_vistos WHERE url_hash = 'hash1'").fetchone()[0] == 1
+    assert conn.execute("SELECT costo_usd FROM finops_log").fetchone()[0] == 0.0
+    reportes = list((db_path.parent / "reportes").glob("*.md"))
+    assert len(reportes) == 1
+    assert "Informe generado por agy" in reportes[0].read_text(encoding="utf-8")
+
+
+def test_process_radar_hace_fallback_a_openrouter_si_agy_falla(temp_db, monkeypatch):
+    db_path, conn = temp_db
+    llamadas = _preparar(monkeypatch, db_path, [_ok("Informe de respaldo", cost=0.0002)])
+
+    process_radar()
+
+    assert len(llamadas) == 1
+    assert conn.execute("SELECT analizado FROM radar_vistos WHERE url_hash = 'hash1'").fetchone()[0] == 1
+    assert conn.execute("SELECT costo_usd FROM finops_log").fetchone()[0] == pytest.approx(0.0002)
 
 

@@ -145,7 +145,7 @@ def _evaluar_con_texto(
     titulo: str,
     resumen: str = "",
     *,
-    api_key: str,
+    api_key: str | None = None,
     modelo: str,
     max_tokens: int,
     extra: dict | None = None,
@@ -193,13 +193,13 @@ def evaluar_item(
     titulo: str,
     resumen: str = "",
     *,
-    api_key: str,
+    api_key: str | None = None,
     modelo: str,
     max_tokens: int,
     reasoning: dict | None = None,
     response_format: dict | None = None,
 ) -> tuple[VeredictoRadar | None, dict, float]:
-    """Una evaluacion en OpenRouter. Devuelve (veredicto o None si es ilegible, usage, costo_usd).
+    """Una evaluacion (agy primero, respaldo OpenRouter). Devuelve (veredicto o None, usage, costo_usd).
 
     `reasoning` y `response_format` son opcionales; si no se pasan, se toman de config["curador"].
     """
@@ -256,12 +256,11 @@ def run_curator() -> dict:
 
 
 def main() -> dict:
-    """Etapa 1 (curador) en OpenRouter. Devuelve el resumen; lanza RuntimeError si la corrida falla entera."""
+    """Etapa 1 (curador) con flujo agy-primero y respaldo OpenRouter. Devuelve el resumen; lanza RuntimeError si falla entera."""
     skill_md = cargar_skill()
     config = cliente_openrouter.cargar_config()
-    api_key = os.getenv("OPENROUTER_API_KEY")
-    if not api_key:
-        raise RuntimeError("OPENROUTER_API_KEY no encontrada: la etapa 1 del radar no puede llamar a OpenRouter.")
+    # OPENROUTER_API_KEY es opcional al arrancar: solo se exige si agy falla y se necesita respaldo.
+    api_key = os.getenv("OPENROUTER_API_KEY") or ""
     modelo = cliente_openrouter.modelo_analista()
     tope = float(config["tope_usd_por_corrida"])
     max_tokens = int(config["curador"]["max_tokens"])

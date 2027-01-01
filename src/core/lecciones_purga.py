@@ -38,7 +38,8 @@ from src.core.qa_verificador import redactar_linea
 
 logger = get_logger("LeccionesPurga")
 
-# Modelo del paso semantico (ya esta en la allowlist de `guardrails_llm`; no se cambia).
+# Modelo de respaldo OpenRouter del paso semantico (en la allowlist de `guardrails_llm`).
+# Por defecto se invoca `agy` solo-lectura primero (`llamar_llm_agy_primero`) y solo cae aqui si falla.
 MODELO = "@preset/ejecutor-cohere-fp8"
 # Sistema con el que se etiqueta el costo de las lecciones en `finops_log`: NO es el espejo
 # `agentes` (ese es el mismo dinero del ledger y el reporte lo excluye para no contarlo dos veces).
@@ -389,10 +390,15 @@ def _prompt(grupos) -> list[dict[str, str]]:
 
 
 def _llamar_por_defecto(messages, modelo=MODELO, timeout=60):
-    """Llamada real al modelo del paso semantico por el guardrail (allowlist intacta)."""
+    """Llamada real al paso semantico: `agy` solo-lectura primero, respaldo OpenRouter barato."""
     from src.core import guardrails_llm
 
-    return guardrails_llm.llamar_llm_seguro(messages, model=modelo, timeout=timeout)
+    return guardrails_llm.llamar_llm_agy_primero(
+        messages,
+        modelo_respaldo=modelo,
+        timeout=timeout,
+        permitir_respaldo_openrouter=True,
+    )
 
 
 def _registrar_por_defecto(clave, agente, modelo, tokens_in, tokens_out, costo_usd, ahora=None):
@@ -572,11 +578,13 @@ def generar_lecciones(
             resultado["error"] = f"el modelo no devolvio texto para {version}: no se purga nada"
             return resultado
         modelo_real = ""
+        es_agy = False
         if isinstance(respuesta, dict):
-            modelo_real = str(respuesta.get("modelo") or "")
+            modelo_real = str(respuesta.get("modelo") or respuesta.get("model") or "")
+            es_agy = str(respuesta.get("provider") or "").strip().lower() == "agy"
         tokens_in = estimar_tokens(caracteres)
         tokens_out = estimar_tokens(len(texto))
-        costo = estimar_costo(caracteres, tokens_out)
+        costo = 0.0 if es_agy else estimar_costo(caracteres, tokens_out)
         clave_finops = _clave_finops(version, claves)
         try:
             registrar_costo(

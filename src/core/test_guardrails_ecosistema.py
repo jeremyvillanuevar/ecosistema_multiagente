@@ -317,6 +317,11 @@ def test_cliente_openrouter_acepta_el_preset_y_llama_a_la_red(monkeypatch):
         capturado["json"] = kwargs["json"]
         return _Respuesta()
 
+    monkeypatch.setattr(
+        cliente_openrouter,
+        "llamar_llm_agy_primero",
+        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("sin agy")),
+    )
     monkeypatch.setattr(cliente_openrouter.requests, "post", post)
     texto, _usage, _costo = cliente_openrouter.chat(
         [], api_key="k-test", max_tokens=10, modelo="@preset/ejecutor-cohere-fp8"

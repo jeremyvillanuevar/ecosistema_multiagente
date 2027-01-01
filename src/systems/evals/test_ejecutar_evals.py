@@ -15,7 +15,7 @@ from src.core import llaves_proposito
 from src.systems.evals import ejecutar_evals as runner
 
 CONFIG = {
-    "modelo_juez": "anthropic/claude-haiku-5.5",
+    "modelo_juez": "google/gemini-3.5-flash-lite",
     "max_tokens_juez": 400,
     "tope_usd": 0.05,
     "costo_estimado_caso_usd": 0.015,
@@ -219,7 +219,9 @@ def test_guardar_resultados_escribe_json(tmp_path):
 
 def test_config_real_tiene_el_juez_en_la_allowlist():
     config = runner.cargar_config()
-    assert config["modelo_juez"] == "anthropic/claude-haiku-5.5"
+    assert config.get("juez") == "agy"
+    assert config["modelo_juez"] == "google/gemini-3.5-flash-lite"
+    assert "claude" not in config["modelo_juez"].lower()
     assert float(config["tope_usd"]) == pytest.approx(0.05)
     assert float(config["costo_estimado_caso_usd"]) > 0
     assert int(config["timeout_agente_s"]) > 0
@@ -229,6 +231,50 @@ def test_config_real_tiene_el_juez_en_la_allowlist():
         )
     )
     assert config["modelo_juez"] in allowlist["modelos"]
+
+
+def test_juzgar_caso_con_juez_omitido_usa_agy_primero_y_bloquea_claude(tmp_path):
+    cfg_sin_juez = {**CONFIG}
+    llamadas_agy = []
+
+    def fake_agy(caso, respuesta, *, modelo, max_caracteres):
+        llamadas_agy.append(modelo)
+        return {
+            "estado": "ok",
+            "puntaje": 8.0,
+            "cumple_criterios": [True, True],
+            "justificacion": "agy ok",
+            "costo_usd": 0.0,
+            "error": None,
+            "crudo": None,
+        }
+
+    # Si se inyecta juzgar_agy (aun con 'juez' omitido y un mock de juzgar), NO fuerza OpenRouter.
+    clave, cambios = runner._juzgar_caso(
+        _casos(1)[0],
+        {"texto": "respuesta del agente"},
+        cfg_sin_juez,
+        lambda *a, **k: pytest.fail("no debe forzar OpenRouter cuando hay juez agy"),
+        None,
+        6000,
+        juzgar_agy=fake_agy,
+    )
+    assert clave is None
+    assert llamadas_agy == ["gemini-4-neon-high"]
+    assert cambios["estado"] == "ok"
+    assert cambios["juez_usado"] == "agy"
+
+    # En la rama legada sin juez_agy, un modelo Claude se rechaza fail-closed sin llamar al mock.
+    _clave2, cambios_claude = runner._juzgar_caso(
+        _casos(1)[0],
+        {"texto": "respuesta"},
+        {**CONFIG, "modelo_juez": "anthropic/claude-haiku-5.5"},
+        lambda *a, **k: pytest.fail("no debe invocar modelo Claude"),
+        "clave-falsa",
+        6000,
+    )
+    assert cambios_claude["estado"] == "error_juez"
+    assert "Claude" in cambios_claude["justificacion"]
 
 
 # --- Tarea 22b: captura del despacho (--detach/--monitor), sin_respuesta y timeout ---

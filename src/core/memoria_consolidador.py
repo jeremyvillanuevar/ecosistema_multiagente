@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ from src.core import (
     contexto_workspace,
     cortacircuito,
     git_bin,
+    ledger,
     roles_repo,
 )
 from src.core.consola import habilitar_utf8
@@ -221,6 +223,30 @@ def construir_comando_ejecutor(
     raise ValueError(f"Ejecutor no soportado: {ejecutor!r} (validos: {', '.join(EJECUTORES_VALIDOS)})")
 
 
+def _ruta_ledger_consolidacion(
+    base: Path,
+    raiz_explicita: Path | None,
+    panel: Path | None = None,
+) -> Path:
+    """Ledger donde se audita cada corrida del consolidador (hermetico en pruebas)."""
+    if panel is not None:
+        return Path(panel)
+    if os.environ.get(ledger._ENV_LEDGER):
+        return ledger.ruta_ledger()
+    if raiz_explicita is not None and Path(raiz_explicita).resolve() != _RAIZ.resolve():
+        return base / "logs" / "delegacion_idempotencia.jsonl"
+    return ledger.ruta_ledger()
+
+
+def _modelo_en_comando(cmd: list[str]) -> str | None:
+    """Extrae el valor de `--model` de la linea de comandos, si existe."""
+    try:
+        idx = cmd.index("--model")
+    except ValueError:
+        return None
+    return str(cmd[idx + 1]) if idx + 1 < len(cmd) else None
+
+
 def consolidar_memoria(
     *,
     raiz: Path | None = None,
@@ -235,6 +261,7 @@ def consolidar_memoria(
     agy_bin: str | None = None,
     sincronizar_lecciones: bool = True,
     sincronizar_lecciones_fn=None,
+    panel: Path | None = None,
 ) -> dict:
     """Ejecuta el ciclo bajo demanda de consolidacion y valida con `memoria_check`."""
     if ejecutor not in EJECUTORES_VALIDOS:
@@ -280,8 +307,8 @@ def consolidar_memoria(
         agy_bin=agy_bin,
         timeout_s=timeout_s,
     )
-    # El hijo de agy recibe el rol en su entorno (misma pieza que el despacho): es lo que permite
-    # al hook PreToolUse y al SessionStart saber quien trabaja y que frontera aplicar.
+    # El hijo de agy recibe el rol en su entorno y se aisla de OpenRouter (`entorno_sin_openrouter`)
+    # para que nunca pueda fugarse a OpenRouter en silencio.
     kwargs_ejecucion: dict[str, object] = {
         "cwd": str(base),
         "capture_output": True,
@@ -292,10 +319,49 @@ def consolidar_memoria(
         "check": False,
     }
     if ejecutor == "agy":
-        kwargs_ejecucion["env"] = cortacircuito.entorno_hijo(rol="documentador")
-    proc = ejecutar(cmd, **kwargs_ejecucion)
+        kwargs_ejecucion["env"] = bolsas_motores.entorno_sin_openrouter(
+            cortacircuito.entorno_hijo(rol="documentador")
+        )
+
+    motor = "agy" if ejecutor == "agy" else "openrouter"
+    modelo_usado = _modelo_en_comando(cmd)
+    clave_ledger = ledger.clave_idempotencia(
+        "documentador", f"memoria_consolidador:{ejecutor}:{prompt}"
+    )
+    ruta_panel = _ruta_ledger_consolidacion(base, raiz, panel)
+
+    try:
+        proc = ejecutar(cmd, **kwargs_ejecucion)
+    except subprocess.TimeoutExpired:
+        ledger.anotar_despacho(
+            clave_ledger,
+            ruta_panel,
+            estado="detenido_por_timeout",
+            extra={
+                "origen": "memoria_consolidador",
+                "agent_id": "documentador",
+                "motor": motor,
+                "model": modelo_usado,
+                "costo_usd": 0.0 if ejecutor == "agy" else None,
+            },
+        )
+        raise
 
     check_ok, fallos = verificar_fn(base)
+    ledger.anotar_despacho(
+        clave_ledger,
+        ruta_panel,
+        estado="completado" if proc.returncode == 0 else "fallido",
+        extra={
+            "origen": "memoria_consolidador",
+            "agent_id": "documentador",
+            "motor": motor,
+            "model": modelo_usado,
+            "rc": proc.returncode,
+            "check_ok": check_ok,
+            "costo_usd": 0.0 if ejecutor == "agy" else None,
+        },
+    )
     if not sincronizar_lecciones:
         lecciones_skillopt = {"omitida": True, "motivo": "deshabilitada"}
     elif proc.returncode == 0 and check_ok:
@@ -308,6 +374,9 @@ def consolidar_memoria(
         "ok": (proc.returncode == 0 and check_ok),
         "dry_run": False,
         "ejecutor": ejecutor,
+        "motor": motor,
+        "modelo": modelo_usado,
+        "ledger_clave": clave_ledger,
         "rc_agente": proc.returncode,
         "salida_agente": salida[:1500],
         "check_ok": check_ok,

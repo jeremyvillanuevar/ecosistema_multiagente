@@ -158,11 +158,8 @@ def process_radar(gasto_inicial: float = 0.0):
         conn.close()
         return
 
-    api_key = os.getenv("OPENROUTER_API_KEY")
-    if not api_key:
-        logger.error("OPENROUTER_API_KEY no encontrada en las variables de entorno.")
-        conn.close()
-        return
+    # OPENROUTER_API_KEY solo se requiere si agy falla y cliente_openrouter cae al respaldo.
+    api_key = os.getenv("OPENROUTER_API_KEY") or ""
 
     config = cliente_openrouter.cargar_config()
     model = cliente_openrouter.modelo_analista()

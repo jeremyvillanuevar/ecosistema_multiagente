@@ -10,6 +10,7 @@ from src.core.llaves_proposito import LlavePropositoError
 from src.systems.evals.juez import (
     JUEZ_DEFAULT,
     MAX_PROMPT_CLI_CHARS,
+    MODELO_RESPALDO_OPENROUTER_DEFAULT,
     JuicioInvalido,
     construir_mensajes,
     ejecutar_agy,
@@ -98,7 +99,7 @@ def test_construir_mensajes_numerados_con_referencia_y_recorte():
 
 def _chat_ok(mensajes, *, api_key, max_tokens, modelo=None, timeout=60, extra=None):
     assert api_key == "clave-falsa"
-    assert modelo == "anthropic/claude-haiku-5.5"
+    assert modelo == "google/gemini-3.5-flash-lite"
     assert max_tokens == 400
     assert extra == {"reasoning": {"enabled": False}}
     assert mensajes[0]["role"] == "system"
@@ -111,12 +112,26 @@ def test_juzgar_ok_una_llamada_y_costo():
         "respuesta",
         chat=_chat_ok,
         api_key="clave-falsa",
-        modelo="anthropic/claude-haiku-5.5",
+        modelo="google/gemini-3.5-flash-lite",
     )
     assert resultado["estado"] == "ok"
     assert resultado["puntaje"] == 8.0
     assert resultado["cumple_criterios"] == [True, False, True]
     assert resultado["costo_usd"] == pytest.approx(0.002)
+
+
+def test_juzgar_rechaza_modelo_claude_sin_llamar_chat():
+    llamado = []
+    resultado = juzgar(
+        CASO,
+        "respuesta",
+        chat=lambda *a, **k: llamado.append(1) or ("", {}, 0.0),
+        api_key="clave-falsa",
+        modelo="anthropic/claude-haiku-5.5",
+    )
+    assert resultado["estado"] == "error_juez"
+    assert "Claude" in resultado["error"]
+    assert llamado == []
 
 
 def test_juzgar_texto_no_json_es_error_juez_con_crudo_y_costo():
@@ -227,11 +242,111 @@ def test_juzgar_agy_salida_valida_y_envelope(tmp_path):
     assert set(schema["required"]) == {"puntaje", "cumple_criterios", "justificacion"}
 
 
-def test_juzgar_seleccionable_fallback_a_haiku_si_agy_falla():
+def test_juzgar_seleccionable_usa_agy_primero_sin_openrouter():
+    cfg = {
+        "modelo_juez_agy": "gemini-4-neon-high",
+        "modelo_juez": "google/gemini-3.5-flash-lite",
+        "max_tokens_juez": 400,
+        "max_caracteres_respuesta": 6000,
+    }
+    llamadas_agy = []
+
+    def agy_ok(*args, **kwargs):
+        llamadas_agy.append(kwargs["modelo"])
+        return {
+            "estado": "ok",
+            "puntaje": 9.0,
+            "cumple_criterios": [True, True, True],
+            "justificacion": "agy ok",
+            "costo_usd": 0.0,
+            "error": None,
+            "crudo": None,
+        }
+
+    clave, res = juzgar_seleccionable(
+        CASO,
+        "respuesta",
+        cfg,
+        juzgar_agy_fn=agy_ok,
+        juzgar_openrouter_fn=lambda *a, **k: pytest.fail("no debe llamar a OpenRouter"),
+        obtener_key_fn=lambda: pytest.fail("no debe leer llave si agy responde"),
+    )
+    assert clave is None
+    assert llamadas_agy == ["gemini-4-neon-high"]
+    assert res["estado"] == "ok"
+    assert res["juez_usado"] == "agy"
+    assert res["fallback_juez"] is False
+    assert res["costo_usd"] == 0.0
+
+
+def test_juzgar_seleccionable_fallback_nunca_usa_claude(monkeypatch):
+    from src.systems.evals import juez as juez_mod
+
     cfg = {
         "juez": "agy",
         "modelo_juez_agy": "gemini-4-neon-high",
         "modelo_juez": "anthropic/claude-haiku-5.5",
+        "max_tokens_juez": 400,
+        "max_caracteres_respuesta": 6000,
+    }
+    modelos_invocados = []
+
+    def fake_chat(mensajes, *, api_key, max_tokens, modelo=None, timeout=60, extra=None, **_kw):
+        modelos_invocados.append(modelo)
+        return json.dumps(VALIDO), {}, 0.0002
+
+    monkeypatch.setattr(juez_mod, "chat", fake_chat)
+
+    def agy_falla(*args, **kwargs):
+        return {
+            "estado": "error_juez",
+            "puntaje": None,
+            "cumple_criterios": [],
+            "justificacion": "",
+            "costo_usd": 0.0,
+            "error": "agy sin cuota",
+            "crudo": None,
+        }
+
+    # Inyecta juzgar real (por defecto), que usa chat de juez_mod via parametro default -> parcheamos
+    # llamando a juzgar con fake_chat solo para comprobar que juzgar_seleccionable reemplaza Claude.
+    def juzgar_real_con_fake_chat(caso, respuesta, **kwargs):
+        return juzgar(caso, respuesta, chat=fake_chat, **kwargs)
+
+    # Primero verificamos directamente con juzgar_openrouter_fn=juzgar (default):
+    monkeypatch.setattr(juez_mod, "_CHAT_OPENROUTER_DEFAULT", fake_chat)
+    _clave, res = juzgar_seleccionable(
+        CASO,
+        "respuesta",
+        cfg,
+        juzgar_agy_fn=agy_falla,
+        juzgar_openrouter_fn=juzgar_real_con_fake_chat,
+        obtener_key_fn=lambda: CLAVE_FALSA,
+    )
+    # Con juzgar_real_con_fake_chat recibe modelo_or sin reescribir -> juzgar() bloquea Claude fail-closed!
+    assert res["estado"] == "error_juez"
+    assert modelos_invocados == []
+
+    # Con juzgar_openrouter_fn=juzgar (default de produccion), reemplaza Claude por el modelo barato no-Claude.
+    res_clave, res_prod = juzgar_seleccionable(
+        CASO,
+        "respuesta",
+        cfg,
+        juzgar_agy_fn=agy_falla,
+        obtener_key_fn=lambda: CLAVE_FALSA,
+    )
+    assert res_clave == CLAVE_FALSA
+    assert res_prod["estado"] == "ok"
+    assert res_prod["modelo_juez_usado"] == MODELO_RESPALDO_OPENROUTER_DEFAULT
+    assert modelos_invocados == [MODELO_RESPALDO_OPENROUTER_DEFAULT]
+    assert "claude" not in res_prod["modelo_juez_usado"].lower()
+
+
+def test_juzgar_seleccionable_fallback_a_openrouter_barato_si_agy_falla():
+    cfg = {
+        "juez": "agy",
+        "modelo_juez_agy": "gemini-4-neon-high",
+        "modelo_juez": "google/gemini-3.5-flash-lite",
         "max_tokens_juez": 400,
         "max_caracteres_respuesta": 6000,
     }
@@ -247,15 +362,15 @@ def test_juzgar_seleccionable_fallback_a_haiku_si_agy_falla():
             "crudo": "basura",
         }
 
-    def haiku_ok(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
+    def or_ok(caso, respuesta, *, api_key, modelo, max_tokens, max_caracteres):
         assert api_key == CLAVE_FALSA
-        assert modelo == "anthropic/claude-haiku-5.5"
+        assert modelo == "google/gemini-3.5-flash-lite"
         return {
             "estado": "ok",
             "puntaje": 7.5,
             "cumple_criterios": [True, True, False],
-            "justificacion": "fallback haiku",
-            "costo_usd": 0.0012,
+            "justificacion": "fallback openrouter barato",
+            "costo_usd": 0.0002,
             "error": None,
             "crudo": None,
         }
@@ -265,14 +380,14 @@ def test_juzgar_seleccionable_fallback_a_haiku_si_agy_falla():
         "respuesta",
         cfg,
         juzgar_agy_fn=agy_invalido,
-        juzgar_openrouter_fn=haiku_ok,
+        juzgar_openrouter_fn=or_ok,
         obtener_key_fn=lambda: CLAVE_FALSA,
     )
     assert clave == CLAVE_FALSA
     assert res["estado"] == "ok"
     assert res["puntaje"] == 7.5
     assert res["juez_usado"] == "openrouter"
-    assert res["modelo_juez_usado"] == "anthropic/claude-haiku-5.5"
+    assert res["modelo_juez_usado"] == "google/gemini-3.5-flash-lite"
     assert res["fallback_juez"] is True
     assert "sin JSON" in res["motivo_fallback_juez"]
 
@@ -281,7 +396,7 @@ def test_juzgar_seleccionable_calibracion_registra_ambas_notas_y_diferencia():
     cfg = {
         "juez": "agy",
         "modelo_juez_agy": "gemini-4-neon-high",
-        "modelo_juez": "anthropic/claude-haiku-5.5",
+        "modelo_juez": "google/gemini-3.5-flash-lite",
         "max_tokens_juez": 400,
         "max_caracteres_respuesta": 6000,
     }
@@ -339,7 +454,7 @@ def test_juzgar_seleccionable_excepciones_no_rompen_corrida():
     cfg = {
         "juez": "agy",
         "modelo_juez_agy": "gemini-4-neon-high",
-        "modelo_juez": "anthropic/claude-haiku-5.5",
+        "modelo_juez": "google/gemini-3.5-flash-lite",
         "max_tokens_juez": 400,
         "max_caracteres_respuesta": 6000,
     }

@@ -481,3 +481,81 @@ def test_cli_aplicar_escribe_lecciones_y_despues_purga(tmp_path, monkeypatch, ca
     assert "APLICADO: 3 archivos borrados" in capsys.readouterr().out
     assert all(not ruta.exists() for ruta in grupo)
     assert "### Lecciones (IA, revisar)" in archivo.read_text(encoding="utf-8")
+
+
+def test_llamar_por_defecto_usa_agy_primero_y_hace_fallback_openrouter(tmp_path, monkeypatch):
+    from src.core import guardrails_llm
+
+    _grupo(tmp_path, "aaa111")
+    archivo = _archivo(tmp_path)
+    changelog = _changelog(tmp_path)
+    capturado = []
+
+    def fake_agy_primero(messages, *, modelo_respaldo=None, timeout=60, permitir_respaldo_openrouter=True, **_kw):
+        capturado.append(
+            {
+                "modelo_respaldo": modelo_respaldo,
+                "timeout": timeout,
+                "permitir_respaldo_openrouter": permitir_respaldo_openrouter,
+            }
+        )
+        return {
+            "content": "En estas corridas agy detecto un error de pruebas.",
+            "provider": "agy",
+            "model": guardrails_llm.AGY_MODELO_DEFECTO,
+            "modelo": guardrails_llm.AGY_MODELO_DEFECTO,
+            "fallback_usado": False,
+        }
+
+    monkeypatch.setattr(guardrails_llm, "llamar_llm_agy_primero", fake_agy_primero)
+    _sin_costo.llamadas = []
+
+    resultado = lecciones_purga.generar_lecciones(
+        _plan(tmp_path),
+        aplicar=True,
+        config=CONFIG,
+        archivo=archivo,
+        changelog=changelog,
+        registrar_costo=_sin_costo,
+        fechas=FECHAS,
+    )
+
+    assert resultado["error"] is None
+    assert len(capturado) == 1
+    assert capturado[0]["modelo_respaldo"] == lecciones_purga.MODELO
+    assert capturado[0]["permitir_respaldo_openrouter"] is True
+    assert resultado["lecciones"][0]["costo_usd"] == 0.0
+    assert resultado["costo_real_usd"] == 0.0
+
+    # Si agy falla dentro de llamar_llm_agy_primero, hace fallback al respaldo OpenRouter barato.
+    llamadas_or = []
+
+    class _RespOR:
+        def __init__(self):
+            self.headers = {"x-request-id": "req-lec-1"}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "model": lecciones_purga.MODELO,
+                "choices": [{"message": {"content": "Leccion desde respaldo OpenRouter."}}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 20},
+            }
+
+    monkeypatch.undo()  # restaurar llamar_llm_agy_primero real
+    monkeypatch.setattr(guardrails_llm, "_encontrar_binario_agy", lambda: None)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k-test")
+    monkeypatch.setattr(
+        guardrails_llm.requests,
+        "post",
+        lambda url, headers=None, json=None, timeout=None: llamadas_or.append(json) or _RespOR(),
+    )
+
+    resp_fb = lecciones_purga._llamar_por_defecto([{"role": "user", "content": "extracto"}])
+    assert len(llamadas_or) == 1
+    assert llamadas_or[0]["model"] == lecciones_purga.MODELO
+    assert resp_fb["provider"] == "openrouter"
+    assert resp_fb["fallback_usado"] is True
+    assert resp_fb["content"] == "Leccion desde respaldo OpenRouter."
