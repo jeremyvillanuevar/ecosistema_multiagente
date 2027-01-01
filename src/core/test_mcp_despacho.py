@@ -426,7 +426,12 @@ def test_despacho_sincrono_deja_evidencia_en_logs_y_respuesta(tmp_path, monkeypa
 
     res = _llamar_tool(
         "despachar_y_esperar",
-        {"task": "revisa el diff", "agent": "programador", "politica": "openrouter"},
+        {
+            "task": "revisa el diff",
+            "agent": "programador",
+            "politica": "openrouter",
+            "motivo_override": "excepcion_prueba_unitaria",
+        },
     )["result"]
     resumen = json.loads(res["content"][0]["text"])
 
@@ -453,13 +458,88 @@ def test_resumen_conserva_respuesta_y_cierre_cuando_no_completa(tmp_path, monkey
 
     res = _llamar_tool(
         "despachar_y_esperar",
-        {"task": "revisa el diff", "agent": "programador", "politica": "openrouter"},
+        {
+            "task": "revisa el diff",
+            "agent": "programador",
+            "politica": "openrouter",
+            "motivo_override": "excepcion_prueba_unitaria",
+        },
     )["result"]
     resumen = json.loads(res["content"][0]["text"])
 
     assert resumen["completado"] is False
     assert resumen["respuesta"] and "analisis parcial del hijo" in resumen["respuesta"]
     assert resumen["ruta_cierre"] and Path(resumen["ruta_cierre"]).is_file()
+
+
+def test_mcp_schema_y_bloqueo_override_openrouter_sin_motivo(tmp_path, monkeypatch):
+    _aislar_despacho(tmp_path, monkeypatch)
+    monkeypatch.delenv(bolsas_motores.ENV_POLITICA_MOTOR, raising=False)
+    monkeypatch.delenv(bolsas_motores.ENV_MOTIVO_OVERRIDE, raising=False)
+
+    tools = mcp_despacho.procesar_mensaje({"jsonrpc": "2.0", "id": 100, "method": "tools/list"})["result"]["tools"]
+    por_nombre = {t["name"]: t for t in tools}
+    assert "motivo_override" in por_nombre["despachar_y_esperar"]["inputSchema"]["properties"]
+    assert "motivo_override" in por_nombre["despachar_async"]["inputSchema"]["properties"]
+
+    # despachar_y_esperar bloquea override a openrouter sin motivo_override
+    r_sync_pol = _llamar_tool(
+        "despachar_y_esperar",
+        {"task": "prueba bloqueo mcp", "agent": "programador", "politica": "openrouter"},
+    )["result"]
+    assert r_sync_pol["isError"] is True
+    sc_sync = r_sync_pol["structuredContent"]
+    assert sc_sync["estado"] == "error"
+    assert "Override bloqueado" in sc_sync["motivo_fallo"]
+
+    r_sync_bolsa = _llamar_tool(
+        "despachar_y_esperar",
+        {"task": "prueba bloqueo bolsa", "agent": "programador", "bolsa": "openrouter"},
+    )["result"]
+    assert r_sync_bolsa["isError"] is True
+    assert "Override bloqueado" in r_sync_bolsa["structuredContent"]["motivo_fallo"]
+
+    # despachar_async tambien bloquea antes de lanzar subproceso
+    r_async = _llamar_tool(
+        "despachar_async",
+        {"task": "prueba bloqueo async", "agent": "programador", "politica": "openrouter"},
+    )["result"]
+    assert r_async["isError"] is True
+    assert "Override bloqueado" in r_async["structuredContent"]["motivo_fallo"]
+
+    # _comando_delegacion incluye --motivo-override cuando se indica
+    cmd = mcp_despacho._comando_delegacion(
+        "programador",
+        {
+            "task": "hola",
+            "timeout_s": 60,
+            "bolsa": "openrouter",
+            "modelo": None,
+            "politica": "openrouter",
+            "motivo_override": "excepcion_prueba_mcp",
+            "force": False,
+        },
+    )
+    assert "--motivo-override=excepcion_prueba_mcp" in cmd
+
+    # Con motivo_override valido, despachar_y_esperar funciona y expone trazabilidad
+    monkeypatch.setattr(runner.subprocess, "Popen", _popen_que_escribe(_jsonl_hijo("ok con excepcion")))
+    r_ok = _llamar_tool(
+        "despachar_y_esperar",
+        {
+            "task": "prueba permitida mcp",
+            "agent": "programador",
+            "politica": "openrouter",
+            "motivo_override": "excepcion_prueba_mcp",
+        },
+    )["result"]
+    assert r_ok["isError"] is False
+    sc_ok = r_ok["structuredContent"]
+    assert sc_ok["completado"] is True
+    assert sc_ok["politica"] == "openrouter"
+    assert sc_ok["motivo_clasificado"] == "override_excepcion"
+    assert sc_ok["motivo_override"] == "excepcion_prueba_mcp"
+    assert len(sc_ok["intentos_motor"]) == 1
 
 
 def test_instalar_cline_nuevo_merge_backup_e_invalido(tmp_path, capsys):

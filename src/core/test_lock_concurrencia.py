@@ -37,6 +37,7 @@ def _aislar(monkeypatch, tmp_path):
     logs_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(panel))
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(logs_dir))
+    monkeypatch.setenv("ECOSISTEMA_MOTIVO_OVERRIDE", "excepcion_prueba_unitaria")
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)

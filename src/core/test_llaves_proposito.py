@@ -57,6 +57,7 @@ def _entorno_hermetico(tmp_path, monkeypatch):
     """Ledger y logs de delegacion a `tmp_path`; sin profundidad ni proposito heredados."""
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(tmp_path / "ledger.jsonl"))
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("ECOSISTEMA_MOTIVO_OVERRIDE", "excepcion_prueba_unitaria")
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.delenv(ENV_PROPOSITO, raising=False)
 

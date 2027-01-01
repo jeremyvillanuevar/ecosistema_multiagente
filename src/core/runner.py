@@ -75,7 +75,7 @@ def _leer_si_existe(ruta, limite: int = 20000) -> str:
 def _despachar_en_segundo_plano(
     agent_id, provider, model, prioridad, cmd, clave, panel, profundidad, espera, tope_usd=None,
     flujo=None, max_iteraciones=None, env=None, sesion=None, env_vigilante=None,
-    motor=None, bolsa_id=None, fallback_desde=None, max_minutos=None,
+    motor=None, bolsa_id=None, fallback_desde=None, max_minutos=None, traza_motor=None,
 ):
     """Lanza el hijo con salida a archivo y espera hasta `espera` segundos.
 
@@ -159,6 +159,7 @@ def _despachar_en_segundo_plano(
                 motor=motor, bolsa_id=bolsa_id, fallback_desde=fallback_desde,
                 max_minutos=max_minutos,
             )
+            bolsas_motores.anotar_traza_motor_meta(out_path, traza_motor)
         if tope_usd is not None:
             _lanzar_vigilante(
                 out_path, proc.pid, tope_usd, profundidad, max_iteraciones,
@@ -173,7 +174,10 @@ def _despachar_en_segundo_plano(
         if rc is _SIGUE_CORRIENDO:
             sigue_corriendo = True
             if clave is not None:
-                extra = {"tope_usd": tope_usd, "pid": proc.pid, "salida": str(out_path)}
+                extra = {
+                    "tope_usd": tope_usd, "pid": proc.pid, "salida": str(out_path),
+                    **bolsas_motores.extraer_traza_motor(traza_motor),
+                }
                 if flujo:
                     extra["flujo"] = flujo
                 if sesion is not None:
@@ -252,6 +256,7 @@ def lanzar_agente_rol(
     bolsa=None,
     modelo=None,
     politica=None,
+    motivo_override=None,
 ):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
 
@@ -358,7 +363,7 @@ def lanzar_agente_rol(
             logger.warning(bloqueo_lock["motivo"])
             return _con_nombre_operativo({**bloqueo_lock, "agent_id": agent_id, "clave": clave}, agent_id)
 
-    estado_fb = bolsas_motores.iniciar_estado_fallback(bolsa, modelo)
+    estado_fb = bolsas_motores.iniciar_estado_fallback(bolsa, modelo, motivo_override=motivo_override)
 
     while True:
         seleccion, cierre_fb = bolsas_motores.resolver_siguiente_bolsa(
@@ -367,11 +372,10 @@ def lanzar_agente_rol(
         if cierre_fb is not None:
             return _con_nombre_operativo(cierre_fb, agent_id)
         assert seleccion is not None
-        provider = seleccion["provider"]
-        model = seleccion["model"]
-        prioridad = seleccion["prioridad"]
+        provider, model, prioridad = seleccion["provider"], seleccion["model"], seleccion["prioridad"]
         motor_pub = "openrouter" if seleccion["motor"] == "cline" else seleccion["motor"]
         fallback_str = " -> ".join(estado_fb["bolsas_saltadas"]) if estado_fb["bolsas_saltadas"] else None
+        traza_motor = bolsas_motores.traza_motor_de_seleccion(seleccion, estado_fb)
 
         cmd, env, env_vigilante = bolsas_motores.preparar_ejecucion(
             agent_id, task, seleccion,
@@ -416,7 +420,7 @@ def lanzar_agente_rol(
                 tope_usd=tope_efectivo, flujo=flujo, max_iteraciones=limite_iter,
                 env=env, env_vigilante=env_vigilante,
                 motor=motor_pub, bolsa_id=seleccion["bolsa_id"], fallback_desde=fallback_str,
-                max_minutos=limite_min,
+                max_minutos=limite_min, traza_motor=traza_motor,
             )
             resultado["tope_usd"] = tope_efectivo
             resultado["max_iteraciones"] = limite_iter
@@ -477,7 +481,7 @@ def lanzar_agente_rol(
                     tope_flujo=tope_flujo, proposito=proposito, motor=motor_pub,
                     bolsa_id=seleccion["bolsa_id"], fallback_desde=fallback_str,
                     leer_fn=_leer_si_existe, escribir_meta_fn=_escribir_meta, cerrar_fn=cerrar_despacho,
-                    limite_min=limite_min,
+                    limite_min=limite_min, traza_motor=traza_motor,
                 )
                 # Rutas de la evidencia en `logs/`: de aqui salen `respuesta` y `ruta_cierre`
                 # del resumen MCP (el cierre y el meta se escriben junto a `salida`).

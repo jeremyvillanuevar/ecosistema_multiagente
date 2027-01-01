@@ -56,6 +56,7 @@ def _gracia_de_cierre_corta(monkeypatch):
     gracia se prueba en `test_monitor.py` y en `test_bolsas_motores.py` (cascada).
     """
     monkeypatch.setattr(runner, "GRACIA_CIERRE_VENTANA", 0.05)
+    monkeypatch.setenv("ECOSISTEMA_MOTIVO_OVERRIDE", "excepcion_prueba_unitaria")
 
 
 def test_resolver_modelo_rol_registrado():
@@ -1834,6 +1835,50 @@ def test_construir_comando_agrega_restriccion_env_una_sola_vez(monkeypatch):
 
     res = lanzar_agente_rol("arquitecto-ecosistema", "audita arquitectura", dry_run=True)
     assert res["comando"][-1].count(linea) == 1
+
+
+# --- Paso 1: CLI --motivo-override y bloqueo de overrides no autorizados a OpenRouter ---
+
+
+def test_cli_delegacion_bloquea_override_openrouter_sin_motivo(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.delenv("ECOSISTEMA_POLITICA_MOTOR", raising=False)
+    monkeypatch.delenv("ECOSISTEMA_MOTIVO_OVERRIDE", raising=False)
+
+    rc_pol = delegacion._main(
+        ["--agent", "programador", "--task", "x", "--politica", "openrouter", "--dry-run"]
+    )
+    err_pol = capsys.readouterr().err
+    assert rc_pol == 2
+    assert "Override bloqueado" in err_pol
+
+    rc_bolsa = delegacion._main(
+        ["--agent", "programador", "--task", "x", "--bolsa", "openrouter", "--dry-run"]
+    )
+    err_bolsa = capsys.readouterr().err
+    assert rc_bolsa == 2
+    assert "Override bloqueado" in err_bolsa
+
+
+def test_cli_delegacion_acepta_motivo_override_y_lo_propaga(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("ECOSISTEMA_DELEGATION_LEDGER", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
+    monkeypatch.delenv("ECOSISTEMA_POLITICA_MOTOR", raising=False)
+    monkeypatch.delenv("ECOSISTEMA_MOTIVO_OVERRIDE", raising=False)
+
+    rc = delegacion._main(
+        [
+            "--agent", "programador", "--task", "x", "--politica", "openrouter",
+            "--motivo-override", "excepcion_prueba_cli", "--dry-run",
+        ]
+    )
+    salida = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert salida["politica"] == "openrouter"
+    assert salida["motor"] == "openrouter"
+    assert salida["motivo_clasificado"] == "override_excepcion"
+    assert salida["motivo_override"] == "excepcion_prueba_cli"
 
 
 

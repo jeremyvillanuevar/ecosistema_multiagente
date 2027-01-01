@@ -424,6 +424,7 @@ def _main(argv=None):
             bolsa=args.bolsa,
             modelo=args.modelo,
             politica=args.politica,
+            motivo_override=args.motivo_override,
         )
     except (
         llaves_proposito.PropositoDesconocidoError,

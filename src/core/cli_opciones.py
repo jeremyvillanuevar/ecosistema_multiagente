@@ -47,3 +47,12 @@ def agregar_args_motor(parser) -> None:
         "--politica", default=None, choices=("cascada", "solo-bolsa", "openrouter"),
         help="Politica de seleccion de bolsa/motor.",
     )
+    parser.add_argument(
+        "--motivo-override",
+        default=None,
+        metavar="MOTIVO",
+        help=(
+            "Motivo aprobado (>= 5 caracteres) requerido para overrides que arrancan en "
+            "Cline/OpenRouter (o define ECOSISTEMA_MOTIVO_OVERRIDE)."
+        ),
+    )

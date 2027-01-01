@@ -328,3 +328,10 @@ def test_lanzar_agente_rol_en_cascada_con_validacion_end_to_end(monkeypatch, tmp
         ("agy-gemini", False),
         ("agy-claude", True),
     ]
+    assert len(res["intentos_motor"]) == 2
+    assert res["intentos_motor"][0]["intento"] == 1
+    assert res["intentos_motor"][0]["bolsa_id"] == "agy-gemini"
+    assert res["intentos_motor"][0]["motivo_clasificado"] == bolsas_motores.MOTIVO_CASCADA_DEFAULT
+    assert res["intentos_motor"][1]["intento"] == 2
+    assert res["intentos_motor"][1]["bolsa_id"] == "agy-claude"
+    assert res["intentos_motor"][1]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_HEADLESS

@@ -31,6 +31,7 @@ def _aislar_entorno(monkeypatch, tmp_path):
     monkeypatch.setenv("ECOSISTEMA_DELEGATION_LOGS_DIR", str(tmp_path))
     monkeypatch.setenv("ECOSISTEMA_DB_BUZON", str(tmp_path / "buzon.db"))
     monkeypatch.setenv("ECOSISTEMA_BUZON_SIN_DOTENV", "1")
+    monkeypatch.setenv("ECOSISTEMA_MOTIVO_OVERRIDE", "excepcion_prueba_unitaria")
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
     monkeypatch.setattr("src.core.cierre.registrar_procedencia", lambda *a, **k: None)
     monkeypatch.setattr("src.core.runner.registrar_procedencia", lambda *a, **k: None)

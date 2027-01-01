@@ -71,6 +71,10 @@ _SCHEMA_ARGS_DESPACHO: dict[str, Any] = {
         "bolsa": {"type": "string"},
         "modelo": {"type": "string"},
         "politica": {"type": "string", "enum": list(_POLITICAS_VALIDAS)},
+        "motivo_override": {
+            "type": "string",
+            "description": "Motivo aprobado (>= 5 caracteres) requerido para overrides que arrancan en Cline/OpenRouter.",
+        },
         "force": {"type": "boolean", "default": False},
     },
     "required": ["task"],
@@ -95,6 +99,10 @@ _TOOLS_SCHEMA = [
                 "bolsa": {"type": "string"},
                 "modelo": {"type": "string"},
                 "politica": {"type": "string", "enum": list(_POLITICAS_VALIDAS)},
+                "motivo_override": {
+                    "type": "string",
+                    "description": "Motivo aprobado (>= 5 caracteres) requerido para overrides que arrancan en Cline/OpenRouter.",
+                },
                 "force": {"type": "boolean", "default": False},
             },
             "required": ["task"],
@@ -209,7 +217,7 @@ def _validar_args_despachar(args: dict[str, Any]) -> tuple[dict[str, Any] | None
     if not isinstance(task, str) or not task.strip():
         return None, "Argumento invalido: 'task' debe ser un string no vacio."
     limpios: dict[str, Any] = {"task": task}
-    for campo in ("agent", "bolsa", "modelo"):
+    for campo in ("agent", "bolsa", "modelo", "motivo_override"):
         val = args.get(campo)
         if val is not None and (not isinstance(val, str) or not val.strip()):
             return None, f"Argumento invalido: '{campo}' debe ser un string no vacio si se indica."
@@ -363,6 +371,10 @@ def _armar_resumen_despacho(
         resumen["clave"] = clave
     if resultado.get("returncode") is not None:
         resumen["returncode"] = resultado["returncode"]
+    for campo in ("politica", "motivo_clasificado", "motivo_override", "intentos_motor"):
+        val = resultado.get(campo) if resultado.get(campo) is not None else cierre.get(campo)
+        if val is not None:
+            resumen[campo] = val
     # Compuerta de validacion por nivel de la cascada (bolsas_motores.validar_resultado_bolsa).
     for campo in ("traza_validacion_cascada", "error_cascada"):
         if resultado.get(campo):
@@ -410,7 +422,8 @@ def _ejecutar_despachar_y_esperar(args: dict[str, Any]) -> dict[str, Any]:
                 )
         resultado = lanzar_agente_rol(
             agent, params["task"], timeout=params["timeout_s"], json_output=True, detach=False,
-            forzar=params["force"], bolsa=params["bolsa"], modelo=params["modelo"], politica=params["politica"],
+            forzar=params["force"], bolsa=params["bolsa"], modelo=params["modelo"],
+            politica=params["politica"], motivo_override=params["motivo_override"],
         )
     except Exception as exc:  # noqa: BLE001
         res_err: dict[str, Any] = {
@@ -668,7 +681,12 @@ def _comando_delegacion(agent: str, params: dict[str, Any]) -> list[str]:
         sys.executable, "-m", "src.core.delegacion",
         f"--agent={agent}", f"--task={params['task']}", f"--timeout={int(params['timeout_s'])}",
     ]
-    for opcion, campo in (("--bolsa", "bolsa"), ("--modelo", "modelo"), ("--politica", "politica")):
+    for opcion, campo in (
+        ("--bolsa", "bolsa"),
+        ("--modelo", "modelo"),
+        ("--politica", "politica"),
+        ("--motivo-override", "motivo_override"),
+    ):
         if params.get(campo):
             cmd.append(f"{opcion}={params[campo]}")
     if params.get("force"):
@@ -715,6 +733,14 @@ def _ejecutar_despachar_async(args: dict[str, Any]) -> dict[str, Any]:
 
     proc: subprocess.Popen | None = None
     try:
+        from src.core import bolsas_motores
+
+        _es_ov, motivo_ov_saneado = bolsas_motores.validar_override_motor(
+            bolsa_override=params["bolsa"],
+            politica_override=params["politica"],
+            motivo_override=params["motivo_override"],
+            loguear_warning=False,
+        )
         agent, decision_dict, aviso_fallback, pausa = _resolver_agente_async(params)
         if pausa is not None:
             return _resultado_tool(pausa, is_error=False)
@@ -739,6 +765,8 @@ def _ejecutar_despachar_async(args: dict[str, Any]) -> dict[str, Any]:
             "margen_timeout_s": _MARGEN_TIMEOUT_ASYNC_S,
             "log_stdout": str(log_out), "log_stderr": str(log_err),
         }
+        if motivo_ov_saneado:
+            meta["motivo_override"] = motivo_ov_saneado
         if decision_dict is not None:
             meta["enrutamiento"] = decision_dict
             meta["aviso_fallback"] = bool(aviso_fallback)

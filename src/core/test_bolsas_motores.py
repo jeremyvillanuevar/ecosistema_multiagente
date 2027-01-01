@@ -72,6 +72,7 @@ def _aislar_entorno(tmp_path: Path, monkeypatch, *, politica: str | None = None)
         monkeypatch.delenv(bolsas_motores.ENV_POLITICA_MOTOR, raising=False)
     else:
         monkeypatch.setenv(bolsas_motores.ENV_POLITICA_MOTOR, politica)
+    monkeypatch.delenv(bolsas_motores.ENV_MOTIVO_OVERRIDE, raising=False)
     monkeypatch.delenv("ECOSISTEMA_DELEGATION_DEPTH", raising=False)
 
     cfg_path = tmp_path / "config_bolsas_motores.json"
@@ -1286,4 +1287,266 @@ def test_sin_cierre_en_la_gracia_el_despacho_sigue_en_segundo_plano(tmp_path, mo
     assert res["completado"] is False
     assert res["bolsa_id"] == "agy-gemini"
     assert "returncode" not in res or res["returncode"] is None
+
+
+# --- Paso 1: bloqueo de overrides a Cline/OpenRouter y registro por intento ---
+
+
+def test_bloquea_overrides_que_arrancan_en_cline_sin_motivo_valido(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+
+    # 1) --politica openrouter sin motivo
+    with pytest.raises(bolsas_motores.OverrideMotorBloqueadoError, match="ECOSISTEMA_MOTIVO_OVERRIDE"):
+        bolsas_motores.resolver_motor_rol("programador", politica_override="openrouter", cuotas=cuotas)
+
+    # 2) --bolsa openrouter con cascada sin motivo
+    with pytest.raises(bolsas_motores.OverrideMotorBloqueadoError, match="--motivo-override"):
+        bolsas_motores.resolver_motor_rol("programador", bolsa_override="openrouter", cuotas=cuotas)
+
+    # 3) solo-bolsa + openrouter sin motivo
+    with pytest.raises(bolsas_motores.OverrideMotorBloqueadoError):
+        bolsas_motores.resolver_motor_rol(
+            "programador", politica_override="solo-bolsa", bolsa_override="openrouter", cuotas=cuotas
+        )
+
+    # 4) config["bolsa_forzada"] = "openrouter" sin motivo
+    cfg_forzada = json.loads(json.dumps(cfg))
+    cfg_forzada["bolsa_forzada"] = "openrouter"
+    with pytest.raises(bolsas_motores.OverrideMotorBloqueadoError):
+        bolsas_motores.resolver_motor_rol("programador", config=cfg_forzada, cuotas=cuotas)
+
+    # 5) config["politica_activa"] = "openrouter" sin motivo
+    cfg_pol = json.loads(json.dumps(cfg))
+    cfg_pol["politica_activa"] = "openrouter"
+    with pytest.raises(bolsas_motores.OverrideMotorBloqueadoError):
+        bolsas_motores.resolver_motor_rol("programador", config=cfg_pol, cuotas=cuotas)
+
+    # 6) ECOSISTEMA_POLITICA_MOTOR=openrouter sin motivo
+    monkeypatch.setenv(bolsas_motores.ENV_POLITICA_MOTOR, "openrouter")
+    with pytest.raises(bolsas_motores.OverrideMotorBloqueadoError):
+        bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas)
+    monkeypatch.delenv(bolsas_motores.ENV_POLITICA_MOTOR, raising=False)
+
+    # 7) motivo_override vacio, solo espacios o demasiado corto (< 5 chars), incluso con env seteado
+    monkeypatch.setenv(bolsas_motores.ENV_MOTIVO_OVERRIDE, "excepcion_env_valida")
+    for invalido in ("", "     ", "abc", "1234"):
+        with pytest.raises(bolsas_motores.OverrideMotorBloqueadoError):
+            bolsas_motores.resolver_motor_rol(
+                "programador",
+                politica_override="openrouter",
+                motivo_override=invalido,
+                cuotas=cuotas,
+            )
+
+
+def test_permite_override_openrouter_con_motivo_y_loguea_warning(tmp_path, monkeypatch, caplog):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+
+    with caplog.at_level("WARNING", logger="BolsasMotores"):
+        sel = bolsas_motores.resolver_motor_rol(
+            "programador",
+            politica_override="openrouter",
+            motivo_override="  aprobado_jeremy token=secreto999  ",
+            cuotas=cuotas,
+        )
+    assert sel["bolsa_id"] == "openrouter"
+    assert sel["politica"] == "openrouter"
+    assert sel["motivo_clasificado"] == bolsas_motores.MOTIVO_OVERRIDE_EXCEPCION
+    assert sel["motivo_override"] is not None
+    assert "aprobado_jeremy" in sel["motivo_override"]
+    assert "secreto999" not in sel["motivo_override"]
+    assert "Override a motor Cline/OpenRouter autorizado" in caplog.text
+    assert "secreto999" not in caplog.text
+
+    # Tope 200 caracteres y soporte por variable de entorno ECOSISTEMA_MOTIVO_OVERRIDE
+    motivo_largo = "x" * 260
+    monkeypatch.setenv(bolsas_motores.ENV_MOTIVO_OVERRIDE, motivo_largo)
+    sel_env = bolsas_motores.resolver_motor_rol(
+        "programador", bolsa_override="openrouter", cuotas=cuotas
+    )
+    assert sel_env["bolsa_id"] == "openrouter"
+    assert sel_env["motivo_clasificado"] == bolsas_motores.MOTIVO_OVERRIDE_EXCEPCION
+    assert len(sel_env["motivo_override"]) == 200
+
+
+def test_override_agy_sin_motivo_permitido_con_motivo_clasificado(tmp_path, monkeypatch):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+
+    # Cascada default sin override
+    sel_def = bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas)
+    assert sel_def["bolsa_id"] == "agy-gemini"
+    assert sel_def["motivo_clasificado"] == bolsas_motores.MOTIVO_CASCADA_DEFAULT
+    assert sel_def["motivo_override"] is None
+
+    # Override de bolsa y modelo en agy sin motivo_override
+    sel_ov = bolsas_motores.resolver_motor_rol(
+        "programador",
+        bolsa_override="agy-gemini",
+        modelo_override="gemini-4-neon-high",
+        cuotas=cuotas,
+    )
+    assert sel_ov["bolsa_id"] == "agy-gemini"
+    assert sel_ov["model"] == "gemini-4-neon-high"
+    assert sel_ov["motivo_clasificado"] == bolsas_motores.MOTIVO_OVERRIDE_AGY
+    assert sel_ov["motivo_override"] is None
+
+    # solo-bolsa en agy-gemini sin motivo_override
+    sel_solo = bolsas_motores.resolver_motor_rol(
+        "programador",
+        politica_override="solo-bolsa",
+        bolsa_override="agy-gemini",
+        cuotas=cuotas,
+    )
+    assert sel_solo["bolsa_id"] == "agy-gemini"
+    assert sel_solo["motivo_clasificado"] == bolsas_motores.MOTIVO_OVERRIDE_AGY
+
+
+@pytest.mark.parametrize(
+    ("crudo", "esperado"),
+    [
+        ("cuota_baja_piso:gemini-5h=5%<10%", bolsas_motores.MOTIVO_FALLBACK_CUOTA),
+        ("fallback_agy:429", bolsas_motores.MOTIVO_FALLBACK_CUOTA),
+        ("circuit_breaker:cuota_baja_piso", bolsas_motores.MOTIVO_FALLBACK_BREAKER),
+        ("fallback_agy:not_logged_in", bolsas_motores.MOTIVO_FALLBACK_AUTH),
+        ("agy_no_instalado", bolsas_motores.MOTIVO_FALLBACK_BINARIO),
+        ("fallback_agy:no_such_file", bolsas_motores.MOTIVO_FALLBACK_BINARIO),
+        ("validacion:salida_vacia", bolsas_motores.MOTIVO_FALLBACK_VALIDACION),
+        ("fallback_agy:acciones_denegadas_headless", bolsas_motores.MOTIVO_FALLBACK_HEADLESS),
+        ("agy_usage_timeout_15s", bolsas_motores.MOTIVO_FALLBACK_ERROR_MOTOR),
+    ],
+)
+def test_clasificar_motivo_fallback_todas_las_categorias(crudo, esperado):
+    assert bolsas_motores.clasificar_motivo_fallback(crudo) == esperado
+
+
+def test_registro_por_intento_en_runner_ledger_y_cierre_con_fallback_y_compatibilidad(
+    tmp_path, monkeypatch
+):
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    # Deshabilita agy-claude para probar cascada directa agy-gemini -> openrouter
+    cfg["bolsas"]["agy-claude"]["habilitada"] = False
+    bolsas_motores.guardar_config(cfg, rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+
+    comandos: list[list[str]] = []
+
+    def fake_popen(cmd, stdout=None, stderr=None, **kwargs):
+        comandos.append(list(cmd))
+        if len(comandos) == 1:
+            proc = _PopenFalso(returncode=1, stderr="HTTP 429 quota exhausted")
+            proc.escribir_salidas(stdout, stderr)
+            return proc
+        modelo_ssot = "@preset/ejecutor-cohere-fp8"
+        jsonl = (
+            json.dumps({"type": "say", "say": "text", "text": "Completado tras fallback"}) + "\n"
+            + json.dumps(
+                {
+                    "type": "run_result",
+                    "finishReason": "completed",
+                    "model": {"id": modelo_ssot, "provider": "openrouter"},
+                    "usage": {"inputTokens": 80, "outputTokens": 20, "totalCost": 0.0009},
+                }
+            )
+            + "\n"
+        )
+        proc = _PopenFalso(returncode=0, stdout=jsonl)
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
+
+    res = lanzar_agente_rol("programador", "probar registro por intento", detach=False, forzar=True)
+
+    assert len(comandos) == 2
+    assert res["completado"] is True
+    assert res["politica"] == "cascada"
+    assert res["motor"] == "openrouter"
+    assert res["bolsa_id"] == "openrouter"
+    assert res["model"] == "@preset/ejecutor-cohere-fp8"
+    assert res["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CUOTA
+    assert "motivo_override" not in res
+    assert res["fallback_desde"] == "agy-gemini"
+
+    intentos = res["intentos_motor"]
+    assert len(intentos) == 2
+    assert intentos[0]["intento"] == 1
+    assert intentos[0]["politica"] == "cascada"
+    assert intentos[0]["bolsa_id"] == "agy-gemini"
+    assert intentos[0]["motor"] == "agy"
+    assert intentos[0]["model"] == "gemini-helium-low"
+    assert intentos[0]["motivo_clasificado"] == bolsas_motores.MOTIVO_CASCADA_DEFAULT
+    assert "motivo_override" not in intentos[0]
+
+    assert intentos[1]["intento"] == 2
+    assert intentos[1]["politica"] == "cascada"
+    assert intentos[1]["bolsa_id"] == "openrouter"
+    assert intentos[1]["motor"] == "openrouter"
+    assert intentos[1]["model"] == "@preset/ejecutor-cohere-fp8"
+    assert intentos[1]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CUOTA
+    assert "motivo_override" not in intentos[1]
+
+    # Verificar persistencia en .cierre.json y en ledger
+    cierre_path = Path(res["salida"]).with_name(Path(res["salida"]).name.replace(".out.json", ".cierre.json"))
+    cierre_disco = json.loads(cierre_path.read_text(encoding="utf-8"))
+    assert cierre_disco["politica"] == "cascada"
+    assert cierre_disco["motor"] == "openrouter"
+    assert cierre_disco["bolsa_id"] == "openrouter"
+    assert cierre_disco["model"] == "@preset/ejecutor-cohere-fp8"
+    assert cierre_disco["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CUOTA
+    assert cierre_disco["intentos_motor"] == intentos
+
+    lineas_ledger = ledger.leer_ledger(rutas["ledger"])
+    assert lineas_ledger[-1]["politica"] == "cascada"
+    assert lineas_ledger[-1]["motor"] == "openrouter"
+    assert lineas_ledger[-1]["bolsa_id"] == "openrouter"
+    assert lineas_ledger[-1]["model"] == "@preset/ejecutor-cohere-fp8"
+    assert lineas_ledger[-1]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CUOTA
+    assert lineas_ledger[-1]["intentos_motor"] == intentos
+
+    # Verificar registro en vuelo ("lanzado") con override autorizado
+    monkeypatch.setattr(runner, "_lanzar_vigilante", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "GRACIA_CIERRE_VENTANA", 0.05)
+    monkeypatch.setattr(
+        runner.subprocess,
+        "Popen",
+        lambda *a, **k: _PopenFalso(returncode=0, expira=True),
+    )
+    res_det = lanzar_agente_rol(
+        "programador",
+        "override en vuelo",
+        detach=True,
+        espera=0.1,
+        forzar=True,
+        politica="openrouter",
+        motivo_override="excepcion_prueba_unitaria",
+    )
+    assert res_det["completado"] is False
+    assert res_det["politica"] == "openrouter"
+    assert res_det["motivo_clasificado"] == bolsas_motores.MOTIVO_OVERRIDE_EXCEPCION
+    assert res_det["motivo_override"] == "excepcion_prueba_unitaria"
+    ultima = ledger.leer_ledger(rutas["ledger"])[-1]
+    assert ultima["estado"] == "lanzado"
+    assert ultima["politica"] == "openrouter"
+    assert ultima["motor"] == "openrouter"
+    assert ultima["bolsa_id"] == "openrouter"
+    assert ultima["motivo_clasificado"] == bolsas_motores.MOTIVO_OVERRIDE_EXCEPCION
+    assert ultima["motivo_override"] == "excepcion_prueba_unitaria"
+    assert len(ultima["intentos_motor"]) == 1
+
+    # Compatibilidad hacia atras: entrada antigua sin campos nuevos se lee sin error
+    ledger_antiguo = tmp_path / "ledger_antiguo.jsonl"
+    ledger_antiguo.write_text(
+        json.dumps({"clave": "k-old", "ts": 1.0, "estado": "completado"}) + "\n",
+        encoding="utf-8",
+    )
+    assert ledger.leer_ledger(ledger_antiguo) == [{"clave": "k-old", "ts": 1.0, "estado": "completado"}]
+    assert ledger.despacho_reciente("k-old", ledger_antiguo, ahora=10.0) is True
 

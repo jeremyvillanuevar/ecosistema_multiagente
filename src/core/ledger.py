@@ -175,7 +175,11 @@ def _cerrar_muerte_silenciosa(
     }
     if meta.get("model"):
         cierre["modelo_declarado"] = meta["model"]
-    for campo in ("tope_usd", "flujo", "max_iteraciones", "sesion"):
+    for campo in (
+        "tope_usd", "flujo", "max_iteraciones", "sesion",
+        "politica", "motor", "bolsa_id", "model",
+        "motivo_clasificado", "motivo_override", "fallback_desde", "intentos_motor",
+    ):
         if meta.get(campo) is not None:
             cierre[campo] = meta[campo]
     if not ruta_cierre.exists():
@@ -191,6 +195,12 @@ def _cerrar_muerte_silenciosa(
             extra["agent_id"] = agent_real
         if pid_real is not None:
             extra["pid"] = pid_real
+        for campo in (
+            "politica", "motor", "bolsa_id", "model",
+            "motivo_clasificado", "motivo_override", "fallback_desde", "intentos_motor",
+        ):
+            if meta.get(campo) is not None:
+                extra[campo] = meta[campo]
         anotar_despacho(clave_real, panel_real, estado="fallido", extra=extra)
     liberar_lock_workspace(clave=clave_real, pid=pid_real)
     return cierre

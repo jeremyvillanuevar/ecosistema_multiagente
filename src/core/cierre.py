@@ -190,6 +190,7 @@ def _cierre_cortado_comun(ruta_salida, meta, estado, costo, num_iteraciones, **c
         "estado": estado,
         "agent_id": meta["agent_id"],
         "clave": meta["clave"],
+        **bolsas_motores.extraer_traza_motor(meta),
         **_extras_de_tope(meta),
         **campos_extra,
         "costo_usd": round(float(costo), 9),

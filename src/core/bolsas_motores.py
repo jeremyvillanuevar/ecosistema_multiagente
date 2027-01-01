@@ -38,11 +38,36 @@ RUTA_CONFIG_DEFAULT = Path(__file__).resolve().parent / "config_bolsas_motores.j
 ENV_CONFIG_BOLSAS = "ECOSISTEMA_CONFIG_BOLSAS"
 ENV_AGY_ESTADO = "ECOSISTEMA_AGY_ESTADO"
 ENV_POLITICA_MOTOR = "ECOSISTEMA_POLITICA_MOTOR"
+ENV_MOTIVO_OVERRIDE = "ECOSISTEMA_MOTIVO_OVERRIDE"
 
 POLITICA_CASCADA = "cascada"
 POLITICA_SOLO_BOLSA = "solo-bolsa"
 POLITICA_OPENROUTER = "openrouter"
 POLITICAS_VALIDAS = (POLITICA_CASCADA, POLITICA_SOLO_BOLSA, POLITICA_OPENROUTER)
+
+MOTIVO_CASCADA_DEFAULT = "cascada_default"
+MOTIVO_OVERRIDE_AGY = "override_agy"
+MOTIVO_OVERRIDE_EXCEPCION = "override_excepcion"
+MOTIVO_FALLBACK_CUOTA = "fallback_cuota"
+MOTIVO_FALLBACK_BREAKER = "fallback_breaker"
+MOTIVO_FALLBACK_AUTH = "fallback_auth"
+MOTIVO_FALLBACK_BINARIO = "fallback_binario"
+MOTIVO_FALLBACK_VALIDACION = "fallback_validacion"
+MOTIVO_FALLBACK_HEADLESS = "fallback_headless"
+MOTIVO_FALLBACK_ERROR_MOTOR = "fallback_error_motor"
+
+MIN_LEN_MOTIVO_OVERRIDE = 5
+MAX_LEN_MOTIVO_OVERRIDE = 200
+_CAMPOS_TRAZA_MOTOR = (
+    "politica",
+    "motor",
+    "bolsa_id",
+    "model",
+    "motivo_clasificado",
+    "motivo_override",
+    "fallback_desde",
+    "intentos_motor",
+)
 
 TIMEOUT_CUOTAS_SEGUNDOS = 15
 COOLDOWN_DEFAULT_MIN = 30
@@ -63,6 +88,10 @@ _PATRON_AUTH_O_BINARIO = re.compile(
 
 class BolsaNoDisponibleError(RuntimeError):
     """Ninguna bolsa elegible esta disponible para ejecutar el despacho (fail-closed)."""
+
+
+class OverrideMotorBloqueadoError(BolsaNoDisponibleError):
+    """Override que arranca en Cline/OpenRouter bloqueado sin motivo de excepcion aprobado."""
 
 
 class ConfigBolsasError(ValueError):
@@ -503,12 +532,151 @@ def _provider_de_bolsa(bolsa_cfg: dict, provider_ssot: str) -> str:
     return str(bolsa_cfg.get("motor") or provider_ssot)
 
 
+def _sanear_motivo_override(texto: str) -> str:
+    """Redacta secretos, colapsa espacios y recorta a `MAX_LEN_MOTIVO_OVERRIDE`."""
+    from src.core.qa_verificador import redactar_linea
+
+    limpio = " ".join(str(texto).strip().split())
+    return redactar_linea(limpio)[:MAX_LEN_MOTIVO_OVERRIDE]
+
+
+def _es_override_arranque_cline(
+    cfg: dict,
+    *,
+    politica: str,
+    bolsa_override: str | None,
+    candidatas: list[str],
+    bolsas_excluidas: set[str],
+) -> bool:
+    """True si la configuracion/override fuerza arrancar directamente en una bolsa `cline`."""
+    bolsas = cfg.get("bolsas") or {}
+    if politica == POLITICA_OPENROUTER:
+        return True
+    primera = candidatas[0] if candidatas else None
+    if not primera or (bolsas.get(primera) or {}).get("motor") != "cline":
+        return False
+    if politica == POLITICA_SOLO_BOLSA:
+        return True
+    objetivo = bolsa_override or cfg.get("bolsa_forzada")
+    return bool(objetivo == primera and not bolsas_excluidas)
+
+
+def validar_override_motor(
+    *,
+    config: dict | None = None,
+    bolsa_override: str | None = None,
+    politica_override: str | None = None,
+    motivo_override: str | None = None,
+    bolsas_excluidas: Iterable[str] | None = None,
+    ruta_config_path: Path | str | None = None,
+    loguear_warning: bool = True,
+) -> tuple[bool, str | None]:
+    """Valida si un override arranca en Cline/OpenRouter y exige `motivo_override` aprobado.
+
+    Devuelve `(es_override_cline, motivo_saneado_o_none)`. Lanza `OverrideMotorBloqueadoError`
+    cuando el arranque directo en `cline` no trae un motivo valido (>= 5 chars tras strip).
+    """
+    cfg = cargar_config(ruta_config_path) if config is None else config
+    politica = _resolver_politica_efectiva(
+        cfg, bolsa_override=bolsa_override, politica_override=politica_override
+    )
+    candidatas = _orden_candidatas(cfg, politica=politica, bolsa_override=bolsa_override)
+    excluidas = set(bolsas_excluidas or ())
+    es_cline = _es_override_arranque_cline(
+        cfg,
+        politica=politica,
+        bolsa_override=bolsa_override,
+        candidatas=candidatas,
+        bolsas_excluidas=excluidas,
+    )
+    if not es_cline:
+        if motivo_override is not None and str(motivo_override).strip():
+            return False, _sanear_motivo_override(motivo_override)
+        return False, None
+
+    crudo = os.environ.get(ENV_MOTIVO_OVERRIDE) if motivo_override is None else motivo_override
+    limpio = " ".join(str(crudo).strip().split()) if crudo is not None else ""
+    if len(limpio) < MIN_LEN_MOTIVO_OVERRIDE:
+        bolsa_obj = candidatas[0] if candidatas else "openrouter"
+        raise OverrideMotorBloqueadoError(
+            f"Override bloqueado: arrancar directo en '{bolsa_obj}' (politica='{politica}') "
+            "con motor Cline/OpenRouter requiere una excepcion aprobada. "
+            f"Pasa --motivo-override \"<motivo >= {MIN_LEN_MOTIVO_OVERRIDE} chars>\" "
+            f"o define {ENV_MOTIVO_OVERRIDE}."
+        )
+    saneado = _sanear_motivo_override(limpio)
+    if loguear_warning:
+        bolsa_obj = candidatas[0] if candidatas else "openrouter"
+        logger.warning(
+            f"Override a motor Cline/OpenRouter autorizado por excepcion "
+            f"(politica={politica}, bolsa={bolsa_obj}): motivo='{saneado}'"
+        )
+    return True, saneado
+
+
+def clasificar_motivo_fallback(motivo_texto: str | None) -> str:
+    """Clasifica un motivo crudo de descarte/salto en una constante `MOTIVO_FALLBACK_*`."""
+    txt = str(motivo_texto or "").strip().lower()
+    if not txt:
+        return MOTIVO_FALLBACK_ERROR_MOTOR
+    if txt.startswith("validacion:"):
+        return MOTIVO_FALLBACK_VALIDACION
+    if txt.startswith("circuit_breaker:") or "circuit_breaker" in txt or "breaker" in txt:
+        return MOTIVO_FALLBACK_BREAKER
+    if (
+        "acciones_denegadas_headless" in txt
+        or "respuesta_vacia_agy" in txt
+        or "denied_actions" in txt
+        or "headless" in txt
+    ):
+        return MOTIVO_FALLBACK_HEADLESS
+    if (
+        "agy_no_instalado" in txt
+        or "no_such_file" in txt
+        or "no such file" in txt
+        or "cannot_find" in txt
+        or "cannot find" in txt
+        or "not_recognized" in txt
+        or "not recognized" in txt
+        or "binario" in txt
+    ):
+        return MOTIVO_FALLBACK_BINARIO
+    if (
+        "not_logged_in" in txt
+        or "not logged in" in txt
+        or "unauthenticated" in txt
+        or "unauthorized" in txt
+        or "unauthorised" in txt
+        or "auth" in txt
+        or "session_expired" in txt
+        or "session expired" in txt
+        or "invalid_api_key" in txt
+        or "invalid api key" in txt
+        or re.search(r"(?:^|\D)401(?:\D|$)", txt)
+    ):
+        return MOTIVO_FALLBACK_AUTH
+    if (
+        "cuota" in txt
+        or "quota" in txt
+        or "exhaust" in txt
+        or "rate_limit" in txt
+        or "rate limit" in txt
+        or "limit_reached" in txt
+        or "limit reached" in txt
+        or re.search(r"(?:^|\D)429(?:\D|$)", txt)
+    ):
+        return MOTIVO_FALLBACK_CUOTA
+    return MOTIVO_FALLBACK_ERROR_MOTOR
+
+
 def resolver_motor_rol(
     agent_id: str,
     bolsa_override: str | None = None,
     modelo_override: str | None = None,
     politica_override: str | None = None,
     *,
+    motivo_override: str | None = None,
+    motivo_fallback_previo: str | None = None,
     config: dict | None = None,
     cuotas: dict | None = None,
     estado_breaker: dict[str, dict] | None = None,
@@ -530,13 +698,21 @@ def resolver_motor_rol(
         cfg, bolsa_override=bolsa_override, politica_override=politica_override
     )
     candidatas = _orden_candidatas(cfg, politica=politica, bolsa_override=bolsa_override)
+    excluidas = set(bolsas_excluidas or ())
+    es_override_cline, motivo_ov_efectivo = validar_override_motor(
+        config=cfg,
+        bolsa_override=bolsa_override,
+        politica_override=politica,
+        motivo_override=motivo_override,
+        bolsas_excluidas=excluidas,
+    )
     breaker = cargar_estado_breaker(ruta_breaker_path) if estado_breaker is None else estado_breaker
     ahora = _ahora_utc(ahora_utc)
     cooldown_min = int(cfg.get("cooldown_sin_reset_min", COOLDOWN_DEFAULT_MIN))
 
     cuotas_cache = cuotas
-    excluidas = set(bolsas_excluidas or ())
     descartadas: list[dict[str, str]] = []
+    descartadas_antes_sel: list[dict[str, str]] = []
     elegibles: list[tuple[str, dict, str]] = []
 
     for bolsa_id in candidatas:
@@ -581,8 +757,10 @@ def resolver_motor_rol(
                 continue
 
         motivo_sel = f"politica={politica}; bolsa={bolsa_id}"
-        if not elegibles and descartadas:
-            motivo_sel += f"; tras_descartar={','.join(d['bolsa_id'] for d in descartadas)}"
+        if not elegibles:
+            descartadas_antes_sel = list(descartadas)
+            if descartadas:
+                motivo_sel += f"; tras_descartar={','.join(d['bolsa_id'] for d in descartadas)}"
         elegibles.append((bolsa_id, bcfg, motivo_sel))
 
     if not elegibles:
@@ -596,6 +774,37 @@ def resolver_motor_rol(
     motor_sel = str(bcfg_sel.get("motor") or "")
     provider_sel = _provider_de_bolsa(bcfg_sel, provider_ssot)
     restantes = [bid for bid, _, _ in elegibles[1:]] if politica == POLITICA_CASCADA else []
+
+    if es_override_cline:
+        motivo_clasificado = MOTIVO_OVERRIDE_EXCEPCION
+        motivo_detalle = motivo_ov_efectivo or motivo_sel
+    elif descartadas_antes_sel or excluidas or motivo_fallback_previo:
+        descartadas_reales = [
+            d
+            for d in descartadas_antes_sel
+            if d.get("motivo") not in ("excluida_en_fallback", "deshabilitada")
+        ]
+        if descartadas_reales:
+            motivo_crudo = str(descartadas_reales[-1]["motivo"])
+        elif motivo_fallback_previo:
+            motivo_crudo = str(motivo_fallback_previo)
+        elif descartadas_antes_sel:
+            motivo_crudo = str(descartadas_antes_sel[-1]["motivo"])
+        else:
+            motivo_crudo = ""
+        motivo_clasificado = clasificar_motivo_fallback(motivo_crudo)
+        motivo_detalle = motivo_crudo or motivo_sel
+    elif motor_sel == "agy" and (
+        bolsa_override is not None
+        or modelo_override is not None
+        or politica == POLITICA_SOLO_BOLSA
+        or cfg.get("bolsa_forzada") is not None
+    ):
+        motivo_clasificado = MOTIVO_OVERRIDE_AGY
+        motivo_detalle = motivo_sel
+    else:
+        motivo_clasificado = MOTIVO_CASCADA_DEFAULT
+        motivo_detalle = motivo_sel
 
     return {
         "agent_id": rol_norm,
@@ -613,6 +822,9 @@ def resolver_motor_rol(
         "politica": politica,
         "validar_cada_paso": bool(cfg.get("validar_cada_paso", False)),
         "motivo_seleccion": motivo_sel,
+        "motivo_clasificado": motivo_clasificado,
+        "motivo_detalle": motivo_detalle,
+        "motivo_override": motivo_ov_efectivo,
         "bolsas_descartadas": descartadas,
         "candidatas_restantes": restantes,
     }
@@ -869,6 +1081,9 @@ def construir_cierre_agy(
         cierre["acciones_denegadas"] = info_salida["acciones_denegadas"]
     if meta.get("fallback_desde"):
         cierre["fallback_desde"] = meta["fallback_desde"]
+    for campo in ("politica", "motivo_clasificado", "motivo_override", "intentos_motor"):
+        if meta.get(campo) is not None:
+            cierre[campo] = meta[campo]
     if error_txt:
         cierre["error"] = error_txt
     if meta.get("flujo") is not None:
@@ -876,6 +1091,66 @@ def construir_cierre_agy(
     if meta.get("tope_usd") is not None:
         cierre["tope_usd"] = meta["tope_usd"]
     return cierre, metricas, proc
+
+
+def extraer_traza_motor(origen: dict | None, *, motor_default: str | None = None) -> dict:
+    """Extrae los campos de trazabilidad de motor presentes en `origen` (omite None/vacios)."""
+    src = origen if isinstance(origen, dict) else {}
+    datos: dict = {}
+    for campo in _CAMPOS_TRAZA_MOTOR:
+        val = src.get(campo)
+        if val is None:
+            continue
+        if campo == "motor" and val == "cline":
+            val = "openrouter"
+        if campo == "intentos_motor":
+            if isinstance(val, list) and val:
+                datos[campo] = [dict(i) for i in val if isinstance(i, dict)]
+            continue
+        datos[campo] = val
+    if "motor" not in datos and motor_default is not None:
+        datos["motor"] = "openrouter" if motor_default == "cline" else motor_default
+    return datos
+
+
+def traza_motor_de_seleccion(seleccion: dict, estado_fb: dict) -> dict:
+    """Arma el dict de trazabilidad de motor para meta/ledger/cierre desde `seleccion` y `estado_fb`."""
+    motor_pub = "openrouter" if seleccion.get("motor") == "cline" else seleccion.get("motor")
+    fallback_str = " -> ".join(estado_fb["bolsas_saltadas"]) if estado_fb.get("bolsas_saltadas") else None
+    datos: dict = {
+        "politica": seleccion.get("politica"),
+        "motor": motor_pub,
+        "bolsa_id": seleccion.get("bolsa_id"),
+        "model": seleccion.get("model"),
+        "motivo_clasificado": seleccion.get("motivo_clasificado") or MOTIVO_CASCADA_DEFAULT,
+    }
+    if seleccion.get("motivo_override"):
+        datos["motivo_override"] = seleccion["motivo_override"]
+    if fallback_str:
+        datos["fallback_desde"] = fallback_str
+    intentos = estado_fb.get("intentos_motor")
+    if isinstance(intentos, list) and intentos:
+        datos["intentos_motor"] = [dict(i) for i in intentos]
+    return {k: v for k, v in datos.items() if v is not None}
+
+
+def anotar_traza_motor_meta(out_path: Path, traza_motor: dict | None) -> None:
+    """Fusiona `traza_motor` en `deleg_<tag>.meta.json` si el archivo ya existe."""
+    if not traza_motor:
+        return
+    from src.core.eventos import _ruta_hermana
+
+    ruta_meta = _ruta_hermana(out_path, "meta")
+    if ruta_meta is None or not ruta_meta.is_file():
+        return
+    try:
+        meta = json.loads(ruta_meta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(meta, dict):
+        return
+    meta.update(extraer_traza_motor(traza_motor))
+    ruta_meta.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
 
 def trazabilidad_cierre_cline(meta: dict, metricas: dict) -> dict:
@@ -888,8 +1163,13 @@ def trazabilidad_cierre_cline(meta: dict, metricas: dict) -> dict:
             float(costo) if isinstance(costo, (int, float)) and not isinstance(costo, bool) else None
         ),
     }
+    if meta.get("model"):
+        datos["model"] = meta["model"]
     if meta.get("fallback_desde"):
         datos["fallback_desde"] = meta["fallback_desde"]
+    for campo in ("politica", "motivo_clasificado", "motivo_override", "intentos_motor"):
+        if meta.get(campo) is not None:
+            datos[campo] = meta[campo]
     return datos
 
 
@@ -1001,10 +1281,12 @@ def resultado_dry_run(
         "provider": seleccion["provider"],
         "model": seleccion["model"],
         "prioridad": seleccion["prioridad"],
+        "politica": seleccion.get("politica"),
         "motor": "openrouter" if seleccion["motor"] == "cline" else seleccion["motor"],
         "bolsa_id": seleccion["bolsa_id"],
         "modo_permisos": seleccion.get("modo_permisos"),
         "motivo_seleccion": seleccion.get("motivo_seleccion"),
+        "motivo_clasificado": seleccion.get("motivo_clasificado") or MOTIVO_CASCADA_DEFAULT,
         "bolsas_descartadas": seleccion.get("bolsas_descartadas", []),
         "candidatas_restantes": seleccion.get("candidatas_restantes", []),
         "profundidad": profundidad,
@@ -1017,6 +1299,8 @@ def resultado_dry_run(
         "proposito": proposito,
         "comando": cmd,
     }
+    if seleccion.get("motivo_override"):
+        res["motivo_override"] = seleccion["motivo_override"]
     return res
 
 
@@ -1421,16 +1705,68 @@ def evaluar_fallback_tras_ejecucion(
     return True, nuevas_saltadas, [*motivos_saltos, f"fallback_agy:{anomalia}"]
 
 
+def registrar_intento_motor(estado_fb: dict, seleccion: dict) -> dict:
+    """Registra una entrada por intento en `estado_fb['intentos_motor']` (idempotente por seleccion)."""
+    intentos = estado_fb.setdefault("intentos_motor", [])
+    if estado_fb.get("_ultimo_intento_sel") is seleccion and intentos:
+        return intentos[-1]
+    motor_pub = "openrouter" if seleccion.get("motor") == "cline" else seleccion.get("motor")
+    motivo_clasificado = seleccion.get("motivo_clasificado")
+    if not motivo_clasificado:
+        motivos_prev = estado_fb.get("motivos_saltos") or []
+        motivo_clasificado = (
+            clasificar_motivo_fallback(motivos_prev[-1])
+            if motivos_prev
+            else MOTIVO_CASCADA_DEFAULT
+        )
+    motivo_detalle = (
+        seleccion.get("motivo_detalle")
+        or (estado_fb["motivos_saltos"][-1] if estado_fb.get("motivos_saltos") else None)
+        or seleccion.get("motivo_seleccion")
+        or f"politica={seleccion.get('politica')}; bolsa={seleccion.get('bolsa_id')}"
+    )
+    entrada: dict = {
+        "intento": len(intentos) + 1,
+        "politica": seleccion.get("politica"),
+        "bolsa_id": seleccion.get("bolsa_id"),
+        "motor": motor_pub,
+        "model": seleccion.get("model"),
+        "motivo_clasificado": motivo_clasificado,
+        "motivo_detalle": motivo_detalle,
+    }
+    if seleccion.get("motivo_override"):
+        entrada["motivo_override"] = seleccion["motivo_override"]
+    intentos.append(entrada)
+    estado_fb["_ultimo_intento_sel"] = seleccion
+    return entrada
+
+
 def enriquecer_resultado_bolsa(
     resultado: dict,
     seleccion: dict,
     bolsas_saltadas: list[str],
     motivos_saltos: list[str],
+    *,
+    intentos_motor: list[dict] | None = None,
 ) -> dict:
-    """Agrega trazabilidad de motor, bolsa, costo OpenRouter y fallback al dict de salida."""
+    """Agrega trazabilidad de politica, motor, bolsa, modelo, motivo, intentos y fallback."""
     motor_pub = "openrouter" if seleccion.get("motor") == "cline" else seleccion.get("motor")
+    if seleccion.get("politica") is not None:
+        resultado["politica"] = seleccion.get("politica")
     resultado["motor"] = motor_pub
     resultado["bolsa_id"] = seleccion.get("bolsa_id")
+    if seleccion.get("model") is not None and not resultado.get("model"):
+        resultado["model"] = seleccion.get("model")
+    motivo_cl = seleccion.get("motivo_clasificado") or (
+        intentos_motor[-1].get("motivo_clasificado")
+        if intentos_motor
+        else MOTIVO_CASCADA_DEFAULT
+    )
+    resultado["motivo_clasificado"] = motivo_cl
+    if seleccion.get("motivo_override"):
+        resultado["motivo_override"] = seleccion["motivo_override"]
+    if intentos_motor:
+        resultado["intentos_motor"] = [dict(i) for i in intentos_motor]
     if motor_pub == "agy":
         resultado["costo_usd"] = 0.0
         resultado["costo_openrouter_usd"] = 0.0
@@ -1445,16 +1781,24 @@ def enriquecer_resultado_bolsa(
     return resultado
 
 
-def iniciar_estado_fallback(bolsa: str | None, modelo: str | None) -> dict:
+def iniciar_estado_fallback(
+    bolsa: str | None,
+    modelo: str | None,
+    *,
+    motivo_override: str | None = None,
+) -> dict:
     """Inicializa el estado mutable del bucle de fallback multi-bolsa para `lanzar_agente_rol`."""
     return {
         "bolsa_actual": bolsa,
         "modelo_actual": modelo,
+        "motivo_override": motivo_override,
         "bolsas_saltadas": [],
         "motivos_saltos": [],
         "bolsas_saltadas_prev": [],
         "motivos_saltos_prev": [],
         "bolsas_intentadas": set(),
+        "intentos_motor": [],
+        "_ultimo_intento_sel": None,
         "ultimo_resultado": None,
         "ultima_seleccion": None,
         "traza_validacion_cascada": [],
@@ -1474,12 +1818,17 @@ def resolver_siguiente_bolsa(
         "bolsa_override": estado_fb["bolsa_actual"],
         "modelo_override": estado_fb["modelo_actual"],
         "politica_override": politica,
+        "motivo_override": estado_fb.get("motivo_override"),
         "persistir_breaker": not dry_run,
     }
     if estado_fb["bolsas_saltadas"]:
         kwargs_resolver["bolsas_excluidas"] = estado_fb["bolsas_saltadas"]
+    if estado_fb.get("motivos_saltos"):
+        kwargs_resolver["motivo_fallback_previo"] = estado_fb["motivos_saltos"][-1]
     try:
         seleccion = resolver_motor_rol(agent_id, **kwargs_resolver)
+    except OverrideMotorBloqueadoError:
+        raise
     except BolsaNoDisponibleError:
         if estado_fb["ultimo_resultado"] is not None and estado_fb["ultima_seleccion"] is not None:
             final = enriquecer_resultado_bolsa(
@@ -1487,6 +1836,7 @@ def resolver_siguiente_bolsa(
                 estado_fb["ultima_seleccion"],
                 estado_fb["bolsas_saltadas_prev"],
                 estado_fb["motivos_saltos_prev"],
+                intentos_motor=estado_fb.get("intentos_motor"),
             )
             return None, _adjuntar_validacion_cascada(final, estado_fb)
         raise
@@ -1500,14 +1850,18 @@ def resolver_siguiente_bolsa(
             estado_fb["ultima_seleccion"],
             estado_fb["bolsas_saltadas_prev"],
             estado_fb["motivos_saltos_prev"],
+            intentos_motor=estado_fb.get("intentos_motor"),
         )
         return None, _adjuntar_validacion_cascada(final, estado_fb)
     estado_fb["bolsas_intentadas"].add(seleccion["bolsa_id"])
+    if not dry_run:
+        registrar_intento_motor(estado_fb, seleccion)
     return seleccion, None
 
 
 def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict) -> dict | None:
     """Evalua fallback tras ejecutar; devuelve None para reintentar o el resultado enriquecido final."""
+    registrar_intento_motor(estado_fb, seleccion)
     saltadas_prev = list(estado_fb["bolsas_saltadas"])
     motivos_prev = list(estado_fb["motivos_saltos"])
     estado_fb["bolsas_saltadas_prev"] = saltadas_prev
@@ -1555,7 +1909,11 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
         estado_fb["bolsas_saltadas"] = saltadas_prev
         estado_fb["motivos_saltos"] = motivos_prev
     final = enriquecer_resultado_bolsa(
-        resultado, seleccion, estado_fb["bolsas_saltadas"], estado_fb["motivos_saltos"]
+        resultado,
+        seleccion,
+        estado_fb["bolsas_saltadas"],
+        estado_fb["motivos_saltos"],
+        intentos_motor=estado_fb.get("intentos_motor"),
     )
     return _adjuntar_validacion_cascada(final, estado_fb)
 
@@ -1584,6 +1942,7 @@ def cerrar_y_armar_resultado_sync(
     escribir_meta_fn,
     cerrar_fn,
     limite_min: float | None = None,
+    traza_motor: dict | None = None,
 ) -> dict:
     """Cierra una corrida sincrona (frenos, meta, cierre) y arma el dict de resultado."""
     stdout = leer_fn(out_path)
@@ -1592,7 +1951,12 @@ def cerrar_y_armar_resultado_sync(
     detenido = presupuesto.ruta_marcador(out_path).exists()
     detenido_iter = presupuesto.ruta_marcador_iteraciones(out_path).exists()
     detenido_tiempo = presupuesto.ruta_marcador_tiempo(out_path).exists()
-    extra = {"agent_id": agent_id, "totalCost": costo, "tope_usd": tope_efectivo}
+    extra = {
+        "agent_id": agent_id,
+        "totalCost": costo,
+        "tope_usd": tope_efectivo,
+        **extraer_traza_motor(traza_motor),
+    }
     if flujo:
         extra["flujo"] = flujo
     cierre = None
@@ -1628,6 +1992,7 @@ def cerrar_y_armar_resultado_sync(
                 max_iteraciones=limite_iter, motor=motor, bolsa_id=bolsa_id,
                 fallback_desde=fallback_desde, max_minutos=limite_min,
             )
+            anotar_traza_motor_meta(out_path, traza_motor)
             cierre = cerrar_fn(out_path, returncode=rc, gracia=0.0)
 
     estado_cierre = cierre.get("estado") if cierre is not None else None
@@ -1893,6 +2258,12 @@ def main(
     parser.add_argument("--forzar", action="store_true", help="Omite validacion de modelos_permitidos.")
     parser.add_argument("--cambiar-orden", metavar="LISTA", help="Orden de cascada separado por comas.")
     parser.add_argument("--politica", choices=POLITICAS_VALIDAS, help="Politica activa.")
+    parser.add_argument(
+        "--motivo-override",
+        default=None,
+        metavar="MOTIVO",
+        help="Motivo aprobado (>= 5 chars) para simular overrides que arrancan en Cline/OpenRouter.",
+    )
     parser.add_argument("--habilitar", metavar="BOLSA", help="Habilita una bolsa.")
     parser.add_argument("--deshabilitar", metavar="BOLSA", help="Deshabilita una bolsa.")
     parser.add_argument("--reset-breaker", nargs="?", const="__ALL__", default=None, metavar="BOLSA", help="Resetea circuit breaker.")
@@ -1909,6 +2280,7 @@ def main(
                 args.simular,
                 bolsa_override=args.bolsa,
                 politica_override=args.politica,
+                motivo_override=args.motivo_override,
                 cuotas=cuotas_inyectadas,
                 ruta_config_path=ruta_config_path,
                 ruta_breaker_path=ruta_breaker_path,
