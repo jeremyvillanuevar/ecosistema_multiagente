@@ -249,6 +249,39 @@ def tomar_siguiente(ahora=None) -> dict | None:
         return _fila(conexion, fila["id"])
 
 
+def actualizar_en_curso(
+    orden_id,
+    *,
+    pid=None,
+    salida=None,
+    detalle=None,
+    costo_usd=None,
+    ahora=None,
+) -> dict | None:
+    """Actualiza pid/salida/detalle/costo de una orden EN_PROCESO sin cerrarla."""
+    momento = iso_lima(ahora)
+    with closing(conectar()) as conexion:
+        conexion.execute(
+            "UPDATE ordenes SET estado = ?, "
+            "pid = COALESCE(?, pid), salida = COALESCE(?, salida), "
+            "detalle = COALESCE(?, detalle), "
+            "costo_usd = COALESCE(?, costo_usd), "
+            "actualizada = ? "
+            "WHERE id = ?",
+            (
+                EN_PROCESO,
+                None if pid is None else int(pid),
+                None if salida is None else str(salida),
+                None if detalle is None else redactar_linea(str(detalle))[:200],
+                None if costo_usd is None else float(costo_usd),
+                momento,
+                int(orden_id),
+            ),
+        )
+        conexion.commit()
+        return _fila(conexion, orden_id)
+
+
 def cerrar(
     orden_id,
     estado,

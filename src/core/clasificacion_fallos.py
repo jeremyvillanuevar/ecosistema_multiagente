@@ -326,6 +326,178 @@ def _motivo_salida_no_sustantiva(texto: str | None) -> str | None:
     return None
 
 
+def _es_objeto_salida_agy(obj: object) -> bool:
+    """True si `obj` tiene la forma de una salida JSON de `agy --output-format json`."""
+    if not isinstance(obj, dict):
+        return False
+    return (
+        "status" in obj
+        or "response" in obj
+        or "usage" in obj
+        or "denied_actions" in obj
+        or "stats" in obj
+        or ("error" in obj and "type" not in obj)
+    )
+
+
+def _numero_metrica(valor: object) -> int | float | None:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    return valor
+
+
+def parsear_agy_done(ruta_salida: Path | str) -> dict | None:
+    """Devuelve el dict JSON de `agy` SOLO si es una salida completa y valida (sin error).
+
+    Devuelve None para archivo ausente/vacio, JSON truncado o corrupto, JSON con `error`,
+    `status` distinto de vacio/`SUCCESS`, o `response` vacio/no-string.
+    """
+    try:
+        texto = Path(ruta_salida).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not texto:
+        return None
+    try:
+        obj = json.loads(texto)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    if obj.get("type") in ("agent_event", "run_result", "say"):
+        return None
+    if obj.get("error"):
+        return None
+    status = str(obj.get("status") or "").strip().upper()
+    if status not in ("", "SUCCESS"):
+        return None
+    if "response" in obj:
+        resp = obj.get("response")
+        if not isinstance(resp, str) or not resp.strip():
+            return None
+        return obj
+    stats = obj.get("stats")
+    if isinstance(stats, dict) and bool(stats):
+        return obj
+    return None
+
+
+def extraer_metricas_agy(obj: dict | None) -> dict:
+    """Extrae metricas canonicas de una salida JSON de `agy` (`usage` y/o `stats`, costo 0.0)."""
+    datos = obj if isinstance(obj, dict) else {}
+    stats = datos.get("stats") if isinstance(datos.get("stats"), dict) else {}
+    uso = datos.get("usage") if isinstance(datos.get("usage"), dict) else {}
+    if not uso and isinstance(stats.get("usage"), dict):
+        uso = stats["usage"]
+    tokens = stats.get("tokens") if isinstance(stats.get("tokens"), dict) else {}
+
+    def _primero(*valores: object) -> int | float | None:
+        for v in valores:
+            num = _numero_metrica(v)
+            if num is not None:
+                return num
+        return None
+
+    inp = _primero(
+        uso.get("input_tokens"),
+        uso.get("inputTokens"),
+        tokens.get("input_tokens"),
+        tokens.get("input"),
+        tokens.get("prompt"),
+        stats.get("input_tokens"),
+        stats.get("inputTokens"),
+    )
+    cache = _primero(
+        uso.get("cache_read_tokens"),
+        uso.get("cacheReadTokens"),
+        uso.get("cached"),
+        tokens.get("cache_read_tokens"),
+        tokens.get("cached"),
+        stats.get("cache_read_tokens"),
+        stats.get("cacheReadTokens"),
+        stats.get("cached"),
+    )
+    out = _primero(
+        uso.get("output_tokens"),
+        uso.get("outputTokens"),
+        tokens.get("output_tokens"),
+        tokens.get("output"),
+        tokens.get("candidates"),
+        stats.get("output_tokens"),
+        stats.get("outputTokens"),
+    )
+    iters = _primero(
+        datos.get("num_turns"),
+        datos.get("iterations"),
+        stats.get("num_turns"),
+        stats.get("turns"),
+        stats.get("iterations"),
+    )
+    dur_ms = _primero(
+        datos.get("durationMs"),
+        datos.get("duration_ms"),
+        stats.get("durationMs"),
+        stats.get("duration_ms"),
+    )
+    if dur_ms is None:
+        dur_s = _primero(datos.get("duration_seconds"), stats.get("duration_seconds"))
+        if dur_s is not None:
+            dur_ms = round(float(dur_s) * 1000)
+
+    modelos = stats.get("models") if isinstance(stats.get("models"), dict) else None
+    if modelos:
+        inp_m = cache_m = out_m = req_m = lat_m = 0
+        vio_inp = vio_cache = vio_out = vio_req = vio_lat = False
+        for mdatos in modelos.values():
+            if not isinstance(mdatos, dict):
+                continue
+            mtok = mdatos.get("tokens") if isinstance(mdatos.get("tokens"), dict) else {}
+            v_in = _primero(mtok.get("prompt"), mtok.get("input"), mtok.get("input_tokens"))
+            if v_in is not None:
+                inp_m += v_in
+                vio_inp = True
+            v_ca = _primero(mtok.get("cached"), mtok.get("cache_read_tokens"))
+            if v_ca is not None:
+                cache_m += v_ca
+                vio_cache = True
+            v_ou = _primero(mtok.get("candidates"), mtok.get("output"), mtok.get("output_tokens"))
+            if v_ou is not None:
+                out_m += v_ou
+                vio_out = True
+            mapi = mdatos.get("api") if isinstance(mdatos.get("api"), dict) else {}
+            v_rq = _primero(mapi.get("totalRequests"))
+            if v_rq is not None:
+                req_m += v_rq
+                vio_req = True
+            v_lt = _primero(mapi.get("totalLatencyMs"))
+            if v_lt is not None:
+                lat_m += v_lt
+                vio_lat = True
+        if inp is None and vio_inp:
+            inp = inp_m
+        if cache is None and vio_cache:
+            cache = cache_m
+        if out is None and vio_out:
+            out = out_m
+        if iters is None and vio_req:
+            iters = req_m
+        if dur_ms is None and vio_lat:
+            dur_ms = lat_m
+
+    tasa = None
+    if isinstance(inp, (int, float)) and isinstance(cache, (int, float)) and inp > 0:
+        tasa = round(cache / inp, 4)
+    return {
+        "inputTokens": inp,
+        "cacheReadTokens": cache,
+        "outputTokens": out,
+        "totalCost": 0.0,
+        "iterations": iters,
+        "durationMs": dur_ms,
+        "tasaCache": tasa,
+    }
+
+
 def _extraer_objetos_json_embebidos(texto: str) -> list[dict]:
     """Rescata objetos JSON completos embebidos en texto con ruido usando `raw_decode(s)` (1 arg)."""
     objetos: list[dict] = []
@@ -341,9 +513,7 @@ def _extraer_objetos_json_embebidos(texto: str) -> list[dict]:
         except json.JSONDecodeError:
             idx = pos + 1
             continue
-        if isinstance(obj, dict) and (
-            "status" in obj or "response" in obj or "usage" in obj or "denied_actions" in obj
-        ):
+        if _es_objeto_salida_agy(obj):
             objetos.append(obj)
         idx = pos + max(1, fin)
     return objetos
@@ -365,9 +535,7 @@ def parsear_salida_agy(ruta_o_texto: Path | str) -> dict | None:
         return None
     try:
         obj = json.loads(texto)
-        if isinstance(obj, dict) and (
-            "status" in obj or "response" in obj or "usage" in obj or "denied_actions" in obj
-        ):
+        if _es_objeto_salida_agy(obj):
             return obj
     except json.JSONDecodeError:
         pass
@@ -379,9 +547,7 @@ def parsear_salida_agy(ruta_o_texto: Path | str) -> dict | None:
             obj = json.loads(limpia)
         except json.JSONDecodeError:
             continue
-        if isinstance(obj, dict) and (
-            "status" in obj or "response" in obj or "usage" in obj or "denied_actions" in obj
-        ):
+        if _es_objeto_salida_agy(obj):
             return obj
     embebidos = _extraer_objetos_json_embebidos(texto)
     if embebidos:
@@ -502,9 +668,7 @@ def rescatar_salida_local_agy(stdout: str | None) -> dict:
     es_json_limpio = False
     try:
         crudo = json.loads(limpio)
-        if isinstance(crudo, dict) and (
-            "status" in crudo or "response" in crudo or "usage" in crudo or "denied_actions" in crudo
-        ):
+        if _es_objeto_salida_agy(crudo):
             es_json_limpio = True
     except json.JSONDecodeError:
         pass

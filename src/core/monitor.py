@@ -16,28 +16,32 @@ lo usan `runner` (espera del `--detach` y via sincrona) y la fachada `delegacion
 from __future__ import annotations
 
 import subprocess
-import sys
 import time
 from pathlib import Path
 
 from src.core import presupuesto
+from src.core.cascada_detached import propagar_campos_cascada
 from src.core.cierre import _resultado_detenido, _tope_y_pid_de_meta, cerrar_despacho
-from src.core.cortacircuito import entorno_hijo
 from src.core.eventos import (
+    _ruta_hermana,
     _tag_desde_ruta,
     buscar_evento_done,
     buscar_run_result,
     extraer_resumen_parcial,
     formatear_parcial,
 )
+from src.core.frenos_ejecucion import (
+    _lanzar_vigilante,  # noqa: F401 (reexportado para runner y delegacion)
+    _marcador_freno_activo,
+    _supera_iteraciones,
+    _supera_tiempo,
+    _supera_tope,
+)
 from src.core.ledger import ESTADOS_COMPLETADOS
 from src.core.logging_config import get_logger
 from src.core.qa_verificador import redactar_linea
 
 logger = get_logger("Delegacion")
-
-# Raiz del proyecto (monitor.py esta en src/core/)
-_ROOT = Path(__file__).resolve().parents[2]
 
 
 # --- Tope de costo EJECUTABLE por despacho (S2.21, H-5) ---
@@ -56,77 +60,6 @@ _SIGUE_CORRIENDO = object()
 # despacho quedaba `fallido` con costo 0 (`logs/desp_arq2.out.txt`). 1,0 s = doble del retraso medido,
 # y deja el `--detach --espera 18` muy por debajo del corte de ~30 s del shell.
 GRACIA_CIERRE_VENTANA = 1.0
-
-
-def _supera_tope(ruta_salida, tope_usd, pid) -> bool:
-    """True si el costo acumulado ya supera el tope (deja el marcador y detiene el arbol)."""
-    if tope_usd is None:
-        return False
-    if presupuesto.ruta_marcador(ruta_salida).exists():
-        return True
-    costo = presupuesto.costo_acumulado(ruta_salida)
-    if costo <= tope_usd:
-        return False
-    logger.warning(f"Tope de costo superado: US$ {costo:.6f} > US$ {tope_usd:.6f} (pid={pid})")
-    presupuesto.detener_por_tope(
-        ruta_salida, pid, costo, tope_usd, detener=presupuesto.detener_proceso
-    )
-    return True
-
-
-def _supera_iteraciones(ruta_salida, maximo, pid) -> bool:
-    """True si el arbol ya supero `maximo` iteraciones (deja el marcador y detiene el arbol).
-
-    Espejo de `_supera_tope`: `maximo` falsy (None o 0) desactiva el freno y, si el marcador ya
-    existe, devuelve True sin volver a matar (idempotente con el vigilante y el monitor).
-    `detener_proceso` se resuelve EN LA LLAMADA (no en el `def`) para que las pruebas lo puedan
-    monkeypatchear: asi nunca se mata un proceso real.
-    """
-    if not maximo:
-        return False
-    if presupuesto.ruta_marcador_iteraciones(ruta_salida).exists():
-        return True
-    iteraciones = presupuesto.iteraciones_acumuladas(ruta_salida)
-    if iteraciones <= maximo:
-        return False
-    logger.warning(f"Limite de iteraciones superado: {iteraciones} > {maximo} (pid={pid})")
-    presupuesto.detener_por_iteraciones(
-        ruta_salida, pid, iteraciones, maximo, detener=presupuesto.detener_proceso
-    )
-    return True
-
-
-def _supera_tiempo(ruta_salida, max_minutos, pid, inicio=None) -> bool:
-    """True si el despacho ya supero `max_minutos` (deja el marcador de tiempo y detiene el arbol).
-
-    Espejo de `_supera_iteraciones` para el FRENO PRIMARIO (26-dic-2026): `max_minutos` falsy
-    (None o 0) desactiva el freno y, si el marcador ya existe, devuelve True sin volver a matar
-    (idempotente con el vigilante y el monitor).
-
-    Los minutos salen del `ts` del `.meta.json` (`presupuesto.minutos_desde_meta`). `inicio` es un
-    `time.monotonic()` opcional: la via SINCRONA todavia no tiene `.meta.json` (se escribe al
-    cerrar), asi que `_esperar_hijo` aporta su propio reloj y se toma el mayor de los dos. Sin
-    ninguna de las dos fuentes NO se frena (nunca se inventa el inicio).
-    `detener_proceso` se resuelve EN LA LLAMADA (no en el `def`) para que las pruebas lo puedan
-    monkeypatchear: asi nunca se mata un proceso real.
-    """
-    if not max_minutos:
-        return False
-    if presupuesto.ruta_marcador_tiempo(ruta_salida).exists():
-        return True
-    minutos = presupuesto.minutos_desde_meta(ruta_salida)
-    if inicio is not None:
-        propios = (time.monotonic() - inicio) / 60.0
-        minutos = propios if minutos is None else max(minutos, propios)
-    if minutos is None or minutos <= float(max_minutos):
-        return False
-    logger.warning(
-        f"Limite de tiempo superado: {minutos:.1f} min > {float(max_minutos):g} min (pid={pid})"
-    )
-    presupuesto.detener_por_tiempo(
-        ruta_salida, pid, minutos, max_minutos, detener=presupuesto.detener_proceso
-    )
-    return True
 
 
 def _esperar_hijo(
@@ -212,42 +145,6 @@ def _esperar_cierre_en_gracia(proc, gracia=GRACIA_CIERRE_VENTANA, intervalo=0.1)
             continue
 
 
-def _lanzar_vigilante(
-    ruta_salida, pid, tope_usd, profundidad, max_iteraciones=None, env=None, max_minutos=None
-):
-    """Lanza `python -m src.core.presupuesto vigilar` en segundo plano (muere con el hijo).
-
-    `env` permite pasar el entorno de una SESION RAIZ (`sesion_raiz.entorno_raiz()`, sin
-    `ECOSISTEMA_DELEGATION_*`); por defecto se usa el del hijo (profundidad incrementada).
-    `max_minutos` viaja como `--max-minutos` (freno primario; el vigilante lo mide desde el `ts`
-    del `.meta.json`).
-    """
-    cmd = [
-        sys.executable, "-m", "src.core.presupuesto", "vigilar",
-        "--salida", str(ruta_salida),
-        "--pid", str(pid),
-        "--tope", str(tope_usd),
-        "--intervalo", str(presupuesto.intervalo_vigilancia()),
-    ]
-    if max_iteraciones:
-        cmd += ["--max-iteraciones", str(int(max_iteraciones))]
-    if max_minutos:
-        cmd += ["--max-minutos", str(float(max_minutos))]
-
-    try:
-        return subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=entorno_hijo(profundidad) if env is None else env,
-            cwd=str(_ROOT),
-        )
-    except OSError as exc:  # el tope se sigue vigilando desde la espera del despacho
-        logger.warning(f"No se pudo lanzar el vigilante de presupuesto: {exc}")
-        return None
-
-
 # --- Monitoreo acotado de un despacho en segundo plano (anti-bucle del arnes) ---
 # El orquestador NO debe vigilar un despacho --detach repitiendo comandos de shell IDENTICOS
 # (Start-Sleep + tail/Get-Content): el guard anti-bucle del arnes los corta y pide intervencion
@@ -324,7 +221,16 @@ def _max_espera_valida(valor):
     return segundos
 
 
-def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, dormir=None, reloj=None):
+def monitorizar_salida(
+    ruta_salida,
+    max_espera=25,
+    intervalo=2.0,
+    clave=None,
+    dormir=None,
+    reloj=None,
+    continuar_cascada: bool = True,
+    lanzar_fn=None,
+):
     """Espera ACOTADAMENTE a que el hijo termine; sale EN CUANTO aparece su evento `done`.
 
     Sustituye la vigilancia del orquestador por `Start-Sleep` + `tail` repetidos: esos comandos
@@ -359,20 +265,13 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
     intervalo = max(0.05, float(intervalo))
     inicio = reloj()
     tope_usd, max_iteraciones, pid = _tope_y_pid_de_meta(ruta)
+    ruta_cierre = _ruta_hermana(ruta, "cierre")
 
+    opts_cascada = {"continuar_cascada": continuar_cascada, "lanzar_fn": lanzar_fn}
     while True:
-        if (
-            presupuesto.ruta_marcador(ruta).exists()
-            or presupuesto.ruta_marcador_iteraciones(ruta).exists()
-            or presupuesto.ruta_marcador_tiempo(ruta).exists()
-        ):
-            if presupuesto.ruta_marcador(ruta).exists():
-                estado = "detenido_por_tope"
-            elif presupuesto.ruta_marcador_iteraciones(ruta).exists():
-                estado = "detenido_por_iteraciones"
-            else:
-                estado = "detenido_por_tiempo"
-            return _resultado_detenido(ruta, clave, dormir, reloj, estado=estado)
+        estado_freno = _marcador_freno_activo(ruta)
+        if estado_freno is not None:
+            return _resultado_detenido(ruta, clave, dormir, reloj, estado=estado_freno, **opts_cascada)
         evento = buscar_evento_done(ruta)
         if evento is not None:
             resultado = {
@@ -382,16 +281,38 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
                 "clave": clave,
                 "evento": evento,
             }
-            cierre = cerrar_despacho(ruta, dormir=dormir, reloj=reloj)
+            cierre = cerrar_despacho(ruta, dormir=dormir, reloj=reloj, **opts_cascada)
             if cierre is not None:
                 resultado["cierre"] = cierre
                 resultado["estado"] = cierre["estado"]
                 resultado["completado"] = cierre["estado"] in ESTADOS_COMPLETADOS
+                propagar_campos_cascada(resultado, cierre)
             return resultado
         if _supera_tope(ruta, tope_usd, pid):
-            return _resultado_detenido(ruta, clave, dormir, reloj)
+            return _resultado_detenido(ruta, clave, dormir, reloj, **opts_cascada)
         if _supera_iteraciones(ruta, max_iteraciones, pid):
-            return _resultado_detenido(ruta, clave, dormir, reloj, estado="detenido_por_iteraciones")
+            return _resultado_detenido(
+                ruta, clave, dormir, reloj, estado="detenido_por_iteraciones", **opts_cascada
+            )
+        cierre_en_disco = ruta_cierre is not None and ruta_cierre.exists()
+        pid_muerto = (
+            isinstance(pid, int) and not isinstance(pid, bool) and not presupuesto.pid_vivo(pid)
+        )
+        if cierre_en_disco or pid_muerto:
+            evento_tardio = buscar_evento_done(ruta)
+            cierre = cerrar_despacho(ruta, gracia=0.0, dormir=dormir, reloj=reloj, **opts_cascada)
+            if cierre is not None:
+                resultado = {
+                    "completado": cierre["estado"] in ESTADOS_COMPLETADOS,
+                    "estado": cierre["estado"],
+                    "salida": str(ruta),
+                    "clave": clave,
+                    "cierre": cierre,
+                }
+                if evento_tardio is not None:
+                    resultado["evento"] = evento_tardio
+                propagar_campos_cascada(resultado, cierre)
+                return resultado
         transcurrido = reloj() - inicio
         if transcurrido >= max_espera:
             return {
@@ -404,7 +325,16 @@ def monitorizar_salida(ruta_salida, max_espera=25, intervalo=2.0, clave=None, do
         dormir(min(intervalo, max_espera - transcurrido))
 
 
-def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, dormir=None, reloj=None):
+def monitorizar_compacto(
+    ruta_salida,
+    max_espera=25,
+    intervalo=2.0,
+    clave=None,
+    dormir=None,
+    reloj=None,
+    continuar_cascada: bool = True,
+    lanzar_fn=None,
+):
     """Monitor de UNA linea JSON (`--monitor --compacto`): esperas baratas del orquestador.
 
     Encargo 29: el shell del orquestador corta la LLAMADA a los 30 s (medido: dos comandos de
@@ -436,6 +366,8 @@ def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, 
         clave=clave,
         dormir=dormir,
         reloj=reloj,
+        continuar_cascada=continuar_cascada,
+        lanzar_fn=lanzar_fn,
     )
     transcurrido = round(max(0.0, reloj() - inicio), 1)
     cierre = resultado.get("cierre") or {}
@@ -496,4 +428,5 @@ def monitorizar_compacto(ruta_salida, max_espera=25, intervalo=2.0, clave=None, 
         respuesta = _respuesta_final(ruta_salida)
         if respuesta:
             resumen["respuesta"] = respuesta
+    propagar_campos_cascada(resumen, resultado, incluir_nuevo=False)
     return resumen

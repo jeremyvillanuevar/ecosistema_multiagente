@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from src.core.eventos import _ruta_hermana, _tag_desde_ruta
@@ -132,15 +133,50 @@ def ejecutar_monitor_trabajador(
     dormir=None,
     reloj=None,
 ) -> dict:
-    """Espera hasta cierre/corte/vencimiento de `espera_total` y escribe el compacto atomico."""
-    resumen = monitorizar_compacto(
-        ruta_salida,
-        max_espera=max(0.0, float(espera_total)),
-        intervalo=intervalo,
-        clave=clave,
-        dormir=dormir,
-        reloj=reloj,
-    )
+    """Espera hasta cierre/corte/vencimiento de `espera_total` y escribe el compacto atomico.
+
+    Si el despacho detached cierra fallido y la cascada lanza el siguiente intento, sigue
+    esperando el nuevo despacho dentro de la misma ventana `espera_total`.
+    """
+    reloj_fn = time.monotonic if reloj is None else reloj
+    inicio = reloj_fn()
+    espera_lim = max(0.0, float(espera_total))
+    ruta_actual = ruta_salida
+    clave_actual = clave
+    vistos: set[str] = set()
+    while True:
+        vistos.add(str(ruta_actual))
+        restante = max(0.0, espera_lim - max(0.0, reloj_fn() - inicio))
+        resumen = monitorizar_compacto(
+            ruta_actual,
+            max_espera=restante,
+            intervalo=intervalo,
+            clave=clave_actual,
+            dormir=dormir,
+            reloj=reloj,
+        )
+        cascada = resumen.get("cascada_continuada")
+        if (
+            not resumen.get("completado")
+            and isinstance(cascada, dict)
+            and cascada.get("salida")
+            and str(cascada["salida"]) not in vistos
+            and len(vistos) < 6
+        ):
+            ruta_actual = cascada["salida"]
+            clave_actual = cascada.get("clave")
+            escribir_monitor_atomico(
+                ruta_monitor(ruta_salida),
+                {
+                    "estado": "en_curso",
+                    "completado": False,
+                    "clave": clave_actual,
+                    "salida": str(ruta_actual),
+                    "cascada_continuada": cascada,
+                },
+            )
+            continue
+        break
     escribir_monitor_atomico(ruta_monitor(ruta_salida), resumen)
     return resumen
 

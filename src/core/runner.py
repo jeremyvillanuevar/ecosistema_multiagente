@@ -12,7 +12,6 @@ cortacircuito se pueden probar sin lanzar nada. Lo usan la fachada `delegacion` 
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 
@@ -25,6 +24,7 @@ from src.core.cortacircuito import (
     entorno_hijo,
     profundidad_actual,
 )
+from src.core.frenos_ejecucion import resolver_limites_despacho
 from src.core.gate_modelos import registrar_procedencia
 from src.core.ledger import (
     ESTADOS_COMPLETADOS,
@@ -50,6 +50,7 @@ from src.core.proceso_hijo import (
     _escribir_meta,
     _matar_hijo,
     _resultado_concurrencia,
+    opciones_popen_detached,
     rutas_evidencia,
 )
 from src.core.roles_repo import (
@@ -110,20 +111,9 @@ def _despachar_en_segundo_plano(
     out_path, err_path = rutas_evidencia(clave, agent_id, cmd[-1])
     fo = open(out_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
     fe = open(err_path, "wb")  # noqa: SIM115 (el hijo hereda el handle; se cierra al terminar)
-    # `--detach` debe SOBREVIVIR al padre: el shell del orquestador corta a ~30 s y, sin
-    # `DETACHED_PROCESS`, el hijo moria en silencio con el padre (mismo patron que
-    # `monitor_desacoplado._lanzar_vigilante`).
-    opciones_popen = {
-        "stdout": fo,
-        "stderr": fe,
-        "stdin": subprocess.DEVNULL,
-        "env": entorno_hijo(profundidad, rol=agent_id) if env is None else env,
-        "cwd": str(_ROOT),
-    }
-    if os.name == "nt":
-        opciones_popen["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
-        )
+    opciones_popen = opciones_popen_detached(
+        fo, fe, entorno_hijo(profundidad, rol=agent_id) if env is None else env, _ROOT
+    )
     try:
         proc = subprocess.Popen(cmd, **opciones_popen)
     except OSError as exc:
@@ -259,6 +249,8 @@ def lanzar_agente_rol(
     motivo_override=None,
     dormir_fn=None,
     inspeccionar_diff_fn=None,
+    _estado_cascada=None,
+    _clave_override=None,
 ):
     """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md o bolsa `agy`.
 
@@ -285,42 +277,22 @@ def lanzar_agente_rol(
             "Un agente terminal no puede re-delegar."
         )
 
-    # Tope de costo (S2.21, H-5): fail-closed ANTES de lanzar. Sin `--flujo` solo se fija el
-    # tope del despacho; con `--flujo` se comprueba el gasto acumulado del flujo y el tope
-    # efectivo baja al saldo disponible. dry_run no lanza nada: no se comprueba.
-    # `tope_flujo_usd` (encargo 26) sobreescribe `tope_usd_por_flujo` sin tocar la config.
-    # Topes POR ROL (encargo 27): el defecto sale de `por_rol.<rol>` -> `_otros` -> global; las
-    # CLI `--tope-usd`/`--max-iteraciones` siguen mandando cuando se indican.
-    tope_efectivo = presupuesto.tope_por_despacho(agent_id) if tope_usd is None else float(tope_usd)
-    tope_flujo = presupuesto.tope_por_flujo() if tope_flujo_usd is None else float(tope_flujo_usd)
-    # Limite de iteraciones (encargo 26): `None` toma el del rol; `<= 0` desactiva el freno.
-    limite_iter = presupuesto.max_iteraciones(agent_id) if max_iteraciones is None else int(max_iteraciones)
-    if limite_iter <= 0:
-        limite_iter = None
-    # Freno primario por TIEMPO (26-dic-2026): misma regla; `<= 0` lo desactiva.
-    limite_min = presupuesto.max_minutos(agent_id) if max_minutos is None else float(max_minutos)
-    if limite_min <= 0:
-        limite_min = None
-    if not dry_run and flujo:
-        try:
-            saldo = presupuesto.verificar_presupuesto(flujo, tope_flujo, ruta_ledger())
-        except presupuesto.PresupuestoSobrepasadoError as exc:
-            logger.error(f"Despacho bloqueado por presupuesto: {exc}")
-            return _con_nombre_operativo(
-                {
-                    "agent_id": agent_id,
-                    "bloqueado_por_presupuesto": True,
-                    "flujo": flujo,
-                    "tope_usd": tope_flujo,
-                    "tope_flujo_usd": tope_flujo,
-                    "max_iteraciones": limite_iter,
-                    "max_minutos": limite_min,
-                    "motivo": str(exc),
-                    "completado": False,
-                },
-                agent_id,
-            )
-        tope_efectivo = min(tope_efectivo, saldo)
+    # Frenos FinOps (tiempo, costo, iteraciones y saldo del flujo; fail-closed).
+    limites, bloqueo_presupuesto = resolver_limites_despacho(
+        agent_id,
+        dry_run=dry_run,
+        flujo=flujo,
+        tope_usd=tope_usd,
+        tope_flujo_usd=tope_flujo_usd,
+        max_iteraciones=max_iteraciones,
+        max_minutos=max_minutos,
+    )
+    if bloqueo_presupuesto is not None:
+        return _con_nombre_operativo(bloqueo_presupuesto, agent_id)
+    tope_efectivo = limites["tope_efectivo"]
+    tope_flujo = limites["tope_flujo"]
+    limite_iter = limites["limite_iter"]
+    limite_min = limites["limite_min"]
 
     # Idempotencia: no repetir el MISMO despacho ya COMPLETADO dentro de la ventana TTL.
     # El registro se hace DESPUES de una ejecucion exitosa (mas abajo): un despacho
@@ -329,7 +301,7 @@ def lanzar_agente_rol(
     clave = None
     panel = None
     if not dry_run:
-        clave = clave_idempotencia(agent_id, task)
+        clave = _clave_override if _clave_override else clave_idempotencia(agent_id, task)
         panel = ruta_ledger()
         if not forzar:
             recuperar_despacho_muerto(clave, panel)
@@ -347,8 +319,12 @@ def lanzar_agente_rol(
             logger.warning(bloqueo_lock["motivo"])
             return _con_nombre_operativo({**bloqueo_lock, "agent_id": agent_id, "clave": clave}, agent_id)
 
-    estado_fb = bolsas_motores.iniciar_estado_fallback(
-        bolsa, modelo, motivo_override=motivo_override, task=task
+    estado_fb = (
+        _estado_cascada
+        if isinstance(_estado_cascada, dict)
+        else bolsas_motores.iniciar_estado_fallback(
+            bolsa, modelo, motivo_override=motivo_override, task=task
+        )
     )
 
     while True:
@@ -495,5 +471,22 @@ def lanzar_agente_rol(
         )
         if final is None:
             continue
+        bolsas_motores.persistir_contexto_si_detached(
+            final,
+            seleccion,
+            estado_fb,
+            task=estado_fb.get("task_original") or task,
+            timeout=timeout,
+            json_output=json_output,
+            yolo=yolo,
+            espera=espera,
+            tope_usd=tope_usd,
+            flujo=flujo,
+            max_iteraciones=max_iteraciones,
+            max_minutos=max_minutos,
+            tope_flujo_usd=tope_flujo_usd,
+            proposito=proposito,
+            panel=panel,
+        )
         bolsas_motores.persistir_cierre_escalamiento_ledger(final, clave, panel)
         return _con_nombre_operativo(final, agent_id)

@@ -20,6 +20,7 @@ import json
 import re
 from pathlib import Path
 
+from src.core.clasificacion_fallos import extraer_metricas_agy, parsear_agy_done
 from src.core.gate_modelos import extraer_modelo_agent_event, extraer_modelo_run_result
 from src.core.qa_verificador import redactar_linea
 
@@ -72,22 +73,22 @@ def buscar_evento_done(ruta_salida):
             run_result = obj
     crudo = done if done is not None else run_result
     if crudo is None:
-        try:
-            texto = Path(ruta_salida).read_text(encoding="utf-8", errors="replace").strip()
-            obj = json.loads(texto) if texto else None
-        except (OSError, json.JSONDecodeError):
-            obj = None
-        if isinstance(obj, dict) and "status" in obj and ("response" in obj or "error" in obj or "usage" in obj):
-            ok = str(obj.get("status") or "").strip().upper() == "SUCCESS" and not obj.get("error")
-            return {
-                "tipo": "agy_result",
-                "reason": "completed" if ok else "error",
-                "texto": obj.get("response") or obj.get("error") or "",
-                "iteraciones": obj.get("num_turns"),
-                "uso": obj.get("usage"),
-                "crudo": obj,
-            }
-        return None
+        obj = parsear_agy_done(ruta_salida)
+        if obj is None:
+            return None
+        metricas = extraer_metricas_agy(obj)
+        resp = obj.get("response")
+        return {
+            "type": "done",
+            "tipo": "done",
+            "motor": "agy",
+            "reason": "completed",
+            "texto": resp.strip() if isinstance(resp, str) else "",
+            "iteraciones": metricas.get("iterations"),
+            "uso": obj.get("usage") if isinstance(obj.get("usage"), dict) else obj.get("stats"),
+            "metricas": metricas,
+            "crudo": obj,
+        }
     return {
         "tipo": "done" if done is not None else "run_result",
         "reason": crudo.get("reason") or crudo.get("finishReason"),
@@ -175,13 +176,18 @@ def buscar_bloqueo_barrera(ruta_salida) -> dict | None:
 
 
 def extraer_metricas(run_result) -> dict:
-    """Metricas de uso/costo del `run_result` para el ledger (alimenta el tope de costo y la cache).
+    """Metricas de uso/costo del `run_result` (o salida JSON de `agy`) para el ledger.
 
     Claves: inputTokens, cacheReadTokens, outputTokens, totalCost, iterations, durationMs,
     tasaCache (= cacheReadTokens / inputTokens, 4 decimales; None si no se puede calcular).
     Lo que no venga en el run_result queda en None (no se inventa).
     """
     rr = run_result if isinstance(run_result, dict) else {}
+    if rr.get("motor") == "agy" or (
+        rr.get("type") != "run_result" and ("stats" in rr or "response" in rr)
+    ):
+        fuente = rr["crudo"] if isinstance(rr.get("crudo"), dict) else rr
+        return extraer_metricas_agy(fuente)
     uso = rr.get("usage") if isinstance(rr.get("usage"), dict) else {}
     entrada = uso.get("inputTokens")
     cache = uso.get("cacheReadTokens")

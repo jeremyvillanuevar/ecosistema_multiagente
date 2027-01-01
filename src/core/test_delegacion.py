@@ -1638,6 +1638,7 @@ def test_monitor_compacto_imprime_una_sola_linea_con_lo_justo(monkeypatch, tmp_p
 
 def test_monitor_compacto_reporta_el_avance_del_hijo_sin_cerrar(monkeypatch, tmp_path, capsys):
     _panel, salida, clave = _lanzar_detach_vencido(monkeypatch, tmp_path)
+    monkeypatch.setattr(presupuesto, "pid_vivo", lambda pid: int(pid) == 4242)
     salida.write_text(
         _usage_de("agent_x", 0.02) + "\n"
         + json.dumps({"type": "agent_event", "event": {"type": "iteration_start"}}) + "\n",
@@ -1760,7 +1761,10 @@ _MODULOS_DEL_DESPACHO = (
     "eventos",
     "cortacircuito",
     "cierre",
+    "cierre_cortes",
+    "cascada_detached",
     "monitor",
+    "frenos_ejecucion",
     "runner",
     "monitor_desacoplado",
     "frenos_cli",

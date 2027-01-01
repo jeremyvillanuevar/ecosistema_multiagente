@@ -11,6 +11,7 @@ No lee `.env`, no escribe en `logs/` por su cuenta (recibe la ruta de salida) y 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 
@@ -20,6 +21,22 @@ from src.core.ledger import clave_idempotencia, ruta_logs_delegacion
 from src.core.logging_config import get_logger
 
 logger = get_logger("Delegacion")
+
+
+def opciones_popen_detached(fo, fe, env, cwd) -> dict:
+    """Opciones de `subprocess.Popen` para hijos `--detach` que sobreviven al corte del shell."""
+    opciones = {
+        "stdout": fo,
+        "stderr": fe,
+        "stdin": subprocess.DEVNULL,
+        "env": env,
+        "cwd": str(cwd),
+    }
+    if os.name == "nt":
+        opciones["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+    return opciones
 
 
 def _matar_hijo(proc, espera: float = 10.0) -> None:
@@ -70,7 +87,7 @@ def rutas_evidencia(clave, agent_id, cmd_tail):
     tag = (clave or clave_idempotencia(agent_id, cmd_tail))[:12]
     out_path = base / f"deleg_{tag}.out.json"
     err_path = base / f"deleg_{tag}.err.txt"
-    for hermano in ("cierre", "tope", "iteraciones", "tiempo"):
+    for hermano in ("cierre", "tope", "iteraciones", "tiempo", "cascada"):
         ruta = _ruta_hermana(out_path, hermano)
         if ruta is not None:
             ruta.unlink(missing_ok=True)

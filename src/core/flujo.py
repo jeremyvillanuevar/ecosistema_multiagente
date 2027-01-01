@@ -671,11 +671,18 @@ def _esperar_real(
     clave: Any = None,
     max_espera: float = MAX_ESPERA_PASO_S,
     intervalo: float = INTERVALO_MONITOR_S,
+    continuar_cascada: bool = False,
 ) -> Mapping[str, Any]:
     """Espera real: el monitor compacto del ecosistema (una linea JSON, espera acotada)."""
     from src.core.monitor import monitorizar_compacto
 
-    return monitorizar_compacto(salida, max_espera=max_espera, intervalo=intervalo, clave=clave)
+    return monitorizar_compacto(
+        salida,
+        max_espera=max_espera,
+        intervalo=intervalo,
+        clave=clave,
+        continuar_cascada=continuar_cascada,
+    )
 
 
 def _id_de(resultado: Mapping[str, Any]) -> str | None:
@@ -727,6 +734,53 @@ def _texto_completo(salida: Any, monitor: Mapping[str, Any], *, completado: bool
     return str(monitor.get("respuesta") or "")
 
 
+def _continuar_cascada_en_flujo(
+    salida_str: str | None,
+    monitor: Mapping[str, Any],
+    *,
+    despachar: Despachador,
+    modo_planificador: bool,
+) -> dict[str, Any] | None:
+    """Devuelve el nuevo despacho si la cascada detached continuo tras un fallo reintentable."""
+    cascada_mon = monitor.get("cascada_continuada") or monitor.get("nuevo_despacho")
+    if isinstance(cascada_mon, Mapping) and (
+        cascada_mon.get("salida") or cascada_mon.get("completado")
+    ):
+        return dict(cascada_mon)
+    ruta_s = _resolver_ruta_salida(salida_str)
+    if ruta_s is None:
+        return None
+    from src.core.bolsas_motores import (
+        cargar_contexto_cascada,
+        continuar_cascada_detached,
+    )
+
+    if cargar_contexto_cascada(ruta_s) is None:
+        return None
+    lanzar_cont = None if despachar is _despachar_real else despachar
+    cierre_arg = monitor.get("cierre") if isinstance(monitor.get("cierre"), dict) else None
+    previo = os.environ.get(ENV_MODO_PLANIFICADOR)
+    if modo_planificador:
+        os.environ[ENV_MODO_PLANIFICADOR] = "1"
+    try:
+        cont = continuar_cascada_detached(
+            ruta_s,
+            cierre=cierre_arg,
+            lanzar_fn=lanzar_cont,
+        )
+    except Exception:  # noqa: BLE001 - un error al continuar no debe tumbar el flujo
+        return None
+    finally:
+        if modo_planificador:
+            if previo is None:
+                os.environ.pop(ENV_MODO_PLANIFICADOR, None)
+            else:
+                os.environ[ENV_MODO_PLANIFICADOR] = previo
+    if cont.get("continuado") and isinstance(cont.get("nuevo_despacho"), Mapping):
+        return dict(cont["nuevo_despacho"])
+    return None
+
+
 def _despachar_y_esperar(
     rol: str,
     tarea: str,
@@ -738,8 +792,9 @@ def _despachar_y_esperar(
     max_espera: float,
     intervalo: float,
     modo_planificador: bool = False,
+    max_despachos_restantes: int = MAX_DESPACHOS,
 ) -> dict[str, Any]:
-    """Un despacho + su espera acotada, con el resultado normalizado.
+    """Un despacho + su espera acotada (siguiendo continuaciones de cascada dentro del tope).
 
     `modo_planificador=True` publica `ECOSISTEMA_MODO_PLANIFICADOR=1` en el entorno SOLO mientras
     se crea el proceso (el hijo lo hereda en el `Popen`) y lo restaura al volver: el hook de agy
@@ -767,6 +822,7 @@ def _despachar_y_esperar(
             "costo_usd": 0.0,
             "motivo": f"despacho_fallo:{type(exc).__name__}",
             "salida": None,
+            "despachos_usados": 1,
         }
     finally:
         if modo_planificador:
@@ -786,6 +842,7 @@ def _despachar_y_esperar(
             "costo_usd": 0.0,
             "motivo": f"tope del flujo alcanzado: {datos.get('motivo') or 'sin detalle'}",
             "salida": None,
+            "despachos_usados": 1,
         }
     if datos.get("omitido"):
         return {
@@ -796,46 +853,162 @@ def _despachar_y_esperar(
             "costo_usd": 0.0,
             "motivo": "despacho omitido por idempotencia del ledger",
             "salida": None,
+            "despachos_usados": 1,
         }
-    salida = datos.get("salida")
-    try:
-        monitor = esperar(
-            salida, clave=datos.get("clave"), max_espera=max_espera, intervalo=intervalo
+
+    despachos_usados = 1
+    costo_acumulado = 0.0
+    limite_despachos = max(1, int(max_despachos_restantes))
+    salida_actual = datos.get("salida")
+    clave_actual = datos.get("clave")
+    salidas_vistas: set[str] = set()
+
+    while True:
+        if salida_actual is not None:
+            salidas_vistas.add(str(salida_actual))
+        try:
+            if esperar is _esperar_real:
+                monitor = _esperar_real(
+                    salida_actual,
+                    clave=clave_actual,
+                    max_espera=max_espera,
+                    intervalo=intervalo,
+                    continuar_cascada=False,
+                )
+            else:
+                monitor = esperar(
+                    salida_actual,
+                    clave=clave_actual,
+                    max_espera=max_espera,
+                    intervalo=intervalo,
+                )
+        except Exception as exc:  # noqa: BLE001 - la espera es ajena: su fallo no tumba el flujo
+            return {
+                "ok": False,
+                "texto": "",
+                "dispatch_id": dispatch_id,
+                "estado": ESTADO_ERROR,
+                "costo_usd": costo_acumulado + float(datos.get("costo_usd") or 0.0),
+                "motivo": f"espera_fallo:{type(exc).__name__}",
+                "salida": salida_actual if isinstance(salida_actual, str) else None,
+                "despachos_usados": despachos_usados,
+            }
+        monitor = monitor if isinstance(monitor, Mapping) else {}
+        estado = str(monitor.get("estado") or "")
+        rechazada = estado in ("procedencia_rechazada", "detenido_por_barrera")
+        completado = bool(monitor.get("completado")) and not rechazada
+        costo = monitor.get("costo_usd")
+        costo_acumulado += float(costo if costo is not None else (datos.get("costo_usd") or 0.0))
+        salida_efectiva = (
+            salida_actual
+            if isinstance(salida_actual, (str, Path)) and str(salida_actual).strip()
+            else monitor.get("salida")
         )
-    except Exception as exc:  # noqa: BLE001 - la espera es ajena: su fallo no tumba el flujo
-        return {
-            "ok": False,
-            "texto": "",
-            "dispatch_id": dispatch_id,
-            "estado": ESTADO_ERROR,
-            "costo_usd": float(datos.get("costo_usd") or 0.0),
-            "motivo": f"espera_fallo:{type(exc).__name__}",
-            "salida": salida if isinstance(salida, str) else None,
-        }
-    monitor = monitor if isinstance(monitor, Mapping) else {}
-    estado = str(monitor.get("estado") or "")
-    rechazada = estado in ("procedencia_rechazada", "detenido_por_barrera")
-    completado = bool(monitor.get("completado")) and not rechazada
-    costo = monitor.get("costo_usd")
-    salida_efectiva = (
-        salida
-        if isinstance(salida, (str, Path)) and str(salida).strip()
-        else monitor.get("salida")
-    )
-    salida_str = (
-        str(salida_efectiva).strip()
-        if isinstance(salida_efectiva, (str, Path)) and str(salida_efectiva).strip()
-        else None
-    )
-    return {
-        "ok": completado,
-        "texto": _texto_completo(salida_str, monitor, completado=completado),
-        "dispatch_id": dispatch_id,
-        "estado": estado or ("completado" if completado else "sin_cierre_en_espera"),
-        "costo_usd": float(costo if costo is not None else (datos.get("costo_usd") or 0.0)),
-        "motivo": "" if completado else (estado or "sin cierre dentro de la espera"),
-        "salida": salida_str,
-    }
+        salida_str = (
+            str(salida_efectiva).strip()
+            if isinstance(salida_efectiva, (str, Path)) and str(salida_efectiva).strip()
+            else None
+        )
+        if completado:
+            return {
+                "ok": True,
+                "texto": _texto_completo(salida_str, monitor, completado=True),
+                "dispatch_id": dispatch_id,
+                "estado": estado or "completado",
+                "costo_usd": costo_acumulado,
+                "motivo": "",
+                "salida": salida_str,
+                "despachos_usados": despachos_usados,
+            }
+
+        nuevo = None
+        if not rechazada and estado not in ("en_curso", "sin_salida"):
+            cascada_mon = monitor.get("cascada_continuada") or monitor.get("nuevo_despacho")
+            if isinstance(cascada_mon, Mapping) and (
+                cascada_mon.get("salida") or cascada_mon.get("completado")
+            ):
+                if despachos_usados >= limite_despachos:
+                    return {
+                        "ok": False,
+                        "texto": "",
+                        "dispatch_id": _id_de(cascada_mon) or dispatch_id,
+                        "estado": ESTADO_TOPE_DESPACHOS,
+                        "costo_usd": costo_acumulado,
+                        "motivo": f"tope de {MAX_DESPACHOS} despachos por flujo alcanzado al continuar cascada",
+                        "salida": salida_str,
+                        "despachos_usados": despachos_usados,
+                    }
+                nuevo = dict(cascada_mon)
+            elif despachos_usados < limite_despachos:
+                nuevo = _continuar_cascada_en_flujo(
+                    salida_str,
+                    monitor,
+                    despachar=despachar,
+                    modo_planificador=modo_planificador,
+                )
+
+        if nuevo is None:
+            return {
+                "ok": False,
+                "texto": _texto_completo(salida_str, monitor, completado=False),
+                "dispatch_id": dispatch_id,
+                "estado": estado or "sin_cierre_en_espera",
+                "costo_usd": costo_acumulado,
+                "motivo": estado or "sin cierre dentro de la espera",
+                "salida": salida_str,
+                "despachos_usados": despachos_usados,
+            }
+
+        nueva_salida = nuevo.get("salida")
+        if nueva_salida is not None and str(nueva_salida) in salidas_vistas:
+            return {
+                "ok": False,
+                "texto": "",
+                "dispatch_id": dispatch_id,
+                "estado": estado or "fallido",
+                "costo_usd": costo_acumulado,
+                "motivo": estado or "cascada_repetida",
+                "salida": salida_str,
+                "despachos_usados": despachos_usados,
+            }
+
+        despachos_usados += 1
+        datos = nuevo
+        salida_actual = nueva_salida
+        clave_actual = nuevo.get("clave")
+        dispatch_id = _id_de(nuevo) or dispatch_id
+
+        if nuevo.get("completado") and str(nuevo.get("estado") or "") not in (
+            "procedencia_rechazada",
+            "detenido_por_barrera",
+        ):
+            costo_acumulado += float(nuevo.get("costo_usd") or 0.0)
+            salida_fin = str(salida_actual).strip() if salida_actual else None
+            return {
+                "ok": True,
+                "texto": _texto_completo(
+                    salida_fin,
+                    {"respuesta": nuevo.get("respuesta") or nuevo.get("stdout") or ""},
+                    completado=True,
+                ),
+                "dispatch_id": dispatch_id,
+                "estado": str(nuevo.get("estado") or "completado"),
+                "costo_usd": costo_acumulado,
+                "motivo": "",
+                "salida": salida_fin,
+                "despachos_usados": despachos_usados,
+            }
+        if not salida_actual:
+            return {
+                "ok": False,
+                "texto": "",
+                "dispatch_id": dispatch_id,
+                "estado": str(nuevo.get("estado") or "fallido"),
+                "costo_usd": costo_acumulado,
+                "motivo": str(nuevo.get("motivo") or nuevo.get("estado") or "fallido"),
+                "salida": None,
+                "despachos_usados": despachos_usados,
+            }
 
 
 # ------------------------------------------------------------------------ estado de git
@@ -1169,12 +1342,18 @@ def _pedir_plan(
             max_espera=max_espera,
             intervalo=intervalo,
             modo_planificador=True,
+            max_despachos_restantes=max(1, MAX_DESPACHOS - flujo.despachos),
         )
-        flujo.despachos += 1
+        flujo.despachos += int(resultado.get("despachos_usados") or 1)
         flujo.costo_usd += resultado["costo_usd"]
         if not resultado["ok"]:
+            estado_err = (
+                ESTADO_TOPE_DESPACHOS
+                if resultado.get("estado") == ESTADO_TOPE_DESPACHOS
+                else ESTADO_ERROR
+            )
             return _ResultadoPlan(
-                None, f"el planificador no termino: {resultado['motivo']}", ESTADO_ERROR
+                None, f"el planificador no termino: {resultado['motivo']}", estado_err
             )
         plan, motivo = extraer_plan(resultado["texto"])
         if plan is not None:
@@ -1222,8 +1401,9 @@ def _pedir_recuperacion(
         max_espera=max_espera,
         intervalo=intervalo,
         modo_planificador=True,
+        max_despachos_restantes=max(1, MAX_DESPACHOS - flujo.despachos),
     )
-    flujo.despachos += 1
+    flujo.despachos += int(resultado.get("despachos_usados") or 1)
     flujo.costo_usd += resultado["costo_usd"]
     if not resultado["ok"]:
         return None, f"la recuperacion del planificador no termino: {resultado['motivo']}"
@@ -1525,8 +1705,9 @@ def _despachar_paso(
         tope_usd=tope_usd,
         max_espera=max_espera,
         intervalo=intervalo,
+        max_despachos_restantes=max(1, MAX_DESPACHOS - flujo.despachos),
     )
-    flujo.despachos += 1
+    flujo.despachos += int(resultado.get("despachos_usados") or 1)
     flujo.costo_usd += resultado["costo_usd"]
     ejecutado.intentos += 1
     ejecutado.costo_usd += resultado["costo_usd"]

@@ -242,7 +242,8 @@ def verificar_lock_workspace() -> dict | None:
     """Devuelve dict de bloqueo si hay PID vivo; si el PID murio, limpia lock y cierra huerfano."""
     # Import perezoso a proposito: `ledger` importa este modulo a nivel de modulo, asi que un
     # import arriba crearia un ciclo real (y romperia el orden de carga de `runner`).
-    from src.core.eventos import _ruta_hermana
+    from src.core.cierre import cerrar_despacho
+    from src.core.eventos import _ruta_hermana, buscar_evento_done
     from src.core.ledger import _cerrar_muerte_silenciosa
 
     lock = leer_lock_workspace()
@@ -268,12 +269,15 @@ def verificar_lock_workspace() -> dict | None:
             and ruta_meta.exists()
             and (ruta_cierre is None or not ruta_cierre.exists())
         ):
-            _cerrar_muerte_silenciosa(
-                out_path,
-                clave=lock.get("clave"),
-                agent_id=lock.get("agent_id"),
-                pid=pid_activo,
-            )
+            if buscar_evento_done(out_path) is not None:
+                cerrar_despacho(out_path, gracia=0.0, continuar_cascada=False)
+            else:
+                _cerrar_muerte_silenciosa(
+                    out_path,
+                    clave=lock.get("clave"),
+                    agent_id=lock.get("agent_id"),
+                    pid=pid_activo,
+                )
     # Compare-and-delete: se borra SOLO el lock que se acaba de leer (nunca el de otro
     # proceso que lo haya tomado en medio, como hacia el viejo `forzar=True`).
     liberar_lock_identico(lock)

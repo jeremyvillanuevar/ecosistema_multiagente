@@ -481,9 +481,11 @@ def _pid_de_meta(ruta: Path) -> int | None:
 def leer_grupos_deleg(directorio: Path | str, pid_vivo: Callable[[Any], bool]) -> dict[str, int]:
     """Grupos `deleg_<tag>.*` con su `meta.json`: sin cierre y con `pid` ya muerto.
 
-    Un grupo sin `.cierre.json` cuyo `pid` del `.meta.json` ya no esta vivo es una **muerte
-    silenciosa** (ROBUSTEZ-XQC-4): el hijo desaparecio sin evento `done` ni cierre.
+    Un grupo sin `.cierre.json` cuyo `pid` del `.meta.json` ya no esta vivo y sin evento `done`
+    (ni salida JSON valida de `agy`) es una **muerte silenciosa** (ROBUSTEZ-XQC-4).
     """
+    from src.core.eventos import buscar_evento_done
+
     base = Path(directorio)
     metas = sorted(base.glob("deleg_*.meta.json")) if base.is_dir() else []
     sin_cierre = 0
@@ -494,7 +496,11 @@ def leer_grupos_deleg(directorio: Path | str, pid_vivo: Callable[[Any], bool]) -
             continue
         sin_cierre += 1
         pid = _pid_de_meta(ruta_meta)
-        if pid is not None and not pid_vivo(pid):
+        if (
+            pid is not None
+            and not pid_vivo(pid)
+            and buscar_evento_done(base / f"deleg_{tag}.out.json") is None
+        ):
             muerte_silenciosa += 1
     return {
         "con_meta": len(metas),

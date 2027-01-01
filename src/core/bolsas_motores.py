@@ -14,7 +14,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -110,6 +110,7 @@ from src.core.clasificacion_fallos import (  # noqa: F401
     construir_nota_continuacion_timeout,
     es_error_fallback_agy,
     evaluar_diff_porcelain,
+    extraer_metricas_agy,
     extraer_texto_salida,
     inspeccionar_diff_workspace,
     inyectar_comandos_permitidos_prompt,
@@ -1178,30 +1179,8 @@ def entorno_sin_openrouter(env: dict[str, str]) -> dict[str, str]:
 
 
 def metricas_de_agy(obj: dict | None) -> dict:
-    """Traduce `usage`, `num_turns` y `duration_seconds` de `agy` al formato del ledger/cierre."""
-    datos = obj if isinstance(obj, dict) else {}
-    uso = datos.get("usage") if isinstance(datos.get("usage"), dict) else {}
-    inp = uso.get("input_tokens")
-    cache = uso.get("cache_read_tokens")
-    out = uso.get("output_tokens")
-    tasa = None
-    if isinstance(inp, (int, float)) and isinstance(cache, (int, float)) and inp > 0:
-        tasa = round(cache / inp, 4)
-    dur_s = datos.get("duration_seconds")
-    dur_ms = (
-        round(float(dur_s) * 1000)
-        if isinstance(dur_s, (int, float)) and not isinstance(dur_s, bool)
-        else None
-    )
-    return {
-        "inputTokens": inp,
-        "cacheReadTokens": cache,
-        "outputTokens": out,
-        "totalCost": 0.0,
-        "iterations": datos.get("num_turns"),
-        "durationMs": dur_ms,
-        "tasaCache": tasa,
-    }
+    """Traduce `usage`, `stats`, `num_turns` y duracion de `agy` al formato del ledger/cierre."""
+    return extraer_metricas_agy(obj)
 
 
 def registrar_procedencia_bolsa(seleccion: dict, registrar_fn) -> None:
@@ -1255,7 +1234,14 @@ def construir_cierre_agy(
     if returncode is not None:
         exito = (returncode == 0) and (status in ("", "SUCCESS")) and not error_txt
     else:
-        exito = (status == "SUCCESS") and not error_txt
+        tiene_payload_agy = isinstance(obj, dict) and (
+            not info_salida["response_vacia"]
+            or (isinstance(obj.get("stats"), dict) and bool(obj.get("stats")))
+        )
+        exito = (
+            ((status == "SUCCESS") or (status == "" and tiene_payload_agy))
+            and not error_txt
+        )
 
     modelo_bolsa = str(meta.get("model") or "")
     modelo_resp = (obj or {}).get("model")
@@ -2237,8 +2223,24 @@ def resolver_siguiente_bolsa(
     *,
     politica: str | None,
     dry_run: bool,
+    config: dict | None = None,
+    cuotas: dict | None = None,
+    ruta_config_path: Path | str | None = None,
+    ruta_breaker_path: Path | str | None = None,
 ) -> tuple[dict | None, dict | None]:
     """Resuelve el paso `(bolsa_id, model)` siguiente y corta si se agotan o se repite paso."""
+    sel_pre = estado_fb.pop("_seleccion_preseleccionada", None)
+    if isinstance(sel_pre, dict):
+        paso_pre = (
+            str(sel_pre["bolsa_id"]),
+            None if sel_pre.get("model") is None else str(sel_pre["model"]),
+        )
+        estado_fb.setdefault("pasos_intentados", set()).add(paso_pre)
+        estado_fb["bolsas_intentadas"].add(sel_pre["bolsa_id"])
+        if not dry_run:
+            registrar_intento_motor(estado_fb, sel_pre)
+        return sel_pre, None
+
     if estado_fb.pop("reintentar_mismo_paso", False):
         sel_re = estado_fb.pop("seleccion_reintento", None)
         if isinstance(sel_re, dict):
@@ -2261,6 +2263,14 @@ def resolver_siguiente_bolsa(
         "motivo_override": estado_fb.get("motivo_override"),
         "persistir_breaker": not dry_run,
     }
+    if config is not None:
+        kwargs_resolver["config"] = config
+    if cuotas is not None:
+        kwargs_resolver["cuotas"] = cuotas
+    if ruta_config_path is not None:
+        kwargs_resolver["ruta_config_path"] = ruta_config_path
+    if ruta_breaker_path is not None:
+        kwargs_resolver["ruta_breaker_path"] = ruta_breaker_path
     if estado_fb.get("bolsas_excluidas"):
         kwargs_resolver["bolsas_excluidas"] = list(estado_fb["bolsas_excluidas"])
     if estado_fb.get("pasos_excluidos"):
@@ -2321,6 +2331,8 @@ def avanzar_o_cerrar_fallback(
     dormir_fn=None,
     inspeccionar_diff_fn=None,
     cuotas: dict | None = None,
+    config: dict | None = None,
+    ruta_breaker: Path | str | None = None,
 ) -> dict | None:
     """Evalua clasificacion de fallos y politica de reintentos/escalamiento tras ejecutar.
 
@@ -2583,6 +2595,9 @@ def avanzar_o_cerrar_fallback(
         bolsas_saltadas=saltadas_prev,
         motivos_saltos=motivos_prev,
         politica=seleccion["politica"],
+        ruta_breaker=ruta_breaker,
+        cuotas=cuotas,
+        config=config,
         pasos_excluidos=pasos_excluidos,
         bolsas_excluidas=bolsas_excluidas,
         grupos_cuota_excluidos=grupos_excluidos,
@@ -2610,12 +2625,25 @@ def avanzar_o_cerrar_fallback(
             estado_fb["motivos_saltos"] = motivos
         elif corte is not None:
             estado_fb["corte_cascada"] = corte
+    elif (
+        validacion is None
+        and not debe_saltar
+        and categoria in (CATEGORIA_SALIDA_VACIA, CATEGORIA_PARSE_ERROR)
+        and seleccion.get("politica") == POLITICA_CASCADA
+    ):
+        debe_saltar = True
+        saltadas = [*saltadas_prev, bolsa_id]
+        motivos = [*motivos_prev, motivo_cl]
+        estado_fb["bolsas_saltadas"] = saltadas
+        estado_fb["motivos_saltos"] = motivos
 
     stderr_str = str(resultado.get("stderr") or "")
     motivo_ultimo = motivos[-1] if motivos else ""
     motivo_val = str(validacion.get("motivo") or "") if isinstance(validacion, dict) else ""
-    es_cuota = _es_motivo_cuota_agotada(f"{stderr_str}\n{motivo_ultimo}\n{motivo_val}")
-    grupo_actual = _grupo_cuota_de_bolsa(bolsa_id, seleccion=seleccion)
+    es_cuota = categoria == CATEGORIA_CUOTA_AGOTADA or _es_motivo_cuota_agotada(
+        f"{stderr_str}\n{motivo_ultimo}\n{motivo_val}"
+    )
+    grupo_actual = _grupo_cuota_de_bolsa(bolsa_id, seleccion=seleccion, config=config)
 
     if es_cuota and corte_seg is None and not (validacion is not None and validacion["ok"]):
         if bolsa_id not in bolsas_excluidas:
@@ -2623,10 +2651,11 @@ def avanzar_o_cerrar_fallback(
         if grupo_actual:
             grupos_excluidos.add(grupo_actual)
         if seleccion.get("motor") == "agy":
-            bloqueada_ya, _ = esta_bloqueada(bolsa_id)
+            breaker_actual = cargar_estado_breaker(ruta_breaker)
+            bloqueada_ya, _ = esta_bloqueada(bolsa_id, breaker_actual)
             if not bloqueada_ya:
                 try:
-                    cfg_brk = cargar_config()
+                    cfg_brk = config if config is not None else cargar_config()
                     cooldown_brk = int(cfg_brk.get("cooldown_sin_reset_min", COOLDOWN_DEFAULT_MIN))
                 except ConfigBolsasError:
                     cooldown_brk = COOLDOWN_DEFAULT_MIN
@@ -2634,13 +2663,14 @@ def avanzar_o_cerrar_fallback(
                     bolsa_id,
                     motivo_ultimo or motivo_val or "fallback_agy:cuota",
                     cooldown_min=cooldown_brk,
+                    ruta=ruta_breaker,
                 )
 
     if debe_saltar:
         if paso_actual not in pasos_excluidos:
             pasos_excluidos.append(paso_actual)
 
-        pasos_restantes = _pasos_restantes_de_seleccion(seleccion)
+        pasos_restantes = _pasos_restantes_de_seleccion(seleccion, config=config)
         pasos_sig = [
             (cand_bolsa, cand_model)
             for cand_bolsa, cand_model, cand_grupo in pasos_restantes
@@ -2824,6 +2854,703 @@ def anotar_escalamiento_sin_bolsa(
         ],
     }
     anotar_despacho(clave, Path(panel), estado="fallido", extra=extra)
+
+
+_MAX_TASK_CASCADA = 16000
+_CLAVES_SELECCION_CASCADA = (
+    "agent_id",
+    "tier",
+    "bolsa_id",
+    "grupo_cuota",
+    "motor",
+    "provider",
+    "model",
+    "prioridad",
+    "politica",
+    "validar_cada_paso",
+    "modo_permisos",
+    "motivo_seleccion",
+    "motivo_clasificado",
+    "motivo_detalle",
+    "motivo_override",
+    "candidatas_restantes",
+    "pasos_restantes",
+    "cuota_bolsa",
+    "cuota_no_verificada",
+)
+_MOTIVOS_CIERRE_RC0 = frozenset(
+    {
+        "muerte_silenciosa_sin_done",
+        "respuesta_vacia_agy",
+        "parse_error",
+        "comando_denegado_capacidad",
+        "acciones_denegadas_headless",
+    }
+)
+
+
+def _ruta_error_de_salida(ruta_salida: Path | str, ruta_error: Path | str | None = None) -> Path | None:
+    if ruta_error:
+        return Path(ruta_error)
+    from src.core.eventos import _tag_desde_ruta
+
+    tag = _tag_desde_ruta(ruta_salida)
+    if tag is None:
+        return None
+    return Path(ruta_salida).with_name(f"deleg_{tag}.err.txt")
+
+
+def _serializar_seleccion_cascada(seleccion: dict) -> dict:
+    from src.core.redaccion import redactar_texto
+
+    datos: dict = {}
+    for clave in _CLAVES_SELECCION_CASCADA:
+        val = seleccion.get(clave)
+        if val is None:
+            continue
+        if clave in ("motivo_seleccion", "motivo_detalle", "motivo_override") and isinstance(val, str):
+            datos[clave] = redactar_texto(val, max_len=500)
+        elif clave == "pasos_restantes" and isinstance(val, list):
+            datos[clave] = [dict(p) if isinstance(p, dict) else p for p in val]
+        elif clave == "candidatas_restantes" and isinstance(val, list):
+            datos[clave] = list(val)
+        elif clave == "cuota_bolsa" and isinstance(val, dict):
+            datos[clave] = dict(val)
+        else:
+            datos[clave] = val
+    return datos
+
+
+def _serializar_estado_fb(estado_fb: dict, seleccion: dict) -> dict:
+    from src.core.redaccion import redactar_texto
+
+    if isinstance(seleccion, dict) and seleccion.get("bolsa_id"):
+        registrar_intento_motor(estado_fb, seleccion)
+    bolsa_id = str(seleccion.get("bolsa_id") or "")
+    model_sel = None if seleccion.get("model") is None else str(seleccion.get("model"))
+    pasos_int = set(estado_fb.get("pasos_intentados") or ())
+    if bolsa_id:
+        pasos_int.add((bolsa_id, model_sel))
+    bolsas_int = set(estado_fb.get("bolsas_intentadas") or ())
+    if bolsa_id:
+        bolsas_int.add(bolsa_id)
+    pasos_excl = [
+        [str(p[0]), None if p[1] is None else str(p[1])]
+        for p in _normalizar_pasos_excluidos(estado_fb.get("pasos_excluidos"))
+    ]
+    intentos_limpios: list[dict] = []
+    for item in estado_fb.get("intentos_motor") or ():
+        if not isinstance(item, dict):
+            continue
+        copia = dict(item)
+        for campo in ("motivo_detalle", "motivo_override"):
+            if isinstance(copia.get(campo), str):
+                copia[campo] = redactar_texto(copia[campo], max_len=500)
+        intentos_limpios.append(copia)
+    return {
+        "bolsa_actual": estado_fb.get("bolsa_actual"),
+        "modelo_actual": estado_fb.get("modelo_actual"),
+        "_en_fallback": bool(estado_fb.get("_en_fallback")),
+        "motivo_override": (
+            redactar_texto(estado_fb["motivo_override"], max_len=MAX_LEN_MOTIVO_OVERRIDE)
+            if estado_fb.get("motivo_override")
+            else None
+        ),
+        "bolsas_saltadas": [str(b) for b in (estado_fb.get("bolsas_saltadas") or ())],
+        "motivos_saltos": [
+            redactar_texto(str(m), max_len=300) for m in (estado_fb.get("motivos_saltos") or ())
+        ],
+        "bolsas_saltadas_prev": [str(b) for b in (estado_fb.get("bolsas_saltadas_prev") or ())],
+        "motivos_saltos_prev": [
+            redactar_texto(str(m), max_len=300)
+            for m in (estado_fb.get("motivos_saltos_prev") or ())
+        ],
+        "bolsas_excluidas": [str(b) for b in (estado_fb.get("bolsas_excluidas") or ())],
+        "grupos_cuota_excluidos": sorted(
+            str(g) for g in (estado_fb.get("grupos_cuota_excluidos") or ()) if g
+        ),
+        "pasos_excluidos": sorted(pasos_excl, key=lambda x: (x[0], x[1] or "")),
+        "bolsas_intentadas": sorted(str(b) for b in bolsas_int if b),
+        "pasos_intentados": sorted(
+            [[str(p[0]), None if p[1] is None else str(p[1])] for p in pasos_int],
+            key=lambda x: (x[0], x[1] or ""),
+        ),
+        "intentos_motor": intentos_limpios,
+        "traza_validacion_cascada": [
+            dict(v) for v in (estado_fb.get("traza_validacion_cascada") or ()) if isinstance(v, dict)
+        ],
+        "corte_cascada": estado_fb.get("corte_cascada"),
+        "reintentos_transitorios": int(estado_fb.get("reintentos_transitorios", 0) or 0),
+        "reintentos_timeout": int(estado_fb.get("reintentos_timeout", 0) or 0),
+        "reintentos_capacidad_gemini": int(estado_fb.get("reintentos_capacidad_gemini", 0) or 0),
+        "motivo_clasificado_siguiente": estado_fb.get("motivo_clasificado_siguiente"),
+    }
+
+
+def _restaurar_estado_fb(ctx: dict, seleccion: dict) -> dict:
+    raw = ctx.get("estado_fb") if isinstance(ctx.get("estado_fb"), dict) else {}
+    estado = iniciar_estado_fallback(
+        raw.get("bolsa_actual"),
+        raw.get("modelo_actual"),
+        motivo_override=raw.get("motivo_override") or ctx.get("motivo_override"),
+        task=ctx.get("task") or "",
+    )
+    estado["_en_fallback"] = bool(raw.get("_en_fallback"))
+    estado["task_override"] = ctx.get("task_override")
+    estado["bolsas_saltadas"] = list(raw.get("bolsas_saltadas") or ())
+    estado["motivos_saltos"] = list(raw.get("motivos_saltos") or ())
+    estado["bolsas_saltadas_prev"] = list(raw.get("bolsas_saltadas_prev") or ())
+    estado["motivos_saltos_prev"] = list(raw.get("motivos_saltos_prev") or ())
+    estado["bolsas_excluidas"] = list(raw.get("bolsas_excluidas") or ())
+    estado["grupos_cuota_excluidos"] = {
+        str(g) for g in (raw.get("grupos_cuota_excluidos") or ()) if g
+    }
+    estado["pasos_excluidos"] = sorted(_normalizar_pasos_excluidos(raw.get("pasos_excluidos")), key=lambda x: (x[0], x[1] or ""))
+    estado["bolsas_intentadas"] = {str(b) for b in (raw.get("bolsas_intentadas") or ()) if b}
+    estado["pasos_intentados"] = _normalizar_pasos_excluidos(raw.get("pasos_intentados"))
+    estado["intentos_motor"] = [
+        dict(i) for i in (raw.get("intentos_motor") or ()) if isinstance(i, dict)
+    ]
+    if estado["intentos_motor"]:
+        estado["_ultimo_intento_sel"] = seleccion
+    estado["traza_validacion_cascada"] = [
+        dict(v) for v in (raw.get("traza_validacion_cascada") or ()) if isinstance(v, dict)
+    ]
+    estado["corte_cascada"] = raw.get("corte_cascada")
+    estado["reintentos_transitorios"] = int(raw.get("reintentos_transitorios", 0) or 0)
+    estado["reintentos_timeout"] = int(raw.get("reintentos_timeout", 0) or 0)
+    estado["reintentos_capacidad_gemini"] = int(raw.get("reintentos_capacidad_gemini", 0) or 0)
+    estado["motivo_clasificado_siguiente"] = raw.get("motivo_clasificado_siguiente")
+    return estado
+
+
+def guardar_contexto_cascada(
+    ruta_salida: Path | str,
+    seleccion: dict,
+    estado_fb: dict,
+    *,
+    task: str,
+    timeout: int = 0,
+    json_output: bool = True,
+    yolo: bool = True,
+    espera: float = 0,
+    tope_usd: float | None = None,
+    flujo: str | None = None,
+    max_iteraciones: int | None = None,
+    max_minutos: float | None = None,
+    tope_flujo_usd: float | None = None,
+    proposito: str | None = None,
+    clave: str | None = None,
+    panel: Path | str | None = None,
+    ruta_error: Path | str | None = None,
+) -> Path | None:
+    """Persiste `deleg_<tag>.cascada.json` (redactado, sin secretos) para continuar cascada detached."""
+    from src.core.eventos import _ruta_hermana
+    from src.core.redaccion import redactar_texto
+
+    ruta_cascada = _ruta_hermana(ruta_salida, "cascada")
+    if ruta_cascada is None:
+        return None
+    task_segura = redactar_texto(task or "", max_len=_MAX_TASK_CASCADA)
+    task_ov = estado_fb.get("task_override")
+    task_ov_segura = (
+        redactar_texto(task_ov, max_len=_MAX_TASK_CASCADA)
+        if isinstance(task_ov, str) and task_ov.strip()
+        else None
+    )
+    payload = {
+        "version": 1,
+        "agent_id": seleccion.get("agent_id"),
+        "clave": clave,
+        "panel": str(panel) if panel is not None else None,
+        "politica": seleccion.get("politica"),
+        "tier": seleccion.get("tier"),
+        "task": task_segura,
+        "task_override": task_ov_segura,
+        "timeout": int(timeout or 0),
+        "json_output": bool(json_output),
+        "yolo": bool(yolo),
+        "espera": float(espera or 0),
+        "tope_usd": tope_usd,
+        "flujo": flujo,
+        "max_iteraciones": max_iteraciones,
+        "max_minutos": max_minutos,
+        "tope_flujo_usd": tope_flujo_usd,
+        "proposito": proposito,
+        "motivo_override": (
+            redactar_texto(estado_fb["motivo_override"], max_len=MAX_LEN_MOTIVO_OVERRIDE)
+            if estado_fb.get("motivo_override")
+            else None
+        ),
+        "ruta_salida": str(ruta_salida),
+        "ruta_error": str(ruta_error) if ruta_error is not None else None,
+        "seleccion": _serializar_seleccion_cascada(seleccion),
+        "estado_fb": _serializar_estado_fb(estado_fb, seleccion),
+    }
+    try:
+        ruta_cascada.parent.mkdir(parents=True, exist_ok=True)
+        ruta_cascada.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return ruta_cascada
+    except OSError as exc:
+        logger.warning(f"No se pudo escribir contexto de cascada en {ruta_cascada}: {exc}")
+        return None
+
+
+def persistir_contexto_si_detached(
+    resultado: dict,
+    seleccion: dict,
+    estado_fb: dict,
+    **kwargs,
+) -> Path | None:
+    """Guarda `deleg_<tag>.cascada.json` solo si el despacho quedo corriendo bajo `cascada`."""
+    if not isinstance(resultado, dict):
+        return None
+    if not (
+        resultado.get("detached")
+        and resultado.get("returncode") is None
+        and not resultado.get("completado")
+        and resultado.get("salida")
+    ):
+        return None
+    if seleccion.get("politica") != POLITICA_CASCADA:
+        return None
+    return guardar_contexto_cascada(
+        resultado["salida"],
+        seleccion,
+        estado_fb,
+        clave=resultado.get("clave"),
+        ruta_error=resultado.get("error"),
+        **kwargs,
+    )
+
+
+def cargar_contexto_cascada(ruta_salida: Path | str) -> dict | None:
+    """Lee `deleg_<tag>.cascada.json`; None si falta o esta corrupto."""
+    from src.core.eventos import _ruta_hermana
+
+    ruta_cascada = _ruta_hermana(ruta_salida, "cascada")
+    if ruta_cascada is None or not ruta_cascada.is_file():
+        return None
+    try:
+        datos = json.loads(ruta_cascada.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return datos if isinstance(datos, dict) else None
+
+
+def _cargar_cierre_detached(ruta: Path, cierre: dict | None) -> tuple[dict | None, str | None]:
+    from src.core.eventos import _ruta_hermana, buscar_evento_done
+
+    ruta_cierre = _ruta_hermana(ruta, "cierre")
+    cierre_disco: dict = {}
+    if ruta_cierre is not None and ruta_cierre.is_file():
+        try:
+            crudo = json.loads(ruta_cierre.read_text(encoding="utf-8"))
+            if isinstance(crudo, dict):
+                cierre_disco = crudo
+        except (OSError, json.JSONDecodeError):
+            cierre_disco = {}
+    if isinstance(cierre, dict):
+        return ({**cierre_disco, **cierre} if cierre_disco else dict(cierre)), None
+    if cierre_disco:
+        return cierre_disco, None
+    if buscar_evento_done(ruta) is not None:
+        from src.core.cierre import cerrar_despacho
+
+        return cerrar_despacho(ruta, gracia=0.0, continuar_cascada=False), None
+    ruta_meta = _ruta_hermana(ruta, "meta")
+    if ruta_meta is not None and ruta_meta.is_file():
+        try:
+            meta = json.loads(ruta_meta.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            meta = {}
+        pid = meta.get("pid") if isinstance(meta, dict) else None
+        if isinstance(pid, int) and not isinstance(pid, bool) and presupuesto.pid_vivo(pid):
+            return None, "en_curso"
+        from src.core.cierre import cerrar_despacho
+
+        return cerrar_despacho(ruta, gracia=0.0, continuar_cascada=False), None
+    return None, "sin_cierre"
+
+
+def _construir_resultado_detached(
+    ruta: Path,
+    ctx: dict,
+    seleccion: dict,
+    cierre_eff: dict,
+    agent_id: str,
+) -> dict:
+    try:
+        stdout = ruta.read_text(encoding="utf-8", errors="replace")[-_MAX_LECTURA_VALIDACION:]
+    except OSError:
+        stdout = ""
+    err_path = _ruta_error_de_salida(ruta, ctx.get("ruta_error"))
+    try:
+        stderr = (
+            err_path.read_text(encoding="utf-8", errors="replace")[-_MAX_LECTURA_VALIDACION:]
+            if err_path is not None and err_path.is_file()
+            else ""
+        )
+    except OSError:
+        stderr = ""
+
+    estado_cierre = str(cierre_eff.get("estado") or "fallido")
+    motivo_fallo = str(cierre_eff.get("motivo_fallo") or "")
+    motivo_cierre = str(cierre_eff.get("motivo") or "").strip()
+    error_cierre = str(cierre_eff.get("error") or "").strip()
+
+    if cierre_eff.get("returncode") is not None:
+        rc = cierre_eff["returncode"]
+    elif motivo_fallo in _MOTIVOS_CIERRE_RC0:
+        rc = 0
+    elif (
+        estado_cierre
+        in (
+            "detenido_por_tope",
+            "detenido_por_iteraciones",
+            "detenido_por_tiempo",
+            "detenido_por_timeout",
+            "detenido_por_barrera",
+            "procedencia_rechazada",
+        )
+        or stderr.strip()
+        or error_cierre
+        or (motivo_cierre and motivo_cierre not in _MOTIVOS_CIERRE_RC0)
+    ):
+        rc = 1
+    else:
+        obj_out = parsear_salida_agy(stdout) if stdout.strip() else None
+        if isinstance(obj_out, dict) and (
+            obj_out.get("error") or str(obj_out.get("status") or "").strip().upper() not in ("", "SUCCESS")
+        ):
+            rc = 1
+        else:
+            rc = 0
+
+    resultado_intento: dict = {
+        "agent_id": agent_id,
+        "provider": seleccion.get("provider"),
+        "model": seleccion.get("model"),
+        "bolsa_id": seleccion.get("bolsa_id"),
+        "motor": seleccion.get("motor"),
+        "detached": False,
+        "completado": False,
+        "returncode": rc,
+        "estado": estado_cierre,
+        "salida": str(ruta),
+        "clave": ctx.get("clave") or cierre_eff.get("clave"),
+        "stdout": stdout,
+        "stderr": stderr,
+        "cierre": cierre_eff,
+    }
+    for campo in ("motivo", "motivo_fallo", "barrera", "error"):
+        if cierre_eff.get(campo) is not None:
+            resultado_intento[campo] = cierre_eff[campo]
+    if estado_cierre == "detenido_por_tope":
+        resultado_intento["detenido_por_tope"] = True
+    elif estado_cierre == "detenido_por_iteraciones":
+        resultado_intento["detenido_por_iteraciones"] = True
+    elif estado_cierre == "detenido_por_tiempo":
+        resultado_intento["detenido_por_tiempo"] = True
+    elif estado_cierre == "detenido_por_timeout":
+        resultado_intento["timeout"] = True
+    return resultado_intento
+
+
+def continuar_cascada_detached(
+    ruta_salida: Path | str,
+    *,
+    cierre: dict | None = None,
+    lanzar_fn=None,
+    cuotas: dict | None = None,
+    config: dict | None = None,
+    ruta_config_path: Path | str | None = None,
+    ruta_breaker_path: Path | str | None = None,
+    dormir_fn=None,
+    inspeccionar_diff_fn=None,
+    espera: float | None = None,
+) -> dict:
+    """Continua la cascada tras el cierre fallido de un despacho `detach=True`.
+
+    1. Lee `deleg_<tag>.cascada.json` y el cierre del intento que termino.
+    2. Si el intento fue `completado`, no hace nada (`continuado=False, motivo='completado'`).
+    3. Clasifica el fallo con `clasificar_fallo_ejecucion` / `avanzar_o_cerrar_fallback`:
+       - Bloqueos de seguridad, secretos, procedencia, tope, auth/binario ausente o cuota Gemini
+         agotada en `mid`: detiene y escala sin reintentar.
+       - Fallo reintentable con paso valido siguiente en el tier (sin repetir `bolsa_id + model`):
+         lanza el siguiente paso con `detach=True` heredando `intentos_motor`, `bolsas_saltadas`,
+         `motivos_saltos`, `flujo`, `tope_usd`, `max_iteraciones`, `max_minutos` y `proposito`.
+       - Sin pasos validos restantes: devuelve `continuado=False, motivo='cascada_agotada'`.
+    """
+    from src.core.eventos import _ruta_hermana
+    from src.core.ledger import clave_idempotencia
+
+    ruta = Path(ruta_salida)
+    ctx = cargar_contexto_cascada(ruta)
+    cierre_eff, motivo_sin_cierre = _cargar_cierre_detached(ruta, cierre)
+
+    if isinstance(cierre_eff, dict) and cierre_eff.get("estado") in ESTADOS_COMPLETADOS:
+        intentos_prev = (
+            list((ctx.get("estado_fb") or {}).get("intentos_motor") or [])
+            if isinstance(ctx, dict)
+            else []
+        )
+        return {
+            "continuado": False,
+            "motivo": "completado",
+            "cierre": cierre_eff,
+            "intentos_motor": intentos_prev,
+        }
+    if ctx is None:
+        return {"continuado": False, "motivo": "sin_contexto_cascada", "cierre": cierre_eff}
+    if cierre_eff is None:
+        return {
+            "continuado": False,
+            "motivo": motivo_sin_cierre or "sin_cierre",
+            "cierre": None,
+            "intentos_motor": list((ctx.get("estado_fb") or {}).get("intentos_motor") or []),
+        }
+    if isinstance(ctx.get("continuacion_lanzada"), dict):
+        return {
+            "continuado": False,
+            "motivo": "ya_continuado",
+            "cierre": cierre_eff,
+            "nuevo_despacho": dict(ctx["continuacion_lanzada"]),
+            "intentos_motor": list((ctx.get("estado_fb") or {}).get("intentos_motor") or []),
+        }
+
+    seleccion = dict(ctx.get("seleccion") or {})
+    estado_fb = _restaurar_estado_fb(ctx, seleccion)
+    agent_id = str(ctx.get("agent_id") or seleccion.get("agent_id") or cierre_eff.get("agent_id") or "")
+    politica = str(ctx.get("politica") or seleccion.get("politica") or POLITICA_CASCADA)
+    if politica != POLITICA_CASCADA or not agent_id:
+        return {
+            "continuado": False,
+            "motivo": "politica_sin_cascada",
+            "cierre": cierre_eff,
+            "intentos_motor": [dict(i) for i in (estado_fb.get("intentos_motor") or [])],
+        }
+
+    resultado_intento = _construir_resultado_detached(ruta, ctx, seleccion, cierre_eff, agent_id)
+    panel_path = Path(ctx["panel"]) if ctx.get("panel") else None
+    final = avanzar_o_cerrar_fallback(
+        seleccion,
+        resultado_intento,
+        estado_fb,
+        dormir_fn=dormir_fn,
+        inspeccionar_diff_fn=inspeccionar_diff_fn,
+        cuotas=cuotas,
+        config=config,
+        ruta_breaker=ruta_breaker_path,
+    )
+    if final is not None:
+        if final.get("capacidad_conservada") and final.get("completado"):
+            return {
+                "continuado": False,
+                "motivo": "completado",
+                "cierre": final.get("cierre") or cierre_eff,
+                "resultado": final,
+                "intentos_motor": [
+                    dict(i)
+                    for i in (final.get("intentos_motor") or estado_fb.get("intentos_motor") or [])
+                ],
+            }
+        persistir_cierre_escalamiento_ledger(final, ctx.get("clave"), panel_path)
+        corte = estado_fb.get("corte_cascada")
+        if corte or final.get("escalar"):
+            motivo_det = str(final.get("motivo_clasificado") or corte or "detenido_sin_reintento")
+        else:
+            motivo_det = "cascada_agotada"
+        return {
+            "continuado": False,
+            "motivo": motivo_det,
+            "motivo_clasificado": final.get("motivo_clasificado"),
+            "escalar": bool(final.get("escalar")),
+            "corte_cascada": corte,
+            "cierre": cierre_eff,
+            "resultado": final,
+            "intentos_motor": [
+                dict(i)
+                for i in (final.get("intentos_motor") or estado_fb.get("intentos_motor") or [])
+            ],
+            "bolsas_saltadas": list(estado_fb.get("bolsas_saltadas") or []),
+            "motivos_saltos": list(estado_fb.get("motivos_saltos") or []),
+        }
+
+    try:
+        nueva_seleccion, cierre_fb = resolver_siguiente_bolsa(
+            agent_id,
+            estado_fb,
+            politica=politica,
+            dry_run=False,
+            config=config,
+            cuotas=cuotas,
+            ruta_config_path=ruta_config_path,
+            ruta_breaker_path=ruta_breaker_path,
+        )
+    except BolsaNoDisponibleError as exc:
+        anotar_escalamiento_sin_bolsa(agent_id, exc, ctx.get("clave"), panel_path, politica=politica)
+        es_auth = MOTIVO_ESCALAR_AUTH_O_BINARIO in str(exc)
+        return {
+            "continuado": False,
+            "motivo": MOTIVO_ESCALAR_AUTH_O_BINARIO if es_auth else "cascada_agotada",
+            "motivo_clasificado": (
+                MOTIVO_ESCALAR_AUTH_O_BINARIO if es_auth else MOTIVO_FALLBACK_CUOTA
+            ),
+            "escalar": True,
+            "detalle": str(exc),
+            "cierre": cierre_eff,
+            "intentos_motor": [dict(i) for i in (estado_fb.get("intentos_motor") or [])],
+            "bolsas_saltadas": list(estado_fb.get("bolsas_saltadas") or []),
+            "motivos_saltos": list(estado_fb.get("motivos_saltos") or []),
+        }
+    if cierre_fb is not None or nueva_seleccion is None:
+        if cierre_fb is not None:
+            persistir_cierre_escalamiento_ledger(cierre_fb, ctx.get("clave"), panel_path)
+        return {
+            "continuado": False,
+            "motivo": "cascada_agotada",
+            "motivo_clasificado": (cierre_fb or {}).get("motivo_clasificado"),
+            "escalar": bool((cierre_fb or {}).get("escalar")),
+            "cierre": cierre_eff,
+            "resultado": cierre_fb,
+            "intentos_motor": [dict(i) for i in (estado_fb.get("intentos_motor") or [])],
+            "bolsas_saltadas": list(estado_fb.get("bolsas_saltadas") or []),
+            "motivos_saltos": list(estado_fb.get("motivos_saltos") or []),
+        }
+
+    tarea_sig = estado_fb.get("task_override") or ctx.get("task") or ""
+    espera_sig = ctx.get("espera", 0) if espera is None else espera
+    intento_num = len(estado_fb.get("intentos_motor") or [])
+    clave_sig = clave_idempotencia(
+        agent_id,
+        f"{tarea_sig}\x00cascada:{intento_num}:{nueva_seleccion['bolsa_id']}:{nueva_seleccion.get('model')}",
+    )
+    estado_fb["bolsa_actual"] = nueva_seleccion["bolsa_id"]
+    estado_fb["modelo_actual"] = nueva_seleccion.get("model")
+    estado_fb["_seleccion_preseleccionada"] = nueva_seleccion
+
+    if lanzar_fn is None:
+        from src.core.runner import lanzar_agente_rol
+
+        resultado_nuevo = lanzar_agente_rol(
+            agent_id,
+            tarea_sig,
+            timeout=int(ctx.get("timeout", 0) or 0),
+            json_output=bool(ctx.get("json_output", True)),
+            dry_run=False,
+            yolo=bool(ctx.get("yolo", True)),
+            detach=True,
+            espera=espera_sig,
+            forzar=True,
+            tope_usd=ctx.get("tope_usd"),
+            flujo=ctx.get("flujo"),
+            max_iteraciones=ctx.get("max_iteraciones"),
+            max_minutos=ctx.get("max_minutos"),
+            tope_flujo_usd=ctx.get("tope_flujo_usd"),
+            proposito=ctx.get("proposito"),
+            bolsa=nueva_seleccion["bolsa_id"],
+            modelo=nueva_seleccion.get("model"),
+            politica=politica,
+            motivo_override=ctx.get("motivo_override"),
+            dormir_fn=dormir_fn,
+            inspeccionar_diff_fn=inspeccionar_diff_fn,
+            _estado_cascada=estado_fb,
+            _clave_override=clave_sig,
+        )
+    else:
+        crudo_nuevo = lanzar_fn(
+            agent_id,
+            tarea_sig,
+            detach=True,
+            espera=espera_sig,
+            forzar=True,
+            bolsa=nueva_seleccion["bolsa_id"],
+            modelo=nueva_seleccion.get("model"),
+            politica=politica,
+            flujo=ctx.get("flujo"),
+            tope_usd=ctx.get("tope_usd"),
+            max_iteraciones=ctx.get("max_iteraciones"),
+            max_minutos=ctx.get("max_minutos"),
+            tope_flujo_usd=ctx.get("tope_flujo_usd"),
+            proposito=ctx.get("proposito"),
+            motivo_override=ctx.get("motivo_override"),
+        )
+        resultado_nuevo = dict(crudo_nuevo) if isinstance(crudo_nuevo, Mapping) else {}
+        resultado_nuevo = enriquecer_resultado_bolsa(
+            resultado_nuevo,
+            nueva_seleccion,
+            list(estado_fb.get("bolsas_saltadas") or []),
+            list(estado_fb.get("motivos_saltos") or []),
+            intentos_motor=estado_fb.get("intentos_motor"),
+        )
+        nueva_salida = resultado_nuevo.get("salida")
+        if nueva_salida and not resultado_nuevo.get("completado"):
+            ruta_cascada_nueva = _ruta_hermana(nueva_salida, "cascada")
+            if ruta_cascada_nueva is not None and not ruta_cascada_nueva.exists():
+                estado_fb.pop("_seleccion_preseleccionada", None)
+                guardar_contexto_cascada(
+                    nueva_salida,
+                    nueva_seleccion,
+                    estado_fb,
+                    task=ctx.get("task") or tarea_sig,
+                    timeout=int(ctx.get("timeout", 0) or 0),
+                    json_output=bool(ctx.get("json_output", True)),
+                    yolo=bool(ctx.get("yolo", True)),
+                    espera=espera_sig,
+                    tope_usd=ctx.get("tope_usd"),
+                    flujo=ctx.get("flujo"),
+                    max_iteraciones=ctx.get("max_iteraciones"),
+                    max_minutos=ctx.get("max_minutos"),
+                    tope_flujo_usd=ctx.get("tope_flujo_usd"),
+                    proposito=ctx.get("proposito"),
+                    clave=resultado_nuevo.get("clave") or clave_sig,
+                    panel=ctx.get("panel"),
+                    ruta_error=resultado_nuevo.get("error"),
+                )
+
+    for bloqueo_key in ("bloqueado_por_presupuesto", "bloqueado_por_concurrencia", "omitido"):
+        if resultado_nuevo.get(bloqueo_key):
+            return {
+                "continuado": False,
+                "motivo": bloqueo_key,
+                "nuevo_despacho": resultado_nuevo,
+                "cierre": cierre_eff,
+                "intentos_motor": [
+                    dict(i)
+                    for i in (resultado_nuevo.get("intentos_motor") or estado_fb.get("intentos_motor") or [])
+                ],
+                "bolsas_saltadas": list(estado_fb.get("bolsas_saltadas") or []),
+                "motivos_saltos": list(estado_fb.get("motivos_saltos") or []),
+            }
+
+    ruta_cascada = _ruta_hermana(ruta, "cascada")
+    if ruta_cascada is not None:
+        ctx["continuacion_lanzada"] = {
+            "salida": resultado_nuevo.get("salida"),
+            "clave": resultado_nuevo.get("clave"),
+            "pid": resultado_nuevo.get("pid"),
+            "bolsa_id": nueva_seleccion.get("bolsa_id"),
+            "model": nueva_seleccion.get("model"),
+        }
+        try:
+            ruta_cascada.write_text(json.dumps(ctx, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    return {
+        "continuado": True,
+        "motivo": nueva_seleccion.get("motivo_clasificado") or MOTIVO_CASCADA_DEFAULT,
+        "nuevo_despacho": resultado_nuevo,
+        "seleccion_siguiente": nueva_seleccion,
+        "intentos_motor": [
+            dict(i)
+            for i in (resultado_nuevo.get("intentos_motor") or estado_fb.get("intentos_motor") or [])
+        ],
+        "bolsas_saltadas": list(estado_fb.get("bolsas_saltadas") or []),
+        "motivos_saltos": list(estado_fb.get("motivos_saltos") or []),
+        "cierre_anterior": cierre_eff,
+    }
 
 
 def cerrar_y_armar_resultado_sync(

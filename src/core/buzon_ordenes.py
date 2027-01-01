@@ -87,6 +87,7 @@ DETALLE_TOPE_DIARIO = "tope_diario"
 DETALLE_TOPE_FLUJO = "tope_flujo"
 DETALLE_OMITIDO = "omitido"
 DETALLE_SIN_CIERRE = "sin_cierre_en_espera"
+DETALLE_CASCADA_EN_CURSO = "cascada_continuada"
 DETALLE_SIMULADO = "simulado"
 DETALLE_ROL_DESCONOCIDO = "rol_desconocido"
 DETALLE_PROFUNDIDAD = "profundidad_no_permitida"
@@ -749,6 +750,14 @@ def _esperar_orden(salida, clave, resultado, config, monitorear) -> dict:
     que cerro dentro de la ventana) se interpreta tal cual, sin inventar un cierre.
     """
     if salida and clave:
+        if monitorear is monitorizar_compacto:
+            return monitorear(
+                salida,
+                max_espera=config["espera_maxima_orden_s"],
+                intervalo=config["intervalo_monitor_s"],
+                clave=clave,
+                continuar_cascada=False,
+            )
         return monitorear(
             salida,
             max_espera=config["espera_maxima_orden_s"],
@@ -779,6 +788,48 @@ def _esperar_orden(salida, clave, resultado, config, monitorear) -> dict:
     elif isinstance(resultado.get("barrera"), dict):
         resp_mon["barrera"] = resultado["barrera"]
     return resp_mon
+
+
+def _continuar_cascada_orden(salida, monitor, *, despachar) -> dict | None:
+    """Si la orden detached fallo por causa reintentable, devuelve el siguiente despacho."""
+    cascada_mon = monitor.get("cascada_continuada") or monitor.get("nuevo_despacho")
+    if isinstance(cascada_mon, dict) and (
+        cascada_mon.get("salida") or cascada_mon.get("completado")
+    ):
+        return dict(cascada_mon)
+    if not salida:
+        return None
+    ruta = Path(str(salida))
+    if not ruta.is_file():
+        relativa = _ROOT / ruta
+        if relativa.is_file():
+            ruta = relativa
+        else:
+            return None
+    from src.core.bolsas_motores import (
+        cargar_contexto_cascada,
+        continuar_cascada_detached,
+    )
+
+    if cargar_contexto_cascada(ruta) is None:
+        return None
+    lanzar_cont = None if despachar is lanzar_agente_rol else despachar
+    cierre_arg = monitor.get("cierre") if isinstance(monitor.get("cierre"), dict) else None
+    try:
+        cont = continuar_cascada_detached(
+            ruta,
+            cierre=cierre_arg,
+            lanzar_fn=lanzar_cont,
+        )
+    except Exception as exc:  # noqa: BLE001 - error de continuacion no puede tumbar el buzon
+        logger.warning(f"Buzon: error al continuar cascada detached ({type(exc).__name__})")
+        return None
+    if cont.get("continuado") and isinstance(cont.get("nuevo_despacho"), dict):
+        return dict(cont["nuevo_despacho"])
+    return None
+
+
+_MAX_SALTOS_CASCADA_BUZON = 6
 
 
 def _pedido_flujo(orden) -> str | None:
@@ -1035,29 +1086,77 @@ def _procesar_orden(
 
     pid = resultado.get("pid")
     salida = resultado.get("salida")
-    monitor = _esperar_orden(salida, resultado.get("clave"), resultado, config, monitorear)
-    costo = float(monitor.get("costo_usd") or 0.0)
-    if monitor.get("completado") and str(monitor.get("estado") or "") not in (
-        "procedencia_rechazada",
-        "detenido_por_barrera",
-    ):
-        texto = _texto_completo(salida or monitor.get("salida"), monitor)
-        return buzon_cola.cerrar(
-            orden_id,
-            buzon_cola.CERRADA,
-            detalle=DETALLE_FALLBACK_ASIGNADO if por_fallback else None,
-            respuesta=_marcar_fallback(
-                _respuesta_orden(rol, texto, config),
-                rol,
-                por_fallback,
-                config["max_largo_respuesta_guardada"],
-            ),
-            costo_usd=costo,
-            pid=pid,
-            salida=salida,
-            ahora=ahora,
-        )
-    estado_monitor = str(monitor.get("estado") or "")
+    clave = resultado.get("clave")
+    if pid is not None or salida is not None:
+        buzon_cola.actualizar_en_curso(orden_id, pid=pid, salida=salida, ahora=ahora)
+    costo = 0.0
+    salidas_vistas: set[str] = set()
+    saltos = 0
+    while True:
+        if salida is not None:
+            salidas_vistas.add(str(salida))
+        monitor = _esperar_orden(salida, clave, resultado, config, monitorear)
+        costo += float(monitor.get("costo_usd") or 0.0)
+        estado_monitor = str(monitor.get("estado") or "")
+        if monitor.get("completado") and estado_monitor not in (
+            "procedencia_rechazada",
+            "detenido_por_barrera",
+        ):
+            texto = _texto_completo(salida or monitor.get("salida"), monitor)
+            return buzon_cola.cerrar(
+                orden_id,
+                buzon_cola.CERRADA,
+                detalle=DETALLE_FALLBACK_ASIGNADO if por_fallback else None,
+                respuesta=_marcar_fallback(
+                    _respuesta_orden(rol, texto, config),
+                    rol,
+                    por_fallback,
+                    config["max_largo_respuesta_guardada"],
+                ),
+                costo_usd=costo,
+                pid=pid,
+                salida=salida,
+                ahora=ahora,
+            )
+
+        if (
+            saltos < _MAX_SALTOS_CASCADA_BUZON
+            and estado_monitor
+            not in (
+                "en_curso",
+                "sin_salida",
+                "procedencia_rechazada",
+                "detenido_por_barrera",
+                "detenido_por_tope",
+                "detenido_por_iteraciones",
+                "detenido_por_tiempo",
+            )
+        ):
+            nuevo = _continuar_cascada_orden(salida, monitor, despachar=despachar)
+            if isinstance(nuevo, dict):
+                nueva_salida = nuevo.get("salida")
+                nuevo_pid = nuevo.get("pid")
+                nueva_clave = nuevo.get("clave")
+                if nueva_salida is None or str(nueva_salida) not in salidas_vistas:
+                    saltos += 1
+                    pid = nuevo_pid if nuevo_pid is not None else pid
+                    salida = nueva_salida
+                    clave = nueva_clave
+                    resultado = nuevo
+                    buzon_cola.actualizar_en_curso(
+                        orden_id,
+                        pid=pid,
+                        salida=salida,
+                        detalle=DETALLE_CASCADA_EN_CURSO,
+                        costo_usd=costo,
+                        ahora=ahora,
+                    )
+                    logger.info(
+                        f"Buzon: orden {orden_id} continua cascada detached "
+                        f"(salto={saltos}, pid={pid}, salida={salida})"
+                    )
+                    continue
+        break
     if estado_monitor in ("detenido_por_tope", "detenido_por_iteraciones", "detenido_por_tiempo"):
         return buzon_cola.cerrar(
             orden_id,
