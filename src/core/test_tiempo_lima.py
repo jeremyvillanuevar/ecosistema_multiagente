@@ -180,3 +180,21 @@ def test_formatear_lima_y_registrar_funciones_sqlite():
         assert [f[0] for f in filas] == ["2026-12", "2026-12", "2026-12", None, None]
     finally:
         conn.close()
+
+
+def test_modulos_reutilizan_zona_lima_central():
+    from src.core import (
+        archivo_despachos,
+        aviso_procedencia,
+        buzon_cola,
+        finops_agentes,
+        presupuesto,
+    )
+    from src.systems.radar import notificador_telegram
+
+    assert archivo_despachos.ZONA_LIMA is tiempo_lima.ZONA_LIMA
+    assert aviso_procedencia.ZONA_LIMA is tiempo_lima.ZONA_LIMA
+    assert buzon_cola.ZONA_LIMA is tiempo_lima.ZONA_LIMA
+    assert finops_agentes.ZONA_LIMA is tiempo_lima.ZONA_LIMA
+    assert presupuesto._LIMA is tiempo_lima.ZONA_LIMA
+    assert notificador_telegram.ZONA_LIMA is tiempo_lima.ZONA_LIMA

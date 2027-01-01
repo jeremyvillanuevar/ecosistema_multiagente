@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
-from src.core.tiempo_lima import ahora_lima
+from src.core.tiempo_lima import ahora_lima, iso_lima
 
 _ROOT = Path(__file__).resolve().parents[2]
 _NOMBRE_SERVIDOR = "ecosistema-despacho"
@@ -1164,7 +1164,7 @@ def servir_con_candado(ruta_lock: Path | str | None = None, *, stderr: Any = Non
             "evento": "mcp_instancia_duplicada", "codigo": CODIGO_INSTANCIA_DUPLICADA,
             "servidor": _NOMBRE_SERVIDOR, "pid": os.getpid(), "pid_existente": info.get("pid"),
             "lock": str(candado.ruta), "detalle": str(exc),
-            "ts": datetime.now(UTC).isoformat(timespec="seconds"),
+            "ts": iso_lima(),
         }
         _configurar_stream_utf8(err, errors="backslashreplace")
         print(json.dumps(aviso, ensure_ascii=False), file=err, flush=True)

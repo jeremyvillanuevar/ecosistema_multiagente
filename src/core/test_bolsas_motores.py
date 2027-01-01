@@ -425,10 +425,14 @@ def test_circuit_breaker_activacion_persistencia_y_expiracion(tmp_path, monkeypa
         "arquitecto-ecosistema", cuotas=cuotas_altas, ahora_utc=t0 + timedelta(minutes=30)
     )
     assert sel_durante["bolsa_id"] == "agy-claude"
-    assert any(
-        d["bolsa_id"] == "agy-gemini" and d["motivo"].startswith("circuit_breaker:")
-        for d in sel_durante["bolsas_descartadas"]
-    )
+    descartes_gemini = [
+        d for d in sel_durante["bolsas_descartadas"] if d["bolsa_id"] == "agy-gemini"
+    ]
+    assert len(descartes_gemini) == 1
+    motivo_cb = descartes_gemini[0]["motivo"]
+    assert motivo_cb.startswith("circuit_breaker:")
+    assert "(hasta 2026-12-20 13:30:00 (Lima))" in motivo_cb
+    assert "18:30:00Z" not in motivo_cb
     # Y en tier mid el breaker activo bloquea de inmediato (sin rotar Gemini, sin Claude ni OR)
     with pytest.raises(bolsas_motores.BolsaNoDisponibleError):
         bolsas_motores.resolver_motor_rol(

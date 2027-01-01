@@ -12,7 +12,7 @@ resumen: Indice GENERADO de las bitacoras de encargos en docs/bitacora_cline; se
 > Generado por `python -m src.core.gen_indice_bitacora`; verificar con `--check`.
 > Regenerar tras añadir, renombrar o cerrar una bitácora: `python -m src.core.gen_indice_bitacora`.
 
-Total: 75 bitácoras.
+Total: 76 bitácoras.
 
 - `09_revisor_agy_y_reglas.md` — bitacora — Crea la auditoria de diff y la revision con agy, y deja las reglas del flujo autonomo (Etapa 1).
 - `10_piloto_robustez_etapa4.md` — bitacora — Piloto del flujo autonomo: robustez de la etapa 4 del radar (compilador de propuestas).
@@ -87,5 +87,6 @@ Total: 75 bitácoras.
 - `62_utc5_logs_retencion_datetime.md` — bitacora — LimaFormatter en logging_config, --ahora de retencion en medianoche Lima, reemplazo de datetime.now() restantes en core/evals/pruebas y propuesta para PreToolUse.py.
 - `63_utc5_powershell_lima.md` — bitacora — Helper comun scripts/tiempo_lima.ps1 (Get-AhoraLima, Get-AhoraLimaIso con fallback UTC-5), migracion de scripts/*.ps1 a hora de Lima y Stopwatch, y pruebas con PowerShell.
 - `64_utc5_prueba_estatica.md` — bitacora — Prueba estatica AST y PowerShell en src/core/test_tiempo_estatico.py contra fechas fuera de Lima, con allowlist minima para PreToolUse.py (linea 56) y casos en memoria.
+- `65_utc5_duplicados_zona_lima.md` — bitacora — Centraliza ZONA_LIMA en 5 modulos core, formatea mensajes visibles de breaker/MCP en hora de Lima, registra correccion 3 detenida y propone seccion para RUNBOOK_USUARIO.md.
 - `144_b144_parche_sin_rclone_y_reporte_local.md` — bitacora — El paso de gobierno del parche deja de depender de rclone (modo montaje) y el reporte de diferencias se escribe fuera de Drive cuando la raiz esta dentro del montaje.
 - `145_mcp_evidencia_y_agy_path.md` — bitacora — El despacho sincrono (MCP) deja su evidencia en `logs/` como `--detach` y el resumen recupera `respuesta` y `ruta_cierre`; agy se resuelve igual en el script y en el despliegue, con PATH idempotente.

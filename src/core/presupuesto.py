@@ -38,8 +38,10 @@ import sqlite3
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
+
+from src.core.tiempo_lima import ZONA_LIMA
 
 _ROOT = Path(__file__).resolve().parents[2]
 # Configuracion del tope (valores, sin secretos).
@@ -51,8 +53,7 @@ _LEDGER_DEFAULT = _ROOT / "logs" / "delegacion_idempotencia.jsonl"
 _ALERTAS_DEFAULT = _ROOT / "logs" / "alertas_despachos.jsonl"
 # Base FinOps del ecosistema (radar + genealogia). SOLO LECTURA en este modulo.
 _DB_DEFAULT = _ROOT / "shared" / "db" / "ecosistema.db"
-# Lima es UTC-5 todo el ano (sin horario de verano): offset fijo, sin dependencia de tzdata.
-_LIMA = timezone(timedelta(hours=-5))
+_LIMA = ZONA_LIMA
 
 _TOPE_DESPACHO_DEFAULT = 0.05
 # Tope acumulado de un FLUJO (encargo 27): 0.20 = varias corridas de un mismo flujo (una sesion

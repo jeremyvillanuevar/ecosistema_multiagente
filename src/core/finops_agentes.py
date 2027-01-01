@@ -27,16 +27,15 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 
 from src.core import init_db
 from src.core.logging_config import get_logger
+from src.core.tiempo_lima import ZONA_LIMA
 
 logger = get_logger("FinOps")
 
-# Lima no tiene horario de verano: offset fijo UTC-5 (misma convencion que el resto del reporte).
-ZONA_LIMA = timezone(timedelta(hours=-5))
 # Sistema con el que se etiquetan las filas espejo del ledger de agentes.
 SISTEMA_AGENTES = "agentes"
 

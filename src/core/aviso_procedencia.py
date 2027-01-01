@@ -14,16 +14,16 @@ from __future__ import annotations
 
 import html
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 from src.core import buzon_telegram
 from src.core.logging_config import get_logger
+from src.core.tiempo_lima import ZONA_LIMA
 
 logger = get_logger("Delegacion")
 
 ENV_AVISO_MISMATCH = "ECOSISTEMA_AVISO_MISMATCH"
 _VALORES_DESACTIVADO = ("0", "false", "no", "off")
-ZONA_LIMA = timezone(timedelta(hours=-5))
 
 
 def aviso_mismatch_habilitado() -> bool:

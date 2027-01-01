@@ -1004,10 +1004,11 @@ def resolver_motor_rol(
         if bloqueada and info_b is not None:
             if grupo_cuota:
                 grupos_excluidos.add(str(grupo_cuota))
+            hasta_lima = formatear_hora_lima(info_b.get("bloqueada_hasta_utc"))
             _registrar_descarte(
                 descartadas,
                 bolsa_id,
-                f"circuit_breaker:{info_b.get('motivo')} (hasta {info_b.get('bloqueada_hasta_utc')})",
+                f"circuit_breaker:{info_b.get('motivo')} (hasta {hasta_lima})",
             )
             continue
 

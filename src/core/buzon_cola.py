@@ -27,10 +27,11 @@ import hashlib
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 
 from src.core.qa_verificador import redactar_linea
+from src.core.tiempo_lima import ZONA_LIMA
 
 # Raiz del proyecto (buzon_cola.py esta en src/core/)
 _ROOT = Path(__file__).resolve().parents[2]
@@ -38,10 +39,6 @@ _ROOT = Path(__file__).resolve().parents[2]
 # Variable de entorno que resuelve la base (las pruebas la redirigen; la real no se toca).
 _ENV_DB = "ECOSISTEMA_DB_BUZON"
 _DB_DEFAULT = _ROOT / "shared" / "db" / "buzon_ordenes.db"
-
-# Lima no tiene horario de verano: offset fijo UTC-5 (misma convencion que `archivo_despachos`
-# y `finops_agentes`, que ya usan `timezone(timedelta(hours=-5))`).
-ZONA_LIMA = timezone(timedelta(hours=-5))
 
 # Estados de una orden. `pendiente` la espera, `en_proceso` la tiene el bucle, y las tres
 # terminales (`cerrada`, `error`, `bloqueada`) llevan `cerrada` con la hora de Lima.

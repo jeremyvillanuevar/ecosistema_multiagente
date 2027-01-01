@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -262,8 +263,11 @@ def test_candado_instancia_mcp_pid_vivo_bloquea_y_libera(tmp_path):
         rc = mcp_despacho.servir_con_candado(lock_path, stderr=err)
         assert rc == mcp_despacho.RC_INSTANCIA_DUPLICADA
         aviso = json.loads(err.getvalue().strip())
+        assert aviso["evento"] == "mcp_instancia_duplicada"
         assert aviso["codigo"] == mcp_despacho.CODIGO_INSTANCIA_DUPLICADA
         assert aviso["pid_existente"] == proc.pid
+        assert aviso["ts"].endswith("-05:00")
+        assert datetime.fromisoformat(aviso["ts"]).utcoffset() == timedelta(hours=-5)
         assert lock_path.is_file()
     finally:
         proc.terminate()

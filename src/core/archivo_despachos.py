@@ -44,13 +44,14 @@ import os
 import re
 import subprocess
 import sys
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from src.core import git_bin
 from src.core.eventos import buscar_evento_done, buscar_run_result
 from src.core.logging_config import get_logger
 from src.core.qa_verificador import redactar_linea
+from src.core.tiempo_lima import ZONA_LIMA
 
 logger = get_logger("ArchivoDespachos")
 
@@ -69,8 +70,6 @@ _ENV_ARCHIVO = "ECOSISTEMA_ARCHIVO_DESPACHOS"
 _ENV_CHANGELOG = "ECOSISTEMA_ESTADO_PROYECTO"
 _ENV_CONFIG = "ECOSISTEMA_ARCHIVO_DESPACHOS_CONFIG"
 
-# Lima no tiene horario de verano: offset fijo UTC-5 (misma convencion que finops_agentes).
-ZONA_LIMA = timezone(timedelta(hours=-5))
 # ~200 caracteres por respuesta (1-2 lineas ya colapsadas a una sola).
 MAX_RESPUESTA = 200
 OMITIDO = "[omitido: contenido genealogico]"
