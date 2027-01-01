@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 132 documentos con ficha, 37 excluidos de la ficha.
+Total: 133 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -103,6 +103,7 @@ Total: 132 documentos con ficha, 37 excluidos de la ficha.
 | [docs/bitacora_cline/58_contexto_despachos.md](docs/bitacora_cline/58_contexto_despachos.md) | Punto 2 ADR-002 paso explicito de contexto entre despachos | Implementacion de src/core/contexto_despachos.py (biblioteca + CLI offline) con redaccion B9, topes duros, barrera de genealogia y delimitadores con nonce B6. |
 | [docs/bitacora_cline/59_planificador_flujo.md](docs/bitacora_cline/59_planificador_flujo.md) | Punto 7 ADR-002 planificador de solo lectura y flujo | Implementacion de src/core/flujo.py (planificador read-only, compuerta determinista, pasos en serie, topes) con guard de agy y buzon /flujo opt-in. |
 | [docs/bitacora_cline/60_agy_por_defecto_overrides_y_tiers.md](docs/bitacora_cline/60_agy_por_defecto_overrides_y_tiers.md) | Migracion agy por defecto: overrides y cascada por tiers | Paso 1 (bloqueo de overrides a Cline/OpenRouter y traza por intento) y Paso 2 (tiers low/mid/high, cascada por tier, grupo_cuota Gemini y corte de seguridad sin fallback). |
+| [docs/bitacora_cline/61_utc5_finops_mes_lima.md](docs/bitacora_cline/61_utc5_finops_mes_lima.md) | Correcciones 1 y 2 de auditoria UTC-5: FinOps mensual Lima | tiempo_lima.py normaliza los tres formatos de finops_log; consultas mensuales y escrituras en hora de Lima; pruebas de limites con reloj fijo. |
 
 ### auditoria
 
