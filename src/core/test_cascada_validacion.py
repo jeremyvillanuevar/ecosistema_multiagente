@@ -535,3 +535,245 @@ def test_cascada_identidad_paso_permite_multiples_gemini_y_corta_en_cuota_grupo(
     assert rc_cuota["error_cascada"]["cascada_detenida_por"] == "cuota_grupo_agotada:Gemini Models"
     assert len(rc_cuota["traza_validacion_cascada"]) == 1
 
+
+# --- Paso 3: pruebas unitarias de `clasificar_fallo_ejecucion` y politicas en cascada ---
+
+
+def test_paso3_clasificar_fallo_ejecucion_cubre_las_7_categorias():
+    sel_agy = {
+        **_seleccion("agy-gemini", "agy", ["agy-gemini", "openrouter"], "gemini-4-neon-low"),
+        "cuota_bolsa": {
+            "disponible": True,
+            "piso_reserva_fraccion": 0.10,
+            "buckets": [{"id": "gemini-5h", "remaining_fraction": 0.75}],
+        },
+    }
+    cuotas_agotadas = {
+        "buckets_por_bolsa": {
+            "agy-gemini": {
+                "disponible": False,
+                "piso_reserva_fraccion": 0.10,
+                "buckets": [{"id": "gemini-5h", "remaining_fraction": 0.02}],
+            }
+        }
+    }
+
+    # 1) Seguridad, secretos, procedencia y topes -> detener_y_escalar, cambiar_motor=False
+    for res_caso, motivo_esp in (
+        ({"returncode": 1, "estado": "detenido_por_barrera", "stdout": "", "stderr": ""}, bolsas_motores.MOTIVO_CORTE_SEGURIDAD),
+        ({"returncode": 1, "stdout": "", "stderr": "POSIBLE SECRETO encontrado"}, bolsas_motores.MOTIVO_CORTE_SECRETOS),
+        ({"returncode": 0, "estado": "procedencia_rechazada", "stdout": "", "stderr": ""}, bolsas_motores.MOTIVO_CORTE_PROCEDENCIA),
+        ({"returncode": -1, "detenido_por_tope": True, "stdout": "", "stderr": ""}, bolsas_motores.MOTIVO_CORTE_TOPE),
+        ({"returncode": -1, "detenido_por_iteraciones": True, "stdout": "", "stderr": ""}, bolsas_motores.MOTIVO_CORTE_ITERACIONES),
+        ({"returncode": -1, "detenido_por_tiempo": True, "stdout": "", "stderr": ""}, bolsas_motores.MOTIVO_CORTE_TIEMPO),
+    ):
+        cl = bolsas_motores.clasificar_fallo_ejecucion(res_caso, seleccion=sel_agy)
+        assert cl["motivo_clasificado"] == motivo_esp
+        assert cl["accion"] == "detener_y_escalar"
+        assert cl["escalar"] is True
+        assert cl["cambiar_motor"] is False
+
+    # 2) Auth o binario ausente -> escalar_auth_o_binario
+    for stderr_ab in ("agy_no_instalado", "FileNotFoundError: agy", "401 Unauthorized", "invalid_api_key", "not logged in", "authentication failed"):
+        cl_ab = bolsas_motores.clasificar_fallo_ejecucion(
+            {"returncode": 1, "completado": False, "stdout": "", "stderr": stderr_ab}, seleccion=sel_agy
+        )
+        assert cl_ab["motivo_clasificado"] == bolsas_motores.MOTIVO_ESCALAR_AUTH_O_BINARIO
+        assert cl_ab["escalar"] is True
+        assert cl_ab["cambiar_motor"] is False
+
+    # 3) Red / 5xx y 429 puntual con cuota restante vs 429 con cuota agotada
+    cl_5xx = bolsas_motores.clasificar_fallo_ejecucion(
+        {"returncode": 1, "completado": False, "stdout": "", "stderr": "HTTP 502 Bad Gateway"},
+        seleccion=sel_agy,
+    )
+    assert cl_5xx["motivo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_RED_5XX
+    assert cl_5xx["accion"] == "reintentar_mismo_agy"
+    assert cl_5xx["bloquear_breaker"] is False
+    assert cl_5xx["excluir_grupo_cuota"] is False
+
+    cl_429_ok = bolsas_motores.clasificar_fallo_ejecucion(
+        {"returncode": 1, "completado": False, "stdout": "", "stderr": "HTTP 429 Too Many Requests"},
+        seleccion=sel_agy,
+    )
+    assert cl_429_ok["motivo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_429_CON_CUOTA
+    assert cl_429_ok["accion"] == "reintentar_mismo_agy"
+    assert cl_429_ok["bloquear_breaker"] is False
+
+    cl_429_ag = bolsas_motores.clasificar_fallo_ejecucion(
+        {"returncode": 1, "completado": False, "stdout": "", "stderr": "HTTP 429 Too Many Requests"},
+        seleccion=sel_agy,
+        cuotas=cuotas_agotadas,
+    )
+    assert cl_429_ag["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CUOTA
+    assert cl_429_ag["bloquear_breaker"] is True
+    assert cl_429_ag["excluir_grupo_cuota"] is True
+
+    # 4) Timeout: claro -> reintentar_timeout; ambiguo -> timeout_cambios_ambiguos
+    cl_to_ok = bolsas_motores.clasificar_fallo_ejecucion(
+        {"returncode": -1, "timeout": True, "stdout": "", "stderr": ""},
+        seleccion=sel_agy,
+        diff_info={"estado": "cambios_claros", "ambiguo": False, "archivos": ["src/core/a.py"]},
+    )
+    assert cl_to_ok["motivo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_TIMEOUT
+    assert cl_to_ok["accion"] == "reintentar_timeout"
+
+    cl_to_amb = bolsas_motores.clasificar_fallo_ejecucion(
+        {"returncode": -1, "timeout": True, "stdout": "", "stderr": ""},
+        seleccion=sel_agy,
+        diff_info={"estado": "ambiguo", "ambiguo": True, "motivo": "conflictos_merge:src/a.py"},
+    )
+    assert cl_to_amb["motivo_clasificado"] == bolsas_motores.MOTIVO_TIMEOUT_CAMBIOS_AMBIGUOS
+    assert cl_to_amb["accion"] == "detener_y_escalar"
+    assert cl_to_amb["escalar"] is True
+
+    # 5) Capacidad: completo -> conservar_resultado; incompleto -> reintentar_capacidad_gemini
+    err_cap = "Barrera F2 agy (comando_no_permitido): comando 'ls' no permitido en agy (solo pytest, ruff check y git de lectura)"
+    cl_cap_ok = bolsas_motores.clasificar_fallo_ejecucion(
+        {"returncode": 0, "completado": True, "stdout": _stdout_agy("Reporte completo y valido."), "stderr": err_cap},
+        seleccion=sel_agy,
+    )
+    assert cl_cap_ok["motivo_clasificado"] == bolsas_motores.MOTIVO_CAPACIDAD_CONSERVADO
+    assert cl_cap_ok["accion"] == "conservar_resultado"
+
+    cl_cap_inc = bolsas_motores.clasificar_fallo_ejecucion(
+        {"returncode": 1, "completado": False, "stdout": _stdout_agy(""), "stderr": err_cap},
+        seleccion=sel_agy,
+    )
+    assert cl_cap_inc["motivo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_CAPACIDAD_GEMINI
+    assert cl_cap_inc["accion"] == "reintentar_capacidad_gemini"
+
+    # 6) Salida vacia y parse error
+    cl_pe = bolsas_motores.clasificar_fallo_ejecucion(
+        {"returncode": 0, "completado": False, "stdout": '{"status": "SUCCESS", "usage": {"in', "stderr": ""},
+        seleccion=sel_agy,
+    )
+    assert cl_pe["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_PARSE_ERROR
+    assert cl_pe["accion"] == "reintentar_otro_gemini"
+
+    cl_sv = bolsas_motores.clasificar_fallo_ejecucion(
+        {"returncode": 0, "completado": False, "stdout": _stdout_agy(""), "stderr": ""},
+        seleccion=sel_agy,
+    )
+    assert cl_sv["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_SALIDA_VACIA
+    assert cl_sv["accion"] == "reintentar_otro_gemini"
+
+
+def test_paso3_rescate_local_parsear_y_extraer_texto_salida():
+    # JSON multilinea embebido entre lineas de ruido
+    embebido = 'DEBUG boot\n{\n  "status": "SUCCESS",\n  "response": "Dictamen multilinea valido"\n}\nINFO fin'
+    obj = bolsas_motores.parsear_salida_agy(embebido)
+    assert isinstance(obj, dict)
+    assert obj["response"] == "Dictamen multilinea valido"
+    assert bolsas_motores.extraer_texto_salida(embebido) == "Dictamen multilinea valido"
+
+    # JSON parcial truncado con campo response valido
+    truncado = '{"status": "SUCCESS", "response": "Cambio aplicado\\nen runner.py", "usage": {"input_to'
+    resc = bolsas_motores.rescatar_salida_local_agy(truncado)
+    assert resc["rescatado_local"] is True
+    assert resc["texto"] == "Cambio aplicado\nen runner.py"
+    assert bolsas_motores.extraer_texto_salida(truncado) == "Cambio aplicado\nen runner.py"
+
+    # Lineas no-JSON validas junto a JSON con response vacia
+    mixto = 'Resumen util rescatado.\n{"status": "SUCCESS", "response": ""}'
+    resc_mix = bolsas_motores.rescatar_salida_local_agy(mixto)
+    assert resc_mix["rescatado_local"] is True
+    assert resc_mix["texto"] == "Resumen util rescatado."
+
+    # JSON corrupto sin texto -> parse_error=True y texto=None (no se acepta como texto plano)
+    roto = '{"status": "SUCCESS", "usage": {"tokens": '
+    resc_roto = bolsas_motores.rescatar_salida_local_agy(roto)
+    assert resc_roto["parse_error"] is True
+    assert resc_roto["texto"] is None
+    assert bolsas_motores.extraer_texto_salida(roto) is None
+
+
+def test_paso3_cascada_topes_detienen_inmediato_sin_cambiar_motor():
+    sel_low = {
+        "agent_id": "documentador",
+        "tier": "low",
+        "bolsa_id": "agy-gemini",
+        "grupo_cuota": "Gemini Models",
+        "motor": "agy",
+        "provider": "agy",
+        "model": "gemini-4-neon-low",
+        "prioridad": "mid",
+        "politica": bolsas_motores.POLITICA_CASCADA,
+        "validar_cada_paso": True,
+        "candidatas_restantes": ["agy-gemini", "openrouter"],
+        "pasos_restantes": [
+            {"bolsa_id": "agy-gemini", "model": "gemini-4-neon-medium", "grupo_cuota": "Gemini Models"},
+            {"bolsa_id": "openrouter", "model": "@preset/ejecutor-cohere-fp8", "grupo_cuota": None},
+        ],
+    }
+    for flag, estado_esp, motivo_esp in (
+        ("detenido_por_tope", "detenido_por_tope", bolsas_motores.MOTIVO_CORTE_TOPE),
+        ("detenido_por_iteraciones", "detenido_por_iteraciones", bolsas_motores.MOTIVO_CORTE_ITERACIONES),
+        ("detenido_por_tiempo", "detenido_por_tiempo", bolsas_motores.MOTIVO_CORTE_TIEMPO),
+    ):
+        estado_fb = bolsas_motores.iniciar_estado_fallback(None, None)
+        res = {
+            "returncode": -1,
+            "completado": False,
+            "estado": estado_esp,
+            flag: True,
+            "stdout": "",
+            "stderr": "",
+        }
+        final = bolsas_motores.avanzar_o_cerrar_fallback(sel_low, res, estado_fb)
+        assert final is not None
+        assert final["completado"] is False
+        assert final["escalar"] is True
+        assert final["bolsa_id"] == "agy-gemini"
+        assert final["motivo_clasificado"] == motivo_esp
+        assert final["error_cascada"]["cascada_detenida_por"] == estado_esp
+
+
+def test_paso3_inspeccionar_diff_workspace_inyectable(tmp_path):
+    from types import SimpleNamespace
+
+    # 1) Sin cambios
+    res_vacio = bolsas_motores.inspeccionar_diff_workspace(
+        tmp_path,
+        ejecutar=lambda cmd, **k: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    assert res_vacio["ambiguo"] is False
+    assert res_vacio["estado"] == "sin_cambios"
+
+    # 2) Cambios parciales claros + diff --stat
+    def exec_claro(cmd, **k):
+        if "status" in cmd:
+            return SimpleNamespace(returncode=0, stdout=" M src/core/runner.py\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout=" src/core/runner.py | 10 +++++-----\n", stderr="")
+
+    res_claro = bolsas_motores.inspeccionar_diff_workspace(tmp_path, ejecutar=exec_claro)
+    assert res_claro["ambiguo"] is False
+    assert res_claro["estado"] == "cambios_claros"
+    assert res_claro["archivos"] == ["src/core/runner.py"]
+    assert "runner.py" in res_claro["resumen_diff"]
+
+    # 3) Ambiguo por demasiados archivos o fuera de alcance
+    muchos = "\n".join(f" M src/f{i}.py" for i in range(15)) + "\n"
+    res_muchos = bolsas_motores.evaluar_diff_porcelain(muchos)
+    assert res_muchos["ambiguo"] is True
+    assert "demasiados_archivos" in res_muchos["motivo"]
+
+    res_fuera = bolsas_motores.evaluar_diff_porcelain(
+        " M src/core/runner.py\n M src/otro.py\n",
+        rutas_permitidas=["src/core/runner.py"],
+    )
+    assert res_fuera["ambiguo"] is True
+    assert "archivos_fuera_de_alcance" in res_fuera["motivo"]
+
+    # 4) Ambiguo por MERGE_HEAD en .git
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "MERGE_HEAD").write_text("deadbeef\n", encoding="utf-8")
+    res_merge = bolsas_motores.inspeccionar_diff_workspace(
+        tmp_path,
+        ejecutar=lambda cmd, **k: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    assert res_merge["ambiguo"] is True
+    assert res_merge["motivo"] == "estado_git_inconsistente"
+
+
+

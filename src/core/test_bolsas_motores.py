@@ -316,31 +316,61 @@ def test_extensibilidad_cuatro_o_mas_bolsas_solo_por_config(tmp_path, monkeypatc
 
 
 def test_cuotas_error_binario_o_timeout_cae_a_openrouter_en_low_y_bloquea_mid_high(tmp_path, monkeypatch):
+    """Paso 3: timeout en `agy usage` mantiene bolsas agy (`cuota_no_verificada`); otros errores
+    de cuota caen a openrouter en `low` y bloquean `mid`/`high`; binario ausente escala."""
     rutas = _aislar_entorno(tmp_path, monkeypatch)
     cfg = bolsas_motores.cargar_config(rutas["config"])
 
+    llamadas_to = {"n": 0}
+
     def timeout_exec(*a, **k):
+        llamadas_to["n"] += 1
         raise subprocess.TimeoutExpired(cmd="agy", timeout=15)
 
     cuotas_to = bolsas_motores.leer_cuotas_agy(cfg, agy_bin="agy-falso.exe", ejecutar=timeout_exec)
     assert cuotas_to["ok"] is False
+    assert cuotas_to["cuota_no_verificada"] is True
+    assert llamadas_to["n"] == 2  # consulta inicial + 1 reintento automatico
+    assert cuotas_to["buckets_por_bolsa"]["agy-gemini"]["disponible"] is True
+    assert cuotas_to["buckets_por_bolsa"]["agy-gemini"]["cuota_no_verificada"] is True
+    assert cuotas_to["buckets_por_bolsa"]["agy-gemini"]["motivo"] == bolsas_motores.MOTIVO_AGY_USAGE_TIMEOUT
 
-    # En tier low, al fallar agy usage cae a openrouter
-    sel_low = bolsas_motores.resolver_motor_rol("documentador", cuotas=cuotas_to)
+    # Timeout en `agy usage` NO descarta bolsas agy en ningun tier
+    for rol, tier_esp in (
+        ("documentador", "low"),
+        ("programador", "mid"),
+        ("arquitecto-ecosistema", "high"),
+    ):
+        sel_to = bolsas_motores.resolver_motor_rol(rol, cuotas=cuotas_to)
+        assert sel_to["bolsa_id"] == "agy-gemini"
+        assert sel_to["tier"] == tier_esp
+        assert sel_to["cuota_no_verificada"] is True
+        assert sel_to["motivo_clasificado"] == bolsas_motores.MOTIVO_AGY_USAGE_TIMEOUT
+
+    # Error de cuota no-auth/no-timeout (p. ej. servicio de cuotas sin datos) cae a openrouter en low
+    cuotas_err = bolsas_motores.leer_cuotas_agy(
+        cfg,
+        agy_bin="agy-falso.exe",
+        ejecutar=lambda *a, **k: SimpleNamespace(
+            returncode=0, stdout=json.dumps({"status": "ERROR", "error": "usage_backend_unavailable"}), stderr=""
+        ),
+    )
+    assert cuotas_err["ok"] is False
+    sel_low = bolsas_motores.resolver_motor_rol("documentador", cuotas=cuotas_err)
     assert sel_low["bolsa_id"] == "openrouter"
     assert sel_low["tier"] == "low"
 
     # En tier mid y high (sin openrouter en cascada), falla cerrado
     with pytest.raises(bolsas_motores.BolsaNoDisponibleError):
-        bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas_to)
+        bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas_err)
     with pytest.raises(bolsas_motores.BolsaNoDisponibleError):
-        bolsas_motores.resolver_motor_rol("arquitecto-ecosistema", cuotas=cuotas_to)
+        bolsas_motores.resolver_motor_rol("arquitecto-ecosistema", cuotas=cuotas_err)
 
     # Si openrouter tambien esta deshabilitada -> low tambien falla cerrado
     cfg["bolsas"]["openrouter"]["habilitada"] = False
     bolsas_motores.guardar_config(cfg, rutas["config"])
     with pytest.raises(bolsas_motores.BolsaNoDisponibleError):
-        bolsas_motores.resolver_motor_rol("documentador", cuotas=cuotas_to)
+        bolsas_motores.resolver_motor_rol("documentador", cuotas=cuotas_err)
 
 
 # --- (b) Piso de reserva (5h y semanal) y modelos_por_rol ---
@@ -495,8 +525,10 @@ def test_runner_fallback_cascada_agy_gemini_claude_openrouter(tmp_path, monkeypa
             proc.escribir_salidas(stdout, stderr)
             return proc
         if n == 2:
-            # 2) agy-claude falla por binario ausente (OSError -> rc=127)
-            raise FileNotFoundError("No such file or directory: agy")
+            # 2) agy-claude falla tambien por agotamiento real de cuota
+            proc = _PopenFalso(returncode=1, stderr="HTTP 429 RESOURCE_EXHAUSTED: quota exceeded")
+            proc.escribir_salidas(stdout, stderr)
+            return proc
         # 3) openrouter (cline-cli) completa con procedencia valida
         modelo_ssot = "@preset/ejecutor-cohere-fp8"
         jsonl = (
@@ -2133,6 +2165,475 @@ def test_detenido_por_barrera_y_override_openrouter_bloqueado_en_todos_los_tiers
             bolsas_motores.resolver_motor_rol(rol, politica_override="openrouter", cuotas=cuotas)
         with pytest.raises(bolsas_motores.OverrideMotorBloqueadoError):
             bolsas_motores.resolver_motor_rol(rol, bolsa_override="openrouter", cuotas=cuotas)
+
+
+# --- Paso 3: clasificacion completa de los 7 tipos de fallo, reintentos y ledger ---
+
+
+def test_paso3_agy_usage_timeout_y_json_invalido_reintenta_una_vez_y_mantiene_agy(tmp_path, monkeypatch):
+    """Regla 1: reintenta 1 vez; si se recupera devuelve cuotas OK; si persiste mantiene agy disponible."""
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+
+    # A) Timeout en intento 1, exito en intento 2 -> ok=True tras 2 consultas
+    intentos_rec = {"n": 0}
+
+    def exec_recupera_to(*a, **k):
+        intentos_rec["n"] += 1
+        if intentos_rec["n"] == 1:
+            raise subprocess.TimeoutExpired(cmd="agy", timeout=15)
+        return SimpleNamespace(returncode=0, stdout=json.dumps(_payload_agy_usage()), stderr="")
+
+    cuotas_rec = bolsas_motores.leer_cuotas_agy(cfg, agy_bin="agy-falso.exe", ejecutar=exec_recupera_to)
+    assert cuotas_rec["ok"] is True
+    assert cuotas_rec["intentos_consulta"] == 2
+    assert cuotas_rec["buckets_por_bolsa"]["agy-gemini"]["disponible"] is True
+    assert "cuota_no_verificada" not in cuotas_rec["buckets_por_bolsa"]["agy-gemini"]
+
+    # B) JSON invalido persistente tras reintento -> mantiene bolsas agy con cuota_no_verificada=True
+    intentos_json = {"n": 0}
+
+    def exec_json_roto(*a, **k):
+        intentos_json["n"] += 1
+        return SimpleNamespace(returncode=0, stdout="{json truncado", stderr="")
+
+    cuotas_json = bolsas_motores.leer_cuotas_agy(cfg, agy_bin="agy-falso.exe", ejecutar=exec_json_roto)
+    assert intentos_json["n"] == 2
+    assert cuotas_json["ok"] is False
+    assert cuotas_json["cuota_no_verificada"] is True
+    for bolsa_agy in ("agy-gemini", "agy-claude"):
+        info = cuotas_json["buckets_por_bolsa"][bolsa_agy]
+        assert info["disponible"] is True
+        assert info["cuota_no_verificada"] is True
+        assert info["motivo"] == bolsas_motores.MOTIVO_AGY_USAGE_JSON_INVALIDO
+
+    sel = bolsas_motores.resolver_motor_rol("programador", cuotas=cuotas_json)
+    assert sel["bolsa_id"] == "agy-gemini"
+    assert sel["motor"] == "agy"
+    assert sel["cuota_no_verificada"] is True
+    assert sel["motivo_clasificado"] == bolsas_motores.MOTIVO_AGY_USAGE_JSON_INVALIDO
+
+    # C) agy_no_instalado y auth error NO mantienen bolsas agy ni caen a openrouter
+    intentos_fnf = {"n": 0}
+
+    def exec_fnf(*a, **k):
+        intentos_fnf["n"] += 1
+        raise FileNotFoundError("agy no encontrado")
+
+    cuotas_fnf = bolsas_motores.leer_cuotas_agy(cfg, agy_bin="agy-falso.exe", ejecutar=exec_fnf)
+    assert intentos_fnf["n"] == 1  # NO reintenta binario ausente
+    assert cuotas_fnf["buckets_por_bolsa"]["agy-gemini"]["disponible"] is False
+    with pytest.raises(bolsas_motores.BolsaNoDisponibleError, match=bolsas_motores.MOTIVO_ESCALAR_AUTH_O_BINARIO):
+        bolsas_motores.resolver_motor_rol("documentador", cuotas=cuotas_fnf)
+
+
+def test_paso3_rescate_local_salida_agy_y_reintento_otro_gemini_en_parse_error(tmp_path, monkeypatch):
+    """Regla 2: rescata texto local (JSON embebido/parcial/texto plano); si sigue invalida,
+    reintenta con otro Gemini sin breaker registrando `fallback_parse_error` / `fallback_salida_vacia`."""
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+
+    # A) Rescate local: JSON truncado con `response` valida -> completa en 1 solo intento
+    lanzados_rescate: list[str] = []
+
+    def popen_json_truncado(cmd, stdout=None, stderr=None, **kwargs):
+        lanzados_rescate.append(cmd[cmd.index("--model") + 1])
+        proc = _PopenFalso(
+            returncode=0,
+            stdout='{"status": "SUCCESS", "response": "Analisis rescatado localmente con exito", "usage": {"in',
+        )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_json_truncado)
+    res_resc = lanzar_agente_rol("programador", "rescate local json parcial", detach=False, forzar=True)
+    assert len(lanzados_rescate) == 1
+    assert res_resc["completado"] is True
+    assert res_resc["cierre"]["estado"] == "completado"
+    assert res_resc["cierre"]["rescate_local"] is True
+    assert "Analisis rescatado localmente" in res_resc["cierre"]["response"]
+
+    # B) JSON corrupto sin texto rescatable -> 1 reintento con otro Gemini, sin breaker, motivo fallback_parse_error
+    modelos_pe: list[str] = []
+
+    def popen_parse_error(cmd, stdout=None, stderr=None, **kwargs):
+        mod = cmd[cmd.index("--model") + 1]
+        modelos_pe.append(mod)
+        if len(modelos_pe) == 1:
+            proc = _PopenFalso(returncode=0, stdout='{"status": "SUCCESS", "usage": {"input_to')
+        else:
+            proc = _PopenFalso(
+                returncode=0,
+                stdout=json.dumps({"status": "SUCCESS", "model": mod, "response": "Completado en Gemini high"}),
+            )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_parse_error)
+    res_pe = lanzar_agente_rol("programador", "parse error con reintento gemini", detach=False, forzar=True)
+    assert res_pe["completado"] is True
+    assert modelos_pe == ["gemini-4-neon-medium", "gemini-4-neon-high"]
+    assert res_pe["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_PARSE_ERROR
+    assert res_pe["intentos_motor"][0]["fallo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_PARSE_ERROR
+    assert res_pe["intentos_motor"][1]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_PARSE_ERROR
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+
+    ultima_ledger = ledger.leer_ledger(rutas["ledger"])[-1]
+    assert ultima_ledger["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_PARSE_ERROR
+    assert ultima_ledger["intentos_motor"][1]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_PARSE_ERROR
+
+    # C) Salida vacia pura -> reintenta con siguiente Gemini con `fallback_salida_vacia`
+    modelos_sv: list[str] = []
+
+    def popen_vacia(cmd, stdout=None, stderr=None, **kwargs):
+        mod = cmd[cmd.index("--model") + 1]
+        modelos_sv.append(mod)
+        if len(modelos_sv) == 1:
+            proc = _PopenFalso(
+                returncode=0,
+                stdout=json.dumps({"status": "SUCCESS", "model": mod, "response": "   "}),
+            )
+        else:
+            proc = _PopenFalso(
+                returncode=0,
+                stdout=json.dumps({"status": "SUCCESS", "model": mod, "response": "Resultado valido tras vacia"}),
+            )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_vacia)
+    res_sv = lanzar_agente_rol("programador", "salida vacia con reintento gemini", detach=False, forzar=True)
+    assert res_sv["completado"] is True
+    assert modelos_sv == ["gemini-4-neon-medium", "gemini-4-neon-high"]
+    assert res_sv["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_SALIDA_VACIA
+    assert res_sv["intentos_motor"][1]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_SALIDA_VACIA
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+
+
+@pytest.mark.parametrize(
+    ("stderr_transitorio", "motivo_esperado"),
+    [
+        ("HTTP 503 Service Unavailable: upstream overloaded", bolsas_motores.MOTIVO_REINTENTO_RED_5XX),
+        ("ConnectionResetError: connection reset by peer", bolsas_motores.MOTIVO_REINTENTO_RED_5XX),
+        ("HTTP 429 Too Many Requests: rate limit exceeded, try again", bolsas_motores.MOTIVO_REINTENTO_429_CON_CUOTA),
+    ],
+)
+def test_paso3_red_5xx_y_429_puntual_con_cuota_reintenta_con_backoff_sin_breaker(
+    tmp_path, monkeypatch, stderr_transitorio, motivo_esperado
+):
+    """Regla 3: 5xx/red o 429 puntual con cuota restante -> backoff inyectable + 1 reintento en agy
+    sin bloquear breaker ni excluir grupo_cuota, registrado en intentos_motor y ledger."""
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage(gemini_5h=0.80, gemini_weekly=0.75))
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+
+    esperas: list[float] = []
+    modelos: list[str] = []
+
+    def fake_popen(cmd, stdout=None, stderr=None, **kwargs):
+        mod = cmd[cmd.index("--model") + 1]
+        modelos.append(mod)
+        if len(modelos) == 1:
+            proc = _PopenFalso(returncode=1, stderr=stderr_transitorio)
+        else:
+            proc = _PopenFalso(
+                returncode=0,
+                stdout=json.dumps({"status": "SUCCESS", "model": mod, "response": "OK tras reintento"}),
+            )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
+
+    res = lanzar_agente_rol(
+        "programador",
+        f"probar transitorio {motivo_esperado}",
+        detach=False,
+        forzar=True,
+        dormir_fn=esperas.append,
+    )
+    assert res["completado"] is True
+    assert modelos == ["gemini-4-neon-medium", "gemini-4-neon-medium"]
+    assert esperas == [bolsas_motores.BACKOFF_TRANSITORIO_SEGUNDOS]
+    assert res["motivo_clasificado"] == motivo_esperado
+    assert res["intentos_motor"][0]["fallo_clasificado"] == motivo_esperado
+    assert res["intentos_motor"][1]["motivo_clasificado"] == motivo_esperado
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+
+    ultima = ledger.leer_ledger(rutas["ledger"])[-1]
+    assert ultima["estado"] == "completado"
+    assert ultima["motivo_clasificado"] == motivo_esperado
+    assert ultima["intentos_motor"][1]["motivo_clasificado"] == motivo_esperado
+
+
+def test_paso3_timeout_diff_claro_reintenta_y_diff_ambiguo_escala(tmp_path, monkeypatch):
+    """Regla 4: timeout con diff claro -> 1 reintento con prompt de continuacion (`reintento_timeout`);
+    timeout con diff ambiguo -> detiene y escala (`timeout_cambios_ambiguos`) sin cambiar motor."""
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+    monkeypatch.setattr(runner.presupuesto, "detener_proceso", lambda _pid: True)
+
+    # A) Diff claro (cambios parciales acotados) -> 1 reintento en el mismo modelo con nota de continuacion
+    prompts_recibidos: list[str] = []
+    esperar_llamadas = {"n": 0}
+
+    def fake_esperar_1(*a, **k):
+        esperar_llamadas["n"] += 1
+        return runner._SIGUE_CORRIENDO if esperar_llamadas["n"] == 1 else 0
+
+    def popen_to_claro(cmd, stdout=None, stderr=None, **kwargs):
+        prompts_recibidos.append(cmd[-1])
+        if len(prompts_recibidos) == 1:
+            return _PopenFalso(returncode=-1, expira=True)
+        mod = cmd[cmd.index("--model") + 1]
+        proc = _PopenFalso(
+            returncode=0,
+            stdout=json.dumps({"status": "SUCCESS", "model": mod, "response": "Tarea completada en continuacion"}),
+        )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    diff_claro = bolsas_motores.evaluar_diff_porcelain(" M src/core/bolsas_motores.py\n M src/core/runner.py\n")
+    assert diff_claro["ambiguo"] is False
+    assert diff_claro["estado"] == "cambios_claros"
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_to_claro)
+    monkeypatch.setattr(runner, "_esperar_hijo", fake_esperar_1)
+
+    res_claro = lanzar_agente_rol(
+        "programador",
+        "implementar clasificacion",
+        timeout=5,
+        detach=False,
+        forzar=True,
+        inspeccionar_diff_fn=lambda: diff_claro,
+    )
+    assert res_claro["completado"] is True
+    assert len(prompts_recibidos) == 2
+    assert "[CONTINUACION TRAS TIMEOUT]" in prompts_recibidos[1]
+    assert "src/core/bolsas_motores.py" in prompts_recibidos[1]
+    assert res_claro["motivo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_TIMEOUT
+    assert res_claro["intentos_motor"][0]["fallo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_TIMEOUT
+    assert res_claro["intentos_motor"][1]["motivo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_TIMEOUT
+    assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
+
+    ultima_claro = ledger.leer_ledger(rutas["ledger"])[-1]
+    assert ultima_claro["motivo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_TIMEOUT
+    assert ultima_claro["intentos_motor"][1]["motivo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_TIMEOUT
+
+    # B) Diff ambiguo (conflicto de merge UU) -> detiene en intento 1 y escala sin cambiar motor
+    intentos_amb: list[list[str]] = []
+
+    def popen_to_amb(cmd, stdout=None, stderr=None, **kwargs):
+        intentos_amb.append(list(cmd))
+        return _PopenFalso(returncode=-1, expira=True)
+
+    diff_ambiguo = bolsas_motores.evaluar_diff_porcelain("UU src/core/runner.py\n")
+    assert diff_ambiguo["ambiguo"] is True
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_to_amb)
+    monkeypatch.setattr(runner, "_esperar_hijo", lambda *a, **k: runner._SIGUE_CORRIENDO)
+
+    res_amb = lanzar_agente_rol(
+        "programador",
+        "implementar clasificacion ambigua",
+        timeout=5,
+        detach=False,
+        forzar=True,
+        inspeccionar_diff_fn=lambda: diff_ambiguo,
+    )
+    assert len(intentos_amb) == 1
+    assert res_amb["completado"] is False
+    assert res_amb["timeout"] is True
+    assert res_amb["escalar"] is True
+    assert res_amb["bolsa_id"] == "agy-gemini"
+    assert res_amb["motivo_clasificado"] == bolsas_motores.MOTIVO_TIMEOUT_CAMBIOS_AMBIGUOS
+    assert res_amb["error_cascada"]["cascada_detenida_por"] == bolsas_motores.MOTIVO_TIMEOUT_CAMBIOS_AMBIGUOS
+
+    ultima_amb = ledger.leer_ledger(rutas["ledger"])[-1]
+    assert ultima_amb["estado"] == "detenido_por_timeout"
+    assert ultima_amb["motivo_clasificado"] == bolsas_motores.MOTIVO_TIMEOUT_CAMBIOS_AMBIGUOS
+    assert ultima_amb["intentos_motor"][0]["motivo_clasificado"] == bolsas_motores.MOTIVO_TIMEOUT_CAMBIOS_AMBIGUOS
+
+
+def test_paso3_comando_denegado_capacidad_conserva_reintenta_gemini_y_solo_cline_en_low(
+    tmp_path, monkeypatch
+):
+    """Regla 5: capacidad != seguridad -> (1) conserva si completo; (2) si incompleto, 1 reintento
+    con otro Gemini inyectando comandos permitidos; (3) solo tras fallar cae a Cline en low (NO mid)."""
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+
+    err_capacidad = (
+        "Barrera F2 agy (comando_no_permitido): comando 'get-location' no permitido en agy "
+        "(solo pytest, ruff check y git de lectura). Pide autorizacion a Nexo/Jeremy."
+    )
+
+    # 1) Resultado ya completo pese a comando fuera de allowlist -> conserva sin reintentar
+    llamadas_1: list[list[str]] = []
+
+    def popen_cap_completo(cmd, stdout=None, stderr=None, **kwargs):
+        llamadas_1.append(list(cmd))
+        mod = cmd[cmd.index("--model") + 1]
+        proc = _PopenFalso(
+            returncode=0,
+            stdout=json.dumps({"status": "SUCCESS", "model": mod, "response": "Auditoria finalizada correctamente."}),
+            stderr=err_capacidad,
+        )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_cap_completo)
+    res_cons = lanzar_agente_rol("documentador", "auditar docs", detach=False, forzar=True)
+    assert len(llamadas_1) == 1
+    assert res_cons["completado"] is True
+    assert res_cons["capacidad_conservada"] is True
+    assert res_cons["motivo_clasificado"] == bolsas_motores.MOTIVO_CAPACIDAD_CONSERVADO
+    assert ledger.leer_ledger(rutas["ledger"])[-1]["motivo_clasificado"] == bolsas_motores.MOTIVO_CAPACIDAD_CONSERVADO
+
+    # 2) Incompleto en tier low -> 1 reintento con otro Gemini con comandos permitidos -> falla -> Cline/OpenRouter
+    prompts_low: list[str] = []
+    modelos_low: list[str] = []
+
+    def popen_cap_low(cmd, stdout=None, stderr=None, **kwargs):
+        modelos_low.append(cmd[cmd.index("--model") + 1])
+        prompts_low.append(cmd[-1])
+        if len(modelos_low) <= 2:
+            proc = _PopenFalso(
+                returncode=1,
+                stdout=json.dumps({"status": "SUCCESS", "model": modelos_low[-1], "response": ""}),
+                stderr=err_capacidad,
+            )
+        else:
+            proc = _PopenFalso(returncode=0, stdout=_jsonl_openrouter_ok("Resuelto tras reintento en Cline"))
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_cap_low)
+    res_low = lanzar_agente_rol("documentador", "generar resumen low", detach=False, forzar=True)
+    assert res_low["completado"] is True
+    assert modelos_low == ["gemini-4-neon-low", "gemini-4-neon-medium", "@preset/ejecutor-cohere-fp8"]
+    assert "[COMANDOS PERMITIDOS EN AGY]" in prompts_low[1]
+    assert "[COMANDOS PERMITIDOS EN AGY]" not in prompts_low[2]
+    assert res_low["intentos_motor"][1]["motivo_clasificado"] == bolsas_motores.MOTIVO_REINTENTO_CAPACIDAD_GEMINI
+    assert res_low["intentos_motor"][2]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CAPACIDAD_CLINE
+    assert res_low["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CAPACIDAD_CLINE
+    assert ledger.leer_ledger(rutas["ledger"])[-1]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CAPACIDAD_CLINE
+
+    # 3) Incompleto en tier mid -> 1 reintento con otro Gemini -> si falla detiene y escala, NUNCA Cline ni Claude
+    modelos_mid: list[str] = []
+    prompts_mid: list[str] = []
+
+    def popen_cap_mid(cmd, stdout=None, stderr=None, **kwargs):
+        modelos_mid.append(cmd[cmd.index("--model") + 1])
+        prompts_mid.append(cmd[-1])
+        proc = _PopenFalso(
+            returncode=1,
+            stdout=json.dumps({"status": "SUCCESS", "model": modelos_mid[-1], "response": ""}),
+            stderr=err_capacidad,
+        )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_cap_mid)
+    res_mid = lanzar_agente_rol("programador", "tarea mid capacidad", detach=False, forzar=True)
+    assert res_mid["completado"] is False
+    assert res_mid["escalar"] is True
+    assert modelos_mid == ["gemini-4-neon-medium", "gemini-4-neon-high"]
+    assert "[COMANDOS PERMITIDOS EN AGY]" in prompts_mid[1]
+    assert all(i["bolsa_id"] == "agy-gemini" for i in res_mid["intentos_motor"])
+    assert res_mid["motivo_clasificado"] == bolsas_motores.MOTIVO_CAPACIDAD_ESCALAR
+    ultima_mid = ledger.leer_ledger(rutas["ledger"])[-1]
+    assert ultima_mid["motivo_clasificado"] == bolsas_motores.MOTIVO_CAPACIDAD_ESCALAR
+    assert len(ultima_mid["intentos_motor"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("caso", "exc_o_stderr"),
+    [
+        ("file_not_found", FileNotFoundError("No such file or directory: agy")),
+        ("unauthorized", "HTTP 401 Unauthorized: invalid_api_key"),
+        ("not_logged_in", "Error: User is not logged in"),
+        ("auth_failed", "Authentication failed for agy session"),
+    ],
+)
+def test_paso3_auth_o_binario_ausente_escala_sin_quemar_openrouter_y_persiste_ledger(
+    tmp_path, monkeypatch, caso, exc_o_stderr
+):
+    """Regla 7: auth/binario ausente detiene y escala en intento 1 sin pasar a OpenRouter ni en tier low."""
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+
+    lanzados: list[list[str]] = []
+
+    def fake_popen(cmd, stdout=None, stderr=None, **kwargs):
+        lanzados.append(list(cmd))
+        if isinstance(exc_o_stderr, BaseException):
+            raise exc_o_stderr
+        proc = _PopenFalso(returncode=1, stderr=exc_o_stderr)
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
+
+    res = lanzar_agente_rol("documentador", f"probar auth binario {caso}", detach=False, forzar=True)
+    assert len(lanzados) == 1, f"No debe quemar OpenRouter ante {caso}"
+    assert res["completado"] is False
+    assert res["escalar"] is True
+    assert res["bolsa_id"] == "agy-gemini"
+    assert res["motivo_clasificado"] == bolsas_motores.MOTIVO_ESCALAR_AUTH_O_BINARIO
+    assert res["error_cascada"]["cascada_detenida_por"] == bolsas_motores.MOTIVO_ESCALAR_AUTH_O_BINARIO
+
+    ultima = ledger.leer_ledger(rutas["ledger"])[-1]
+    assert ultima["estado"] == "fallido"
+    assert ultima["escalar"] is True
+    assert ultima["motivo_clasificado"] == bolsas_motores.MOTIVO_ESCALAR_AUTH_O_BINARIO
+    assert ultima["intentos_motor"][0]["motivo_clasificado"] == bolsas_motores.MOTIVO_ESCALAR_AUTH_O_BINARIO
+
+
+def test_paso3_secretos_y_topes_cortan_inmediato_sin_cambiar_motor_y_quedan_en_ledger(
+    tmp_path, monkeypatch
+):
+    """Regla 6: secretos detectados y frenos (tope/iteraciones/tiempo) cortan de inmediato sin
+    cambiar de motor (incluso en tier low) y dejan motivo_clasificado + intentos_motor en ledger."""
+    rutas = _aislar_entorno(tmp_path, monkeypatch)
+    cfg = bolsas_motores.cargar_config(rutas["config"])
+    cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
+    monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
+
+    lanzados: list[list[str]] = []
+
+    def popen_secreto(cmd, stdout=None, stderr=None, **kwargs):
+        lanzados.append(list(cmd))
+        proc = _PopenFalso(
+            returncode=1,
+            stderr="Barrera F2 agy (secretos): POSIBLE SECRETO detectado en salida",
+        )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen_secreto)
+    res_sec = lanzar_agente_rol("documentador", "prueba secretos low", detach=False, forzar=True)
+    assert len(lanzados) == 1
+    assert res_sec["completado"] is False
+    assert res_sec["escalar"] is True
+    assert res_sec["bolsa_id"] == "agy-gemini"
+    assert res_sec["motivo_clasificado"] == bolsas_motores.MOTIVO_CORTE_SECRETOS
+    assert res_sec["error_cascada"]["cascada_detenida_por"] == "secretos_detectados"
+
+    ultima_sec = ledger.leer_ledger(rutas["ledger"])[-1]
+    assert ultima_sec["motivo_clasificado"] == bolsas_motores.MOTIVO_CORTE_SECRETOS
+    assert ultima_sec["intentos_motor"][0]["motivo_clasificado"] == bolsas_motores.MOTIVO_CORTE_SECRETOS
+
 
 
 

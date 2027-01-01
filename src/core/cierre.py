@@ -186,11 +186,19 @@ def _cierre_cortado_comun(ruta_salida, meta, estado, costo, num_iteraciones, **c
     parcial = extraer_resumen_parcial(
         ruta_salida, iteraciones=int(num_iteraciones), incluir_texto=_permite_texto_parcial(meta.get("agent_id")),
     )
+    motivos_corte = {
+        "detenido_por_tope": bolsas_motores.MOTIVO_CORTE_TOPE,
+        "detenido_por_iteraciones": bolsas_motores.MOTIVO_CORTE_ITERACIONES,
+        "detenido_por_tiempo": bolsas_motores.MOTIVO_CORTE_TIEMPO,
+    }
+    traza_corte = bolsas_motores.extraer_traza_motor(meta)
+    if estado in motivos_corte:
+        traza_corte["motivo_clasificado"] = motivos_corte[estado]
     cierre = {
         "estado": estado,
         "agent_id": meta["agent_id"],
         "clave": meta["clave"],
-        **bolsas_motores.extraer_traza_motor(meta),
+        **traza_corte,
         **_extras_de_tope(meta),
         **campos_extra,
         "costo_usd": round(float(costo), 9),
@@ -384,6 +392,7 @@ def cerrar_despacho(
     if proc.veredicto in ("MISMATCH", "ROL_DESCONOCIDO"):
         estado = "procedencia_rechazada"
         verificado = False
+        procedencia["motivo_clasificado"] = bolsas_motores.MOTIVO_CORTE_PROCEDENCIA
         logger.error(f"Procedencia rechazada para '{meta['agent_id']}': {proc.veredicto} real={proc.modelo_real!r}")
         # H-7: el rechazo es un FALLO DURO, no un aviso. Se anota en el ledger (modelo declarado,
         # modelo real, costo y verificado=false) para que quede rastro y se deja una alerta local
@@ -401,6 +410,7 @@ def cerrar_despacho(
         registrar_alerta_procedencia(alerta)
     elif barrera_cierre is not None:
         estado, verificado = "detenido_por_barrera", False
+        procedencia["motivo_clasificado"] = bolsas_motores.MOTIVO_CORTE_SEGURIDAD
         logger.warning(f"Despacho '{meta['agent_id']}' DETENIDO por barrera F2 ({barrera_cierre['regla']})")
         anotar_despacho(
             meta["clave"], Path(meta["panel"]), estado=estado,
@@ -437,6 +447,8 @@ def cerrar_despacho(
         "verificado": verificado,
         **metricas,
     }
+    if "motivo_clasificado" in procedencia:
+        cierre["motivo_clasificado"] = procedencia["motivo_clasificado"]
     if barrera_cierre is not None:
         cierre["barrera"] = barrera_cierre
     if aviso_telegram is not None:

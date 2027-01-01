@@ -257,31 +257,15 @@ def lanzar_agente_rol(
     modelo=None,
     politica=None,
     motivo_override=None,
+    dormir_fn=None,
+    inspeccionar_diff_fn=None,
 ):
-    """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md.
+    """Genera (spawn) un agente con el modelo EXACTO declarado en su SKILL.md o bolsa `agy`.
 
-    Es la via programatica real: invoca cline-cli.exe con --provider/--model/--system,
-    de modo que cada rol corre SIEMPRE con su modelo optimo, sin depender de la UI.
-
-    dry_run=True devuelve el comando construido sin ejecutarlo (para QA/tests).
-
-    detach=True ejecuta el hijo en SEGUNDO PLANO con espera acotada (`espera` segundos): si el hijo
-    termina dentro de la ventana se devuelve el resultado normal; si no, su `pid` + las rutas de
-    salida (`salida`/`error`). Evita que el limite del shell (~30s) mate un despacho largo.
-
-    Tope de costo (S2.21, H-5): `tope_usd` (defecto: config `tope_usd_por_despacho`) es el tope de
-    ESTA corrida y `flujo` agrupa varias con un tope acumulado (`tope_usd_por_flujo`, o
-    `tope_flujo_usd`); si el flujo ya gasto su tope NO se lanza nada (`bloqueado_por_presupuesto`, rc 4).
-
-    Limite de iteraciones (encargo 26): `max_iteraciones` (defecto: config) cuenta los
-    `iteration_start` del arbol; al superarse el cierre queda `detenido_por_iteraciones` (`<= 0` lo desactiva).
-
-    Freno por TIEMPO (26-dic-2026, el PRIMARIO): `max_minutos` (defecto: el del rol) se mide desde el
-    `ts` del `meta.json`; al superarse el cierre queda `detenido_por_tiempo` (`<= 0` lo desactiva).
-
-    Proposito de llave (S2.31): `proposito` (o `ECOSISTEMA_PROPOSITO_LLAVE`) decide QUE llave usa el
-    hijo; `diario` (defecto) no cambia nada y `pruebas-juez` pone la llave de pruebas solo en su entorno.
-    Fail-closed: proposito desconocido o llave ausente => no se lanza nada y el error nunca da el valor.
+    Soporta `dry_run`, `detach` con espera acotada, frenos FinOps (`tope_usd`, `flujo`,
+    `max_iteraciones`, `max_minutos`), proposito de llave (S2.31), cascada multi-bolsa por tiers
+    y clasificacion de fallos con reintentos/escalamiento acotados (`dormir_fn` e
+    `inspeccionar_diff_fn` inyectables para pruebas hermeticas).
     """
     # Alias legado -> id del SSOT: `--agent rol-aula` y `--agent programador` son
     # el MISMO despacho (misma clave de idempotencia). Antes del cortacircuito y del ledger.
@@ -363,22 +347,33 @@ def lanzar_agente_rol(
             logger.warning(bloqueo_lock["motivo"])
             return _con_nombre_operativo({**bloqueo_lock, "agent_id": agent_id, "clave": clave}, agent_id)
 
-    estado_fb = bolsas_motores.iniciar_estado_fallback(bolsa, modelo, motivo_override=motivo_override)
+    estado_fb = bolsas_motores.iniciar_estado_fallback(
+        bolsa, modelo, motivo_override=motivo_override, task=task
+    )
 
     while True:
-        seleccion, cierre_fb = bolsas_motores.resolver_siguiente_bolsa(
-            agent_id, estado_fb, politica=politica, dry_run=dry_run
-        )
+        try:
+            seleccion, cierre_fb = bolsas_motores.resolver_siguiente_bolsa(
+                agent_id, estado_fb, politica=politica, dry_run=dry_run
+            )
+        except bolsas_motores.BolsaNoDisponibleError as exc:
+            if not dry_run:
+                bolsas_motores.anotar_escalamiento_sin_bolsa(
+                    agent_id, exc, clave, panel, politica=politica
+                )
+            raise
         if cierre_fb is not None:
+            bolsas_motores.persistir_cierre_escalamiento_ledger(cierre_fb, clave, panel)
             return _con_nombre_operativo(cierre_fb, agent_id)
         assert seleccion is not None
         provider, model, prioridad = seleccion["provider"], seleccion["model"], seleccion["prioridad"]
         motor_pub = "openrouter" if seleccion["motor"] == "cline" else seleccion["motor"]
         fallback_str = " -> ".join(estado_fb["bolsas_saltadas"]) if estado_fb["bolsas_saltadas"] else None
         traza_motor = bolsas_motores.traza_motor_de_seleccion(seleccion, estado_fb)
+        tarea_actual = estado_fb.get("task_override") or task
 
         cmd, env, env_vigilante = bolsas_motores.preparar_ejecucion(
-            agent_id, task, seleccion,
+            agent_id, tarea_actual, seleccion,
             timeout=timeout, json_output=json_output, yolo=yolo,
             profundidad=profundidad, proposito=proposito,
             construir_cline_fn=construir_comando,
@@ -491,7 +486,14 @@ def lanzar_agente_rol(
                 if proc_pid is not None:
                     liberar_lock_workspace(clave=clave, pid=proc_pid)
 
-        final = bolsas_motores.avanzar_o_cerrar_fallback(seleccion, resultado, estado_fb)
+        final = bolsas_motores.avanzar_o_cerrar_fallback(
+            seleccion,
+            resultado,
+            estado_fb,
+            dormir_fn=dormir_fn,
+            inspeccionar_diff_fn=inspeccionar_diff_fn,
+        )
         if final is None:
             continue
+        bolsas_motores.persistir_cierre_escalamiento_ledger(final, clave, panel)
         return _con_nombre_operativo(final, agent_id)

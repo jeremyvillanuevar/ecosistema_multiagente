@@ -11,14 +11,111 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
+import time
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from src.core import contexto_workspace, presupuesto, roles_repo
+from src.core.clasificacion_fallos import (  # noqa: F401
+    _CAPACIDAD_REASONS,
+    _ESTADOS_CONFLICTO_GIT,
+    _MAX_TEXTO_STUB,
+    _MOTIVOS_CLASIFICADOS_EXACTOS,
+    _PATRON_429_PUNTUAL,
+    _PATRON_AUTH_O_BINARIO,
+    _PATRON_CAPACIDAD_COMANDO,
+    _PATRON_CUOTA_AGOTADA,
+    _PATRON_CUOTA_EXPLICITA_AGOTADA,
+    _PATRON_ERROR_MOTOR,
+    _PATRON_FALLBACK_AGY,
+    _PATRON_RED_5XX,
+    _PATRON_SEGURIDAD_GUARD_AGY,
+    _PATRON_SEGURIDAD_NIVEL2,
+    _PATRON_SEGURIDAD_PERMISO,
+    _PATRON_SEGURIDAD_RUTA_O_DESTRUCTIVO,
+    _PATRON_SEGURIDAD_SECRETOS,
+    _PATRON_STUB_EXACTO,
+    _PATRON_STUB_PREFIJO,
+    _POPEN_ORIGINAL,
+    _RE_CAMPO_TEXTO_JSON_PARCIAL,
+    _RE_LINEA_CLAVE_JSON,
+    CATEGORIA_429_CON_CUOTA,
+    CATEGORIA_AUTH_O_BINARIO,
+    CATEGORIA_CAPACIDAD,
+    CATEGORIA_CUOTA_AGOTADA,
+    CATEGORIA_ERROR_TAREA,
+    CATEGORIA_OK,
+    CATEGORIA_PARSE_ERROR,
+    CATEGORIA_RED_5XX,
+    CATEGORIA_SALIDA_VACIA,
+    CATEGORIA_SEGURIDAD,
+    CATEGORIA_TIMEOUT,
+    CATEGORIA_TOPE,
+    CATEGORIA_VALIDACION,
+    COMANDOS_PERMITIDOS_AGY_RESUMEN,
+    MAX_ARCHIVOS_DIFF_CLARO,
+    MOTIVO_AGY_USAGE_JSON_INVALIDO,
+    MOTIVO_AGY_USAGE_TIMEOUT,
+    MOTIVO_CAPACIDAD_CONSERVADO,
+    MOTIVO_CAPACIDAD_ESCALAR,
+    MOTIVO_CASCADA_DEFAULT,
+    MOTIVO_CORTE_ITERACIONES,
+    MOTIVO_CORTE_PROCEDENCIA,
+    MOTIVO_CORTE_SECRETOS,
+    MOTIVO_CORTE_SEGURIDAD,
+    MOTIVO_CORTE_TIEMPO,
+    MOTIVO_CORTE_TOPE,
+    MOTIVO_ERROR_TAREA,
+    MOTIVO_ESCALAR_AUTH_O_BINARIO,
+    MOTIVO_FALLBACK_AUTH,
+    MOTIVO_FALLBACK_BINARIO,
+    MOTIVO_FALLBACK_BREAKER,
+    MOTIVO_FALLBACK_CAPACIDAD_CLINE,
+    MOTIVO_FALLBACK_CUOTA,
+    MOTIVO_FALLBACK_ERROR_MOTOR,
+    MOTIVO_FALLBACK_HEADLESS,
+    MOTIVO_FALLBACK_PARSE_ERROR,
+    MOTIVO_FALLBACK_SALIDA_VACIA,
+    MOTIVO_FALLBACK_VALIDACION,
+    MOTIVO_OVERRIDE_AGY,
+    MOTIVO_OVERRIDE_EXCEPCION,
+    MOTIVO_REINTENTO_429_CON_CUOTA,
+    MOTIVO_REINTENTO_CAPACIDAD_GEMINI,
+    MOTIVO_REINTENTO_RED_5XX,
+    MOTIVO_REINTENTO_TIMEOUT,
+    MOTIVO_TIMEOUT_CAMBIOS_AMBIGUOS,
+    PISO_RESERVA_DEFAULT,
+    _detectar_auth_o_binario,
+    _detectar_denegacion_capacidad,
+    _detectar_denegacion_seguridad,
+    _es_denied_actions_solo_capacidad,
+    _es_error_auth_o_binario,
+    _es_motivo_cuota_agotada,
+    _extraer_jsonl_acumulado,
+    _extraer_objetos_json_embebidos,
+    _inspeccionar_salida_agy,
+    _lineas_json,
+    _motivo_salida_no_sustantiva,
+    _nombres_acciones_denegadas,
+    _parece_json_corrupto,
+    _rescatar_lineas_texto_util,
+    _rescatar_response_json_parcial,
+    _textos_say_cline,
+    _tiene_cuota_restante,
+    clasificar_fallo_ejecucion,
+    clasificar_motivo_fallback,
+    construir_nota_continuacion_timeout,
+    es_error_fallback_agy,
+    evaluar_diff_porcelain,
+    extraer_texto_salida,
+    inspeccionar_diff_workspace,
+    inyectar_comandos_permitidos_prompt,
+    parsear_salida_agy,
+    rescatar_salida_local_agy,
+)
 from src.core.consola import habilitar_utf8
 from src.core.cortacircuito import entorno_hijo
 from src.core.gate_modelos import (
@@ -45,16 +142,8 @@ POLITICA_SOLO_BOLSA = "solo-bolsa"
 POLITICA_OPENROUTER = "openrouter"
 POLITICAS_VALIDAS = (POLITICA_CASCADA, POLITICA_SOLO_BOLSA, POLITICA_OPENROUTER)
 
-MOTIVO_CASCADA_DEFAULT = "cascada_default"
-MOTIVO_OVERRIDE_AGY = "override_agy"
-MOTIVO_OVERRIDE_EXCEPCION = "override_excepcion"
-MOTIVO_FALLBACK_CUOTA = "fallback_cuota"
-MOTIVO_FALLBACK_BREAKER = "fallback_breaker"
-MOTIVO_FALLBACK_AUTH = "fallback_auth"
-MOTIVO_FALLBACK_BINARIO = "fallback_binario"
-MOTIVO_FALLBACK_VALIDACION = "fallback_validacion"
-MOTIVO_FALLBACK_HEADLESS = "fallback_headless"
-MOTIVO_FALLBACK_ERROR_MOTOR = "fallback_error_motor"
+BACKOFF_TRANSITORIO_SEGUNDOS = 2.0
+_dormir_backoff = time.sleep
 
 MIN_LEN_MOTIVO_OVERRIDE = 5
 MAX_LEN_MOTIVO_OVERRIDE = 200
@@ -71,40 +160,6 @@ _CAMPOS_TRAZA_MOTOR = (
 
 TIMEOUT_CUOTAS_SEGUNDOS = 15
 COOLDOWN_DEFAULT_MIN = 30
-PISO_RESERVA_DEFAULT = 0.10
-
-_PATRON_FALLBACK_AGY = re.compile(
-    r"quota|exhaust|rate.?limit|resource_exhausted|(?:^|\D)429(?:\D|$)|limit reached|"
-    r"not logged in|unauthenticated|auth.*required|session.*expired|"
-    r"no such file|cannot find|not recognized",
-    re.IGNORECASE,
-)
-_PATRON_AUTH_O_BINARIO = re.compile(
-    r"not logged in|unauthenticated|auth.*required|session.*expired|"
-    r"no such file|cannot find|not recognized",
-    re.IGNORECASE,
-)
-_PATRON_CUOTA_AGOTADA = re.compile(
-    r"quota|resource_exhausted|exhaust|rate.?limit|(?:^|\D)429(?:\D|$)|limit.?reached|"
-    r"piso_reserva|cuota_baja_piso|cuota_grupo_agotada|circuit_breaker|\bbreaker\b",
-    re.IGNORECASE,
-)
-_PATRON_SEGURIDAD_NIVEL2 = re.compile(
-    r"\(nivel_2\)|\bnivel[\s_]?2\b[^\n]*(?:deneg|bloque|prohib|aprobaci|barrera|headless|no es supervisado)"
-    r"|(?:deneg|bloque|barrera)[^\n]*\bnivel[\s_]?2\b",
-    re.IGNORECASE,
-)
-_PATRON_SEGURIDAD_GUARD_AGY = re.compile(
-    r"barrera\s+f2\s+agy|guard_agy|denied by pre-tool hook|"
-    r"\b(?:frontera_roles|ruta_protegida|fuera_del_repo|herramienta_denegada|"
-    r"comando_no_permitido|comando_encadenado|modo_planificador)\b",
-    re.IGNORECASE,
-)
-_PATRON_SEGURIDAD_PERMISO = re.compile(
-    r"permission\s+denied|matches\s+user-configured\s+deny\s+rule|"
-    r"acciones_denegadas_headless|denied_actions",
-    re.IGNORECASE,
-)
 
 
 class BolsaNoDisponibleError(RuntimeError):
@@ -294,29 +349,7 @@ def reset_breaker(bolsa_id: str | None = None, *, ruta: Path | str | None = None
     return estado
 
 
-# --- Lectura de cuotas en vivo (`agy usage --json`) y clasificacion de errores ---
-
-
-def es_error_fallback_agy(
-    returncode: int | None,
-    stderr: str = "",
-    error_texto: str = "",
-) -> tuple[bool, str]:
-    """Devuelve `(True, motivo)` SOLO ante cuota/rate-limit/auth/binario ausente.
-
-    Nunca devuelve True para errores normales de tarea ni timeouts.
-    """
-    err_json = (error_texto or "").strip()
-    if (returncode is None or returncode == 0) and not err_json:
-        return False, ""
-    combinado = f"{stderr or ''}\n{err_json}".strip()
-    if not combinado:
-        return False, ""
-    coincidencia = _PATRON_FALLBACK_AGY.search(combinado)
-    if not coincidencia:
-        return False, ""
-    token = re.sub(r"\s+", "_", coincidencia.group(0).strip().lower())
-    return True, f"fallback_agy:{token}"
+# --- Lectura de cuotas en vivo (`agy usage --json`) ---
 
 
 def _evaluar_bolsa_en_grupos(bolsa_id: str, bolsa_cfg: dict, grupos: list[dict]) -> dict:
@@ -408,59 +441,121 @@ def _resultado_cuotas_error(config: dict, motivo: str) -> dict:
     return {"ok": False, "error": motivo, "grupos": [], "buckets_por_bolsa": por_bolsa}
 
 
+def _resultado_cuotas_no_verificadas(
+    config: dict,
+    motivo: str,
+    *,
+    error_original: str,
+    intentos: int = 1,
+) -> dict:
+    """Devuelve bolsas `agy` disponibles con `cuota_no_verificada=True` para intentar `agy`."""
+    por_bolsa = {}
+    for bolsa_id, cfg in (config.get("bolsas") or {}).items():
+        if isinstance(cfg, dict) and cfg.get("motor") == "agy":
+            por_bolsa[bolsa_id] = {
+                "disponible": True,
+                "cuota_no_verificada": True,
+                "motivo": motivo,
+                "buckets": [],
+                "piso_reserva_fraccion": float(cfg.get("piso_reserva_fraccion", PISO_RESERVA_DEFAULT)),
+                "reset_time_bloqueo": None,
+            }
+    return {
+        "ok": False,
+        "error": motivo,
+        "error_original": error_original,
+        "cuota_no_verificada": True,
+        "intentos_consulta": intentos,
+        "grupos": [],
+        "buckets_por_bolsa": por_bolsa,
+    }
+
+
 def leer_cuotas_agy(
     config: dict | None = None,
     *,
     agy_bin: str | None = None,
     ejecutar=None,
     timeout_s: int = TIMEOUT_CUOTAS_SEGUNDOS,
+    reintentos_consulta: int = 1,
 ) -> dict:
-    """Ejecuta `agy usage --json` (sin gastar tokens) y resume cuotas por cada bolsa `agy`."""
+    """Ejecuta `agy usage --json` (sin gastar tokens) y resume cuotas por cada bolsa `agy`.
+
+    Ante `TimeoutExpired` o `JSONDecodeError`, reintenta `reintentos_consulta` veces (por defecto
+    1 vez). Si sigue fallando por timeout o JSON invalido (NO por `agy_no_instalado` ni error de
+    autenticacion), mantiene las bolsas `agy` como `disponible: True` con
+    `cuota_no_verificada: True` para que `resolver_motor_rol` intente ejecutar `agy` igualmente.
+    """
     cfg = cargar_config() if config is None else config
     binario = agy_bin or roles_repo.encontrar_agy()
     if not binario:
         return _resultado_cuotas_error(cfg, "agy_no_instalado")
     correr = ejecutar or subprocess.run
-    try:
-        proc = correr(
-            [binario, "usage", "--json"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_s,
-            check=False,
-        )
-    except FileNotFoundError:
-        return _resultado_cuotas_error(cfg, "agy_no_instalado")
-    except subprocess.TimeoutExpired:
-        return _resultado_cuotas_error(cfg, f"agy_usage_timeout_{timeout_s}s")
-    except OSError as exc:
-        return _resultado_cuotas_error(cfg, f"agy_usage_oserror:{type(exc).__name__}")
+    total_intentos = max(1, int(reintentos_consulta) + 1)
 
-    if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout or "").strip()[:200]
-        return _resultado_cuotas_error(cfg, f"agy_usage_rc_{proc.returncode}:{err}")
+    for intento in range(1, total_intentos + 1):
+        try:
+            proc = correr(
+                [binario, "usage", "--json"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_s,
+                check=False,
+            )
+        except FileNotFoundError:
+            return _resultado_cuotas_error(cfg, "agy_no_instalado")
+        except subprocess.TimeoutExpired:
+            if intento < total_intentos:
+                continue
+            return _resultado_cuotas_no_verificadas(
+                cfg,
+                MOTIVO_AGY_USAGE_TIMEOUT,
+                error_original=f"agy_usage_timeout_{timeout_s}s",
+                intentos=intento,
+            )
+        except OSError as exc:
+            return _resultado_cuotas_error(cfg, f"agy_usage_oserror:{type(exc).__name__}")
 
-    try:
-        datos = json.loads(proc.stdout or "")
-    except json.JSONDecodeError:
-        return _resultado_cuotas_error(cfg, "agy_usage_json_invalido")
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "").strip()[:200]
+            return _resultado_cuotas_error(cfg, f"agy_usage_rc_{proc.returncode}:{err}")
 
-    if not isinstance(datos, dict) or str(datos.get("status", "")).upper() != "SUCCESS":
-        err = str(datos.get("error") or datos.get("status") or "error") if isinstance(datos, dict) else "error"
-        return _resultado_cuotas_error(cfg, f"agy_usage_error:{err[:160]}")
+        try:
+            datos = json.loads(proc.stdout or "")
+        except json.JSONDecodeError:
+            if intento < total_intentos:
+                continue
+            return _resultado_cuotas_no_verificadas(
+                cfg,
+                MOTIVO_AGY_USAGE_JSON_INVALIDO,
+                error_original="agy_usage_json_invalido",
+                intentos=intento,
+            )
 
-    grupos = (((datos.get("command") or {}).get("data") or {}).get("groups")) or []
-    if not isinstance(grupos, list):
-        grupos = []
+        if not isinstance(datos, dict) or str(datos.get("status", "")).upper() != "SUCCESS":
+            err = str(datos.get("error") or datos.get("status") or "error") if isinstance(datos, dict) else "error"
+            return _resultado_cuotas_error(cfg, f"agy_usage_error:{err[:160]}")
 
-    por_bolsa = {}
-    for bolsa_id, bcfg in (cfg.get("bolsas") or {}).items():
-        if isinstance(bcfg, dict) and bcfg.get("motor") == "agy":
-            por_bolsa[bolsa_id] = _evaluar_bolsa_en_grupos(bolsa_id, bcfg, grupos)
+        grupos = (((datos.get("command") or {}).get("data") or {}).get("groups")) or []
+        if not isinstance(grupos, list):
+            grupos = []
 
-    return {"ok": True, "error": None, "grupos": grupos, "buckets_por_bolsa": por_bolsa}
+        por_bolsa = {}
+        for bolsa_id, bcfg in (cfg.get("bolsas") or {}).items():
+            if isinstance(bcfg, dict) and bcfg.get("motor") == "agy":
+                por_bolsa[bolsa_id] = _evaluar_bolsa_en_grupos(bolsa_id, bcfg, grupos)
+
+        return {
+            "ok": True,
+            "error": None,
+            "grupos": grupos,
+            "buckets_por_bolsa": por_bolsa,
+            "intentos_consulta": intento,
+        }
+
+    return _resultado_cuotas_error(cfg, "agy_usage_error:sin_intentos")
 
 
 # --- Resolucion de bolsa / motor / modelo por rol ---
@@ -656,13 +751,6 @@ def _registrar_descarte(
     descartadas.append(entrada)
 
 
-def _es_motivo_cuota_agotada(texto: str | None) -> bool:
-    """True si el motivo corresponde a agotamiento real de cuota / 429 / piso / breaker."""
-    if not texto:
-        return False
-    return bool(_PATRON_CUOTA_AGOTADA.search(str(texto)))
-
-
 def _grupo_cuota_de_bolsa(
     bolsa_id: str,
     *,
@@ -715,80 +803,6 @@ def _pasos_restantes_de_seleccion(
             grp = _grupo_cuota_de_bolsa(bid, config=config)
             pasos.append((bid, None, grp))
     return pasos
-
-
-def _detectar_denegacion_seguridad(
-    resultado: dict,
-    obj: dict | None = None,
-    validacion: dict | None = None,
-) -> str | None:
-    """Devuelve el motivo si el resultado refleja una DENEGACION DE SEGURIDAD (corte duro).
-
-    Cubre `detenido_por_barrera`, `procedencia_rechazada`, `acciones_denegadas_headless` /
-    `denied_actions`, `Permission denied`, bloqueos de `guard_agy` (`Barrera F2 agy`) y
-    denegaciones de escritura Nivel 2. Una denegacion de seguridad NUNCA debe caer a
-    Cline/OpenRouter ni reintentar en otra bolsa.
-    """
-    cierre_res = resultado.get("cierre") if isinstance(resultado.get("cierre"), dict) else {}
-    for estado in (resultado.get("estado"), cierre_res.get("estado")):
-        if estado in ("procedencia_rechazada", "detenido_por_barrera"):
-            return str(estado)
-
-    for motivo_f in (resultado.get("motivo_fallo"), cierre_res.get("motivo_fallo")):
-        if motivo_f == "acciones_denegadas_headless":
-            return "acciones_denegadas_headless"
-
-    denied_cierre = cierre_res.get("denied_actions")
-    if isinstance(denied_cierre, list) and len(denied_cierre) > 0:
-        return "acciones_denegadas_headless"
-
-    stdout_str = str(resultado.get("stdout") or "")
-    parsed = obj if isinstance(obj, dict) else (parsear_salida_agy(stdout_str) if stdout_str.strip() else None)
-    if isinstance(parsed, dict) and _inspeccionar_salida_agy(parsed)["tiene_denied"]:
-        return "acciones_denegadas_headless"
-    for linea_obj in _lineas_json(stdout_str):
-        denied = linea_obj.get("denied_actions")
-        if isinstance(denied, list) and len(denied) > 0:
-            return "acciones_denegadas_headless"
-
-    fuentes_error: list[str] = [
-        str(resultado.get("stderr") or ""),
-        str(resultado.get("motivo") or ""),
-        str(resultado.get("motivo_fallo") or ""),
-        str(cierre_res.get("error") or ""),
-        str(cierre_res.get("motivo_fallo") or ""),
-        str((parsed or {}).get("error") or ""),
-    ]
-    if isinstance(validacion, dict) and not validacion.get("ok", True):
-        fuentes_error.append(str(validacion.get("motivo") or ""))
-
-    # Respuesta corta o de un despacho no completado/fallido (evita falsos positivos en prosa larga OK).
-    resp_texto = ""
-    if isinstance(parsed, dict) and isinstance(parsed.get("response"), str):
-        resp_texto = parsed["response"].strip()
-    elif isinstance(cierre_res.get("response"), str):
-        resp_texto = cierre_res["response"].strip()
-    rc = resultado.get("returncode")
-    no_exito = (
-        not resultado.get("completado")
-        or (rc is not None and rc != 0)
-        or (isinstance(validacion, dict) and not validacion.get("ok", True))
-    )
-    if resp_texto and (len(resp_texto) <= 300 or no_exito and len(resp_texto) <= 600):
-        fuentes_error.append(resp_texto)
-
-    combinado = "\n".join(s for s in fuentes_error if s.strip())
-    if not combinado:
-        return None
-    if _PATRON_SEGURIDAD_NIVEL2.search(combinado):
-        return "denegacion_nivel_2"
-    if _PATRON_SEGURIDAD_GUARD_AGY.search(combinado):
-        return "bloqueo_guard_agy"
-    if _PATRON_SEGURIDAD_PERMISO.search(combinado):
-        if "acciones_denegadas_headless" in combinado.lower() or "denied_actions" in combinado.lower():
-            return "acciones_denegadas_headless"
-        return "permission_denied"
-    return None
 
 
 def _es_override_arranque_cline(
@@ -869,61 +883,6 @@ def validar_override_motor(
     return True, saneado
 
 
-def clasificar_motivo_fallback(motivo_texto: str | None) -> str:
-    """Clasifica un motivo crudo de descarte/salto en una constante `MOTIVO_FALLBACK_*`."""
-    txt = str(motivo_texto or "").strip().lower()
-    if not txt:
-        return MOTIVO_FALLBACK_ERROR_MOTOR
-    if txt.startswith("validacion:"):
-        return MOTIVO_FALLBACK_VALIDACION
-    if txt.startswith("circuit_breaker:") or "circuit_breaker" in txt or "breaker" in txt:
-        return MOTIVO_FALLBACK_BREAKER
-    if (
-        "acciones_denegadas_headless" in txt
-        or "respuesta_vacia_agy" in txt
-        or "denied_actions" in txt
-        or "headless" in txt
-    ):
-        return MOTIVO_FALLBACK_HEADLESS
-    if (
-        "agy_no_instalado" in txt
-        or "no_such_file" in txt
-        or "no such file" in txt
-        or "cannot_find" in txt
-        or "cannot find" in txt
-        or "not_recognized" in txt
-        or "not recognized" in txt
-        or "binario" in txt
-    ):
-        return MOTIVO_FALLBACK_BINARIO
-    if (
-        "not_logged_in" in txt
-        or "not logged in" in txt
-        or "unauthenticated" in txt
-        or "unauthorized" in txt
-        or "unauthorised" in txt
-        or "auth" in txt
-        or "session_expired" in txt
-        or "session expired" in txt
-        or "invalid_api_key" in txt
-        or "invalid api key" in txt
-        or re.search(r"(?:^|\D)401(?:\D|$)", txt)
-    ):
-        return MOTIVO_FALLBACK_AUTH
-    if (
-        "cuota" in txt
-        or "quota" in txt
-        or "exhaust" in txt
-        or "rate_limit" in txt
-        or "rate limit" in txt
-        or "limit_reached" in txt
-        or "limit reached" in txt
-        or re.search(r"(?:^|\D)429(?:\D|$)", txt)
-    ):
-        return MOTIVO_FALLBACK_CUOTA
-    return MOTIVO_FALLBACK_ERROR_MOTOR
-
-
 def resolver_motor_rol(
     agent_id: str,
     bolsa_override: str | None = None,
@@ -977,9 +936,10 @@ def resolver_motor_rol(
     cuotas_cache = cuotas
     descartadas: list[dict[str, str]] = []
     descartadas_antes_sel: list[dict[str, str]] = []
-    elegibles: list[tuple[str, dict, str, str]] = []
+    elegibles: list[tuple[str, dict, str, str, dict | None]] = []
     pasos_elegibles_vistos: set[tuple[str, str]] = set()
     override_modelo_aplicado = False
+    error_auth_binario_agy: str | None = None
 
     for bolsa_id, modelo_paso in pasos_candidatos:
         bcfg = bolsas.get(bolsa_id)
@@ -1013,6 +973,7 @@ def resolver_motor_rol(
             continue
 
         motor = str(bcfg.get("motor") or "")
+        info_cuota_paso: dict | None = None
         if motor == "agy":
             if cuotas_cache is None:
                 cuotas_cache = leer_cuotas_agy(cfg, agy_bin=agy_bin, ejecutar=ejecutar_cuotas)
@@ -1023,6 +984,8 @@ def resolver_motor_rol(
                     or cuotas_cache.get("error")
                     or "cuota_no_disponible"
                 )
+                if _es_error_auth_o_binario(str(motivo_c)):
+                    error_auth_binario_agy = str(motivo_c)
                 if grupo_cuota:
                     grupos_excluidos.add(str(grupo_cuota))
                 _registrar_descarte(descartadas, bolsa_id, str(motivo_c))
@@ -1036,6 +999,7 @@ def resolver_motor_rol(
                         ruta=ruta_breaker_path,
                     )
                 continue
+            info_cuota_paso = dict(info_cuota)
 
         usar_override_modelo = (
             modelo_override is not None
@@ -1070,7 +1034,18 @@ def resolver_motor_rol(
             if descartadas:
                 bolsas_desc = list(dict.fromkeys(d["bolsa_id"] for d in descartadas))
                 motivo_sel += f"; tras_descartar={','.join(bolsas_desc)}"
-        elegibles.append((bolsa_id, bcfg, model_paso, motivo_sel))
+        elegibles.append((bolsa_id, bcfg, model_paso, motivo_sel, info_cuota_paso))
+
+    # Regla 7 (Paso 3): auth o binario ausente en `agy` escala y detiene sin quemar OpenRouter/Cline
+    if (
+        error_auth_binario_agy
+        and not es_override_cline
+        and (not elegibles or str(elegibles[0][1].get("motor") or "") == "cline")
+    ):
+        raise BolsaNoDisponibleError(
+            f"{MOTIVO_ESCALAR_AUTH_O_BINARIO}: '{rol_norm}' (politica={politica}, tier={tier}) "
+            f"no puede ejecutar agy ({error_auth_binario_agy}); se detiene sin cambiar a OpenRouter/Cline"
+        )
 
     if not elegibles:
         detalle = "; ".join(f"{d['bolsa_id']}:{d['motivo']}" for d in descartadas) or "sin candidatas"
@@ -1078,14 +1053,14 @@ def resolver_motor_rol(
             f"No hay bolsa disponible para '{rol_norm}' (politica={politica}, tier={tier}): {detalle}"
         )
 
-    bolsa_sel, bcfg_sel, model_sel, motivo_sel = elegibles[0]
+    bolsa_sel, bcfg_sel, model_sel, motivo_sel, info_cuota_sel = elegibles[0]
     motor_sel = str(bcfg_sel.get("motor") or "")
     provider_sel = _provider_de_bolsa(bcfg_sel, provider_ssot)
-    restantes = [bid for bid, _, _, _ in elegibles[1:]] if politica == POLITICA_CASCADA else []
+    restantes = [bid for bid, _, _, _, _ in elegibles[1:]] if politica == POLITICA_CASCADA else []
     pasos_restantes = (
         [
             {"bolsa_id": bid, "model": mod, "grupo_cuota": bcfg.get("grupo_cuota")}
-            for bid, bcfg, mod, _ in elegibles[1:]
+            for bid, bcfg, mod, _, _ in elegibles[1:]
         ]
         if politica == POLITICA_CASCADA
         else []
@@ -1106,7 +1081,9 @@ def resolver_motor_rol(
             for d in descartadas_antes_sel
             if d.get("motivo") not in ("excluida_en_fallback", "deshabilitada")
         ]
-        if descartadas_reales:
+        if motivo_fallback_previo and str(motivo_fallback_previo).strip().lower() in _MOTIVOS_CLASIFICADOS_EXACTOS:
+            motivo_crudo = str(motivo_fallback_previo)
+        elif descartadas_reales:
             motivo_crudo = str(descartadas_reales[-1]["motivo"])
         elif motivo_fallback_previo:
             motivo_crudo = str(motivo_fallback_previo)
@@ -1124,11 +1101,14 @@ def resolver_motor_rol(
     ):
         motivo_clasificado = MOTIVO_OVERRIDE_AGY
         motivo_detalle = motivo_sel
+    elif isinstance(info_cuota_sel, dict) and info_cuota_sel.get("cuota_no_verificada"):
+        motivo_clasificado = str(info_cuota_sel.get("motivo") or MOTIVO_AGY_USAGE_TIMEOUT)
+        motivo_detalle = motivo_clasificado
     else:
         motivo_clasificado = MOTIVO_CASCADA_DEFAULT
         motivo_detalle = motivo_sel
 
-    return {
+    seleccion = {
         "agent_id": rol_norm,
         "tier": tier,
         "bolsa_id": bolsa_sel,
@@ -1153,6 +1133,11 @@ def resolver_motor_rol(
         "candidatas_restantes": restantes,
         "pasos_restantes": pasos_restantes,
     }
+    if isinstance(info_cuota_sel, dict):
+        seleccion["cuota_bolsa"] = info_cuota_sel
+        if info_cuota_sel.get("cuota_no_verificada"):
+            seleccion["cuota_no_verificada"] = True
+    return seleccion
 
 
 def resolver_modelo_agy_para_rol(
@@ -1190,40 +1175,6 @@ def entorno_sin_openrouter(env: dict[str, str]) -> dict[str, str]:
         for k, v in env.items()
         if "OPENROUTER" not in k.upper() and k != "ECOSISTEMA_PROPOSITO_LLAVE"
     }
-
-
-def parsear_salida_agy(ruta_o_texto: Path | str) -> dict | None:
-    """Parsea la salida JSON de `agy --output-format json` desde archivo o texto."""
-    if isinstance(ruta_o_texto, Path):
-        try:
-            texto = ruta_o_texto.read_text(encoding="utf-8", errors="replace").strip()
-        except OSError:
-            return None
-    else:
-        texto = str(ruta_o_texto or "").strip()
-    if not texto:
-        return None
-    try:
-        obj = json.loads(texto)
-        if isinstance(obj, dict) and (
-            "status" in obj or "response" in obj or "usage" in obj or "denied_actions" in obj
-        ):
-            return obj
-    except json.JSONDecodeError:
-        pass
-    for linea in reversed(texto.splitlines()):
-        limpia = linea.strip()
-        if not limpia:
-            continue
-        try:
-            obj = json.loads(limpia)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict) and (
-            "status" in obj or "response" in obj or "usage" in obj or "denied_actions" in obj
-        ):
-            return obj
-    return None
 
 
 def metricas_de_agy(obj: dict | None) -> dict:
@@ -1277,58 +1228,12 @@ def registrar_procedencia_bolsa(seleccion: dict, registrar_fn) -> None:
     )
 
 
-_MOTIVOS_FALLO_HEADLESS_AGY = ("acciones_denegadas_headless", "respuesta_vacia_agy")
-
-
-def _nombres_acciones_denegadas(denied_raw: list) -> list[str]:
-    """Extrae nombres legibles (`display_name` o `action`) de `denied_actions`."""
-    nombres: list[str] = []
-    for item in denied_raw:
-        if isinstance(item, dict):
-            nombre = item.get("display_name") or item.get("action")
-            if nombre is not None and str(nombre).strip():
-                nombres.append(str(nombre).strip())
-            else:
-                nombres.append(json.dumps(item, ensure_ascii=False))
-        elif item is not None and str(item).strip():
-            nombres.append(str(item).strip())
-    return nombres
-
-
-def _inspeccionar_salida_agy(obj: dict | None) -> dict:
-    """Inspecciona `denied_actions` y `response` de la salida JSON de `agy`."""
-    if not isinstance(obj, dict):
-        return {
-            "tiene_denied": False,
-            "denied_raw": None,
-            "tiene_clave_denied": False,
-            "acciones_denegadas": [],
-            "response_texto": "",
-            "response_vacia": True,
-        }
-    tiene_clave_denied = "denied_actions" in obj and obj.get("denied_actions") is not None
-    denied_raw = obj.get("denied_actions")
-    tiene_denied = isinstance(denied_raw, list) and len(denied_raw) > 0
-    acciones = _nombres_acciones_denegadas(denied_raw) if tiene_denied else []
-    resp_raw = obj.get("response")
-    response_vacia = (
-        "response" not in obj
-        or not isinstance(resp_raw, str)
-        or not resp_raw.strip()
-    )
-    response_texto = (
-        resp_raw
-        if isinstance(resp_raw, str)
-        else ("" if resp_raw is None else str(resp_raw))
-    )
-    return {
-        "tiene_denied": tiene_denied,
-        "denied_raw": denied_raw,
-        "tiene_clave_denied": tiene_clave_denied,
-        "acciones_denegadas": acciones,
-        "response_texto": response_texto,
-        "response_vacia": response_vacia,
-    }
+_MOTIVOS_FALLO_HEADLESS_AGY = (
+    "acciones_denegadas_headless",
+    "respuesta_vacia_agy",
+    "parse_error",
+    "comando_denegado_capacidad",
+)
 
 
 def construir_cierre_agy(
@@ -1337,7 +1242,12 @@ def construir_cierre_agy(
     returncode: int | None = None,
 ) -> tuple[dict, dict, Procedencia]:
     """Construye `(cierre, metricas, procedencia)` para una ejecucion `agy`."""
-    obj = parsear_salida_agy(ruta_salida)
+    try:
+        texto_crudo = ruta_salida.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        texto_crudo = ""
+    rescate = rescatar_salida_local_agy(texto_crudo)
+    obj = rescate["obj"]
     metricas = metricas_de_agy(obj)
     info_salida = _inspeccionar_salida_agy(obj)
     status = str((obj or {}).get("status") or "").strip().upper()
@@ -1365,16 +1275,46 @@ def construir_cierre_agy(
         origen=ORIGEN_FORZADO,
     )
     motivo_fallo: str | None = None
+    motivo_clasificado_cierre: str | None = None
+    response_final = info_salida["response_texto"]
+    rescate_local = False
+
     if veredicto == VEREDICTO_MISMATCH:
         estado, verificado = "procedencia_rechazada", False
+        motivo_clasificado_cierre = MOTIVO_CORTE_PROCEDENCIA
     elif info_salida["tiene_denied"]:
-        estado, verificado = "fallido", False
-        motivo_fallo = "acciones_denegadas_headless"
+        if _es_denied_actions_solo_capacidad(info_salida["denied_raw"]):
+            texto_cap = rescate["texto"] or (
+                response_final.strip()
+                if response_final.strip() and _motivo_salida_no_sustantiva(response_final.strip()) is None
+                else None
+            )
+            if exito and texto_cap:
+                estado, verificado = "completado", True
+                response_final = texto_cap
+                motivo_clasificado_cierre = MOTIVO_CAPACIDAD_CONSERVADO
+            else:
+                estado, verificado = "fallido", False
+                motivo_fallo = "comando_denegado_capacidad"
+                motivo_clasificado_cierre = MOTIVO_REINTENTO_CAPACIDAD_GEMINI
+        else:
+            estado, verificado = "fallido", False
+            motivo_fallo = "acciones_denegadas_headless"
+            motivo_clasificado_cierre = MOTIVO_CORTE_SEGURIDAD
     elif (isinstance(obj, dict) and not error_txt and info_salida["response_vacia"]) or (
         obj is None and exito
     ):
-        estado, verificado = "fallido", False
-        motivo_fallo = "respuesta_vacia_agy"
+        if exito and rescate["rescatado_local"] and rescate["texto"]:
+            estado, verificado = "completado", True
+            response_final = rescate["texto"]
+            rescate_local = True
+        elif rescate["parse_error"]:
+            estado, verificado = "fallido", False
+            motivo_fallo = "parse_error"
+            motivo_clasificado_cierre = MOTIVO_FALLBACK_PARSE_ERROR
+        else:
+            estado, verificado = "fallido", False
+            motivo_fallo = "respuesta_vacia_agy"
     elif exito:
         estado, verificado = "completado", True
     else:
@@ -1395,9 +1335,11 @@ def construir_cierre_agy(
         "procedencia": proc.veredicto,
         "origen_procedencia": "agy_bolsa",
         "verificado": verificado,
-        "response": info_salida["response_texto"],
+        "response": response_final,
         **metricas,
     }
+    if rescate_local:
+        cierre["rescate_local"] = True
     if info_salida["tiene_clave_denied"]:
         cierre["denied_actions"] = info_salida["denied_raw"]
     if motivo_fallo is not None:
@@ -1409,6 +1351,8 @@ def construir_cierre_agy(
     for campo in ("politica", "motivo_clasificado", "motivo_override", "intentos_motor"):
         if meta.get(campo) is not None:
             cierre[campo] = meta[campo]
+    if motivo_clasificado_cierre is not None:
+        cierre["motivo_clasificado"] = motivo_clasificado_cierre
     if error_txt:
         cierre["error"] = error_txt
     if meta.get("flujo") is not None:
@@ -1632,10 +1576,10 @@ def resultado_dry_run(
 
 
 def _anomalia_headless_agy(obj: dict | None, cierre_res: dict | None) -> str | None:
-    """Detecta respuesta vacia de `agy` headless (no cuota ni denegacion de seguridad).
+    """Detecta respuesta vacia o error de parseo de `agy` headless (no cuota ni seguridad).
 
-    `acciones_denegadas_headless` / `denied_actions` son denegaciones de seguridad y cortan
-    la cascada en `_detectar_denegacion_seguridad`: ya no disparan fallback.
+    `acciones_denegadas_headless` / `denied_actions` de seguridad cortan la cascada en
+    `_detectar_denegacion_seguridad`: ya no disparan fallback.
     """
     if isinstance(obj, dict):
         info = _inspeccionar_salida_agy(obj)
@@ -1647,7 +1591,7 @@ def _anomalia_headless_agy(obj: dict | None, cierre_res: dict | None) -> str | N
             return "respuesta_vacia_agy"
     if isinstance(cierre_res, dict):
         motivo = cierre_res.get("motivo_fallo")
-        if motivo == "respuesta_vacia_agy":
+        if motivo in ("respuesta_vacia_agy", "parse_error"):
             return str(motivo)
     return None
 
@@ -1662,26 +1606,8 @@ def _anomalia_headless_agy(obj: dict | None, cierre_res: dict | None) -> str | N
 PASO_VALIDACION = "validacion_anterior"
 CODIGO_ERROR_CASCADA = "CASCADA_SIN_RESULTADO_VALIDO"
 _MAX_MOTIVO_VALIDACION = 300
-_MAX_TEXTO_STUB = 200
 _MAX_LECTURA_VALIDACION = 2_000_000
-
-# Errores de motor que invalidan un rc=0 (en stderr o como respuesta corta): auth, cuota, rate-limit.
-_PATRON_ERROR_MOTOR = re.compile(
-    r"quota|resource_exhausted|exhausted|rate.?limit|(?:^|\D)429(?:\D|$)|limit reached|"
-    r"not logged in|unauthenticated|unauthori[sz]ed|auth.*required|session.*expired|"
-    r"invalid api key|(?:^|\D)401(?:\D|$)",
-    re.IGNORECASE,
-)
 _TOKENS_HEADLESS = ("acciones_denegadas_headless", "denied_actions")
-# Respuesta que es SOLO un marcador vacio o de error (no sustantiva).
-_PATRON_STUB_EXACTO = re.compile(
-    r"^[\W_]*(?:null|none|nil|undefined|n/?a|errors?|failed|failure|fallo|fallido|"
-    r"sin respuesta|no response|empty|vac[i\u00ed][oa])[\W_]*$",
-    re.IGNORECASE,
-)
-_PATRON_STUB_PREFIJO = re.compile(
-    r"^[\W_]*(?:error|fatal|exception|traceback|failed|fallo|fallido)\b", re.IGNORECASE
-)
 
 
 def secuencia_cascada_validada(cfg: dict | None = None) -> list[str]:
@@ -1709,65 +1635,21 @@ def secuencia_cascada_validada(cfg: dict | None = None) -> list[str]:
     return secuencia
 
 
-def _textos_say_cline(stdout: str) -> str | None:
-    """Ultimo texto `say` (text/completion_result) del JSONL de cline-cli."""
-    ultimo: str | None = None
-    for linea in stdout.splitlines():
-        limpia = linea.strip()
-        if not limpia.startswith("{"):
-            continue
-        try:
-            obj = json.loads(limpia)
-        except json.JSONDecodeError:
-            continue
-        if (
-            isinstance(obj, dict)
-            and obj.get("type") == "say"
-            and obj.get("say") in ("text", "completion_result")
-            and isinstance(obj.get("text"), str)
-            and obj["text"].strip()
-        ):
-            ultimo = obj["text"].strip()
-    return ultimo
-
-
-def extraer_texto_salida(stdout: str | None) -> str | None:
-    """Texto util del hijo: `response` de agy, JSONL de agy/cline (`run_result`, `done`,
-    `accumulated`, `say`) o texto plano. None si no hay texto."""
-    texto = str(stdout or "")
-    if not texto.strip():
-        return None
-    obj = parsear_salida_agy(texto)
-    if isinstance(obj, dict) and "response" in obj:
-        resp = obj.get("response")
-        return resp.strip() if isinstance(resp, str) and resp.strip() else None
-    from src.core.mcp_despacho import _extraer_texto_stdout
-
-    return _extraer_texto_stdout(texto) or _textos_say_cline(texto)
-
-
-def _lineas_json(stdout: str) -> Iterable[dict]:
-    for linea in stdout.splitlines():
-        limpia = linea.strip()
-        if not limpia.startswith("{"):
-            continue
-        try:
-            obj = json.loads(limpia)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict):
-            yield obj
-
-
 def _detectar_error_motor(stdout: str, stderr: str, texto: str | None) -> str | None:
-    """Motivo de error de motor/permisos/auth/cuota o None. Solo mira campos ESTRUCTURADOS de
+    """Motivo de error de motor/permisos/auth/cuota/5xx o None. Solo mira campos ESTRUCTURADOS de
     stdout (una respuesta legitima puede hablar de cuotas o de `denied_actions`)."""
+    texto_sustantivo = _motivo_salida_no_sustantiva(texto) is None
     obj = parsear_salida_agy(stdout) if stdout.strip() else None
     if isinstance(obj, dict):
         info = _inspeccionar_salida_agy(obj)
         if info["tiene_denied"]:
-            nombres = ", ".join(info["acciones_denegadas"])[:150]
-            return f"acciones_denegadas_headless (denied_actions: {nombres})"
+            if _es_denied_actions_solo_capacidad(info["denied_raw"]):
+                if not texto_sustantivo:
+                    nombres = ", ".join(info["acciones_denegadas"])[:150]
+                    return f"comando_denegado_capacidad (denied_actions: {nombres})"
+            else:
+                nombres = ", ".join(info["acciones_denegadas"])[:150]
+                return f"acciones_denegadas_headless (denied_actions: {nombres})"
         status = str(obj.get("status") or "").strip().upper()
         if status not in ("", "SUCCESS"):
             return f"status_motor={status}"
@@ -1777,7 +1659,11 @@ def _detectar_error_motor(stdout: str, stderr: str, texto: str | None) -> str | 
     for linea_obj in _lineas_json(stdout):
         denied = linea_obj.get("denied_actions")
         if isinstance(denied, list) and denied:
-            return "acciones_denegadas_headless (denied_actions en stdout)"
+            if _es_denied_actions_solo_capacidad(denied):
+                if not texto_sustantivo:
+                    return "comando_denegado_capacidad (denied_actions en stdout)"
+            else:
+                return "acciones_denegadas_headless (denied_actions en stdout)"
         if linea_obj.get("type") == "run_result" and str(linea_obj.get("finishReason") or "").lower() == "error":
             return "error_motor: run_result con finishReason=error"
     for token in _TOKENS_HEADLESS:
@@ -1785,35 +1671,26 @@ def _detectar_error_motor(stdout: str, stderr: str, texto: str | None) -> str | 
             return f"acciones_denegadas_headless ({token} en stderr)"
     for linea in stderr.splitlines():
         if (
-            _PATRON_SEGURIDAD_NIVEL2.search(linea)
+            _PATRON_SEGURIDAD_SECRETOS.search(linea)
+            or _PATRON_SEGURIDAD_NIVEL2.search(linea)
             or _PATRON_SEGURIDAD_GUARD_AGY.search(linea)
             or _PATRON_SEGURIDAD_PERMISO.search(linea)
         ):
             return f"denegacion_seguridad_stderr: {linea.strip()[:200]}"
-        if _PATRON_ERROR_MOTOR.search(linea):
+        if _PATRON_ERROR_MOTOR.search(linea) or _PATRON_AUTH_O_BINARIO.search(linea) or _PATRON_RED_5XX.search(linea):
             return f"error_motor_stderr: {linea.strip()[:200]}"
+        if _PATRON_CAPACIDAD_COMANDO.search(linea) and not texto_sustantivo:
+            return f"comando_denegado_capacidad: {linea.strip()[:200]}"
     if texto and len(texto) <= _MAX_TEXTO_STUB:
         if (
-            _PATRON_SEGURIDAD_NIVEL2.search(texto)
+            _PATRON_SEGURIDAD_SECRETOS.search(texto)
+            or _PATRON_SEGURIDAD_NIVEL2.search(texto)
             or _PATRON_SEGURIDAD_GUARD_AGY.search(texto)
             or _PATRON_SEGURIDAD_PERMISO.search(texto)
         ):
             return f"denegacion_seguridad: {texto[:120]}"
-        if _PATRON_ERROR_MOTOR.search(texto):
+        if _PATRON_ERROR_MOTOR.search(texto) or _PATRON_AUTH_O_BINARIO.search(texto):
             return f"respuesta_es_error_de_motor: {texto[:120]}"
-    return None
-
-
-def _motivo_salida_no_sustantiva(texto: str | None) -> str | None:
-    if not texto or not texto.strip():
-        return "salida_vacia"
-    limpio = texto.strip()
-    if not any(ch.isalnum() for ch in limpio):
-        return f"salida_sin_contenido: {limpio[:60]!r}"
-    if _PATRON_STUB_EXACTO.match(limpio) or (
-        len(limpio) <= _MAX_TEXTO_STUB and _PATRON_STUB_PREFIJO.match(limpio)
-    ):
-        return f"salida_stub_de_error: {limpio[:120]!r}"
     return None
 
 
@@ -1946,6 +1823,8 @@ def _motivo_corte_cascada(resultado: dict, validacion: dict) -> str | None:
     corte_seg = _detectar_denegacion_seguridad(resultado, validacion=validacion)
     if corte_seg is not None:
         return corte_seg
+    if _detectar_auth_o_binario(resultado, validacion=validacion) is not None:
+        return MOTIVO_ESCALAR_AUTH_O_BINARIO
     rc = resultado.get("returncode")
     stderr = str(resultado.get("stderr") or "").strip()
     if (
@@ -2038,6 +1917,8 @@ def evaluar_fallback_tras_ejecucion(
 
     obj = parsear_salida_agy(str(resultado.get("stdout") or ""))
     if _detectar_denegacion_seguridad(resultado, obj=obj) is not None:
+        return False, bolsas_saltadas, motivos_saltos
+    if _detectar_auth_o_binario(resultado, obj=obj) is not None:
         return False, bolsas_saltadas, motivos_saltos
 
     bolsa_id = str(seleccion.get("bolsa_id") or "")
@@ -2158,6 +2039,7 @@ def enriquecer_resultado_bolsa(
     motivos_saltos: list[str],
     *,
     intentos_motor: list[dict] | None = None,
+    motivo_clasificado_override: str | None = None,
 ) -> dict:
     """Agrega trazabilidad de politica, motor, bolsa, modelo, motivo, intentos y fallback."""
     motor_pub = "openrouter" if seleccion.get("motor") == "cline" else seleccion.get("motor")
@@ -2169,10 +2051,15 @@ def enriquecer_resultado_bolsa(
     resultado["bolsa_id"] = seleccion.get("bolsa_id")
     if seleccion.get("model") is not None and not resultado.get("model"):
         resultado["model"] = seleccion.get("model")
-    motivo_cl = seleccion.get("motivo_clasificado") or (
-        intentos_motor[-1].get("motivo_clasificado")
-        if intentos_motor
-        else MOTIVO_CASCADA_DEFAULT
+    motivo_cl = (
+        motivo_clasificado_override
+        or resultado.get("motivo_clasificado")
+        or seleccion.get("motivo_clasificado")
+        or (
+            intentos_motor[-1].get("motivo_clasificado")
+            if intentos_motor
+            else MOTIVO_CASCADA_DEFAULT
+        )
     )
     resultado["motivo_clasificado"] = motivo_cl
     if seleccion.get("motivo_override"):
@@ -2198,6 +2085,7 @@ def iniciar_estado_fallback(
     modelo: str | None,
     *,
     motivo_override: str | None = None,
+    task: str | None = None,
 ) -> dict:
     """Inicializa el estado mutable del bucle de fallback multi-bolsa para `lanzar_agente_rol`."""
     return {
@@ -2205,6 +2093,8 @@ def iniciar_estado_fallback(
         "modelo_actual": modelo,
         "_en_fallback": False,
         "motivo_override": motivo_override,
+        "task_original": task,
+        "task_override": None,
         "bolsas_saltadas": [],
         "motivos_saltos": [],
         "bolsas_saltadas_prev": [],
@@ -2220,7 +2110,70 @@ def iniciar_estado_fallback(
         "ultima_seleccion": None,
         "traza_validacion_cascada": [],
         "corte_cascada": None,
+        "reintentos_transitorios": 0,
+        "reintentos_timeout": 0,
+        "reintentos_capacidad_gemini": 0,
+        "reintentar_mismo_paso": False,
+        "seleccion_reintento": None,
+        "motivo_clasificado_siguiente": None,
     }
+
+
+def _buscar_otro_gemini(seleccion: dict, estado_fb: dict) -> tuple[str, str, bool] | None:
+    """Busca otro paso `(bolsa_id, model, esta_en_pasos_restantes)` de Gemini para reintentar."""
+    pasos_excl = _normalizar_pasos_excluidos(estado_fb.get("pasos_excluidos"))
+    pasos_int = estado_fb.get("pasos_intentados") or set()
+    bolsas_excl = set(estado_fb.get("bolsas_excluidas") or ())
+    grupos_excl = set(estado_fb.get("grupos_cuota_excluidos") or ())
+    for cand_b, cand_m, cand_grp in _pasos_restantes_de_seleccion(seleccion):
+        es_gemini = (cand_grp == "Gemini Models") or (cand_b == "agy-gemini")
+        if not es_gemini or not cand_m:
+            continue
+        if cand_b in bolsas_excl or (cand_grp and cand_grp in grupos_excl):
+            continue
+        if (cand_b, cand_m) in pasos_excl or (cand_b, cand_m) in pasos_int:
+            continue
+        return cand_b, cand_m, True
+    # Si el tier no declara un 2do paso Gemini (p. ej. high), ofrece un modelo Gemini alternativo
+    bolsa_actual = str(seleccion.get("bolsa_id") or "")
+    modelo_actual = str(seleccion.get("model") or "")
+    if bolsa_actual == "agy-gemini":
+        try:
+            cfg = cargar_config()
+            permitidos = ((cfg.get("bolsas") or {}).get("agy-gemini") or {}).get("modelos_permitidos") or []
+        except ConfigBolsasError:
+            permitidos = []
+        preferidos = ("gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-neon-xhigh", "gemini-4-neon-low")
+        for cand_m in (*preferidos, *[str(m) for m in permitidos]):
+            if (
+                cand_m != modelo_actual
+                and (not permitidos or cand_m in permitidos)
+                and (bolsa_actual, cand_m) not in pasos_int
+                and (bolsa_actual, cand_m) not in pasos_excl
+            ):
+                return bolsa_actual, cand_m, False
+    return None
+
+
+def _buscar_paso_cline_en_tier(seleccion: dict, estado_fb: dict) -> tuple[str, str | None] | None:
+    """Devuelve `(bolsa_id, model)` de Cline/OpenRouter SOLO si existe en los pasos del tier."""
+    if seleccion.get("politica") != POLITICA_CASCADA:
+        return None
+    bolsas_excl = set(estado_fb.get("bolsas_excluidas") or ())
+    pasos_excl = _normalizar_pasos_excluidos(estado_fb.get("pasos_excluidos"))
+    pasos_int = estado_fb.get("pasos_intentados") or set()
+    try:
+        cfg = cargar_config()
+        bolsas_cfg = cfg.get("bolsas") or {}
+    except ConfigBolsasError:
+        bolsas_cfg = {}
+    for cand_b, cand_m, _cand_grp in _pasos_restantes_de_seleccion(seleccion):
+        motor_b = str((bolsas_cfg.get(cand_b) or {}).get("motor") or "")
+        if cand_b == "openrouter" or motor_b == "cline":
+            if cand_b in bolsas_excl or (cand_b, cand_m) in pasos_excl or (cand_b, cand_m) in pasos_int:
+                continue
+            return cand_b, cand_m
+    return None
 
 
 def resolver_siguiente_bolsa(
@@ -2231,7 +2184,21 @@ def resolver_siguiente_bolsa(
     dry_run: bool,
 ) -> tuple[dict | None, dict | None]:
     """Resuelve el paso `(bolsa_id, model)` siguiente y corta si se agotan o se repite paso."""
+    if estado_fb.pop("reintentar_mismo_paso", False):
+        sel_re = estado_fb.pop("seleccion_reintento", None)
+        if isinstance(sel_re, dict):
+            paso_re = (
+                str(sel_re["bolsa_id"]),
+                None if sel_re.get("model") is None else str(sel_re["model"]),
+            )
+            estado_fb.setdefault("pasos_intentados", set()).add(paso_re)
+            estado_fb["bolsas_intentadas"].add(sel_re["bolsa_id"])
+            if not dry_run:
+                registrar_intento_motor(estado_fb, sel_re)
+            return sel_re, None
+
     en_fallback = bool(estado_fb.get("_en_fallback"))
+    motivo_sig = estado_fb.pop("motivo_clasificado_siguiente", None)
     kwargs_resolver: dict = {
         "bolsa_override": None if en_fallback else estado_fb["bolsa_actual"],
         "modelo_override": None if en_fallback else estado_fb["modelo_actual"],
@@ -2245,7 +2212,9 @@ def resolver_siguiente_bolsa(
         kwargs_resolver["pasos_excluidos"] = list(estado_fb["pasos_excluidos"])
     if estado_fb.get("grupos_cuota_excluidos"):
         kwargs_resolver["grupos_cuota_excluidos"] = sorted(estado_fb["grupos_cuota_excluidos"])
-    if estado_fb.get("motivos_saltos"):
+    if motivo_sig:
+        kwargs_resolver["motivo_fallback_previo"] = motivo_sig
+    elif estado_fb.get("motivos_saltos"):
         kwargs_resolver["motivo_fallback_previo"] = estado_fb["motivos_saltos"][-1]
     try:
         seleccion = resolver_motor_rol(agent_id, **kwargs_resolver)
@@ -2262,6 +2231,8 @@ def resolver_siguiente_bolsa(
             )
             return None, _adjuntar_validacion_cascada(final, estado_fb)
         raise
+    if motivo_sig and not seleccion.get("motivo_clasificado"):
+        seleccion["motivo_clasificado"] = motivo_sig
     paso_sel = (
         str(seleccion["bolsa_id"]),
         None if seleccion.get("model") is None else str(seleccion["model"]),
@@ -2287,9 +2258,21 @@ def resolver_siguiente_bolsa(
     return seleccion, None
 
 
-def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict) -> dict | None:
-    """Evalua fallback tras ejecutar; devuelve None para reintentar o el resultado enriquecido final."""
-    registrar_intento_motor(estado_fb, seleccion)
+def avanzar_o_cerrar_fallback(
+    seleccion: dict,
+    resultado: dict,
+    estado_fb: dict,
+    *,
+    dormir_fn=None,
+    inspeccionar_diff_fn=None,
+    cuotas: dict | None = None,
+) -> dict | None:
+    """Evalua clasificacion de fallos y politica de reintentos/escalamiento tras ejecutar.
+
+    Devuelve `None` para reintentar (mismo paso o siguiente paso) o el dict de resultado final
+    enriquecido con `motivo_clasificado`, `intentos_motor` y trazabilidad completa.
+    """
+    intento_actual = registrar_intento_motor(estado_fb, seleccion)
     bolsa_id = str(seleccion["bolsa_id"])
     model_sel = None if seleccion.get("model") is None else str(seleccion["model"])
     paso_actual = (bolsa_id, model_sel)
@@ -2307,6 +2290,238 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
     estado_fb["ultimo_resultado"] = resultado
     estado_fb["ultima_seleccion"] = seleccion
 
+    # Hijo realmente en curso (`--detach` sin returncode): no clasificar ni reintentar todavia.
+    if resultado.get("detached") and resultado.get("returncode") is None and not resultado.get("completado"):
+        final = enriquecer_resultado_bolsa(
+            resultado,
+            seleccion,
+            saltadas_prev,
+            motivos_prev,
+            intentos_motor=estado_fb.get("intentos_motor"),
+        )
+        return _adjuntar_validacion_cascada(final, estado_fb)
+
+    diff_info: dict | None = None
+    if resultado.get("timeout") or resultado.get("estado") == "detenido_por_timeout":
+        diff_info = (inspeccionar_diff_fn or inspeccionar_diff_workspace)()
+        resultado["diff_timeout"] = diff_info
+
+    validacion = _validar_paso_cascada(seleccion, resultado, estado_fb)
+    clasificacion = clasificar_fallo_ejecucion(
+        resultado,
+        seleccion=seleccion,
+        validacion=validacion,
+        cuotas=cuotas,
+        diff_info=diff_info,
+    )
+    categoria = clasificacion["categoria"]
+    motivo_cl = clasificacion["motivo_clasificado"]
+
+    # --- Reglas 6 y 7: seguridad, secretos, procedencia, topes y auth/binario ausente ---
+    if categoria in (CATEGORIA_SEGURIDAD, CATEGORIA_TOPE, CATEGORIA_AUTH_O_BINARIO):
+        corte = clasificacion["corte"] or motivo_cl
+        estado_fb["corte_cascada"] = corte
+        estado_fb["bolsas_saltadas"] = saltadas_prev
+        estado_fb["motivos_saltos"] = motivos_prev
+        intento_actual["fallo_clasificado"] = motivo_cl
+        if len(estado_fb.get("intentos_motor") or ()) == 1 or intento_actual.get("motivo_clasificado") == MOTIVO_CASCADA_DEFAULT:
+            intento_actual["motivo_clasificado"] = motivo_cl
+        resultado["completado"] = False
+        resultado["escalar"] = True
+        resultado["motivo_clasificado"] = motivo_cl
+        resultado.setdefault("estado", "fallido")
+        final = enriquecer_resultado_bolsa(
+            resultado,
+            seleccion,
+            saltadas_prev,
+            motivos_prev,
+            intentos_motor=estado_fb.get("intentos_motor"),
+            motivo_clasificado_override=motivo_cl,
+        )
+        return _adjuntar_validacion_cascada(final, estado_fb)
+
+    # --- Regla 4: timeout de ejecucion (inspeccion de diff) ---
+    if categoria == CATEGORIA_TIMEOUT:
+        if (
+            clasificacion["accion"] == "detener_y_escalar"
+            or seleccion.get("politica") == POLITICA_OPENROUTER
+            or estado_fb.get("reintentos_timeout", 0) >= 1
+        ):
+            motivo_to = (
+                MOTIVO_TIMEOUT_CAMBIOS_AMBIGUOS
+                if clasificacion["accion"] == "detener_y_escalar"
+                else MOTIVO_REINTENTO_TIMEOUT
+            )
+            intento_actual["fallo_clasificado"] = motivo_to
+            if seleccion.get("politica") != POLITICA_OPENROUTER or clasificacion["accion"] == "detener_y_escalar":
+                if clasificacion["accion"] == "detener_y_escalar":
+                    intento_actual["motivo_clasificado"] = motivo_to
+                resultado["escalar"] = True
+                resultado["motivo_clasificado"] = motivo_to
+                estado_fb["corte_cascada"] = (
+                    MOTIVO_TIMEOUT_CAMBIOS_AMBIGUOS
+                    if clasificacion["accion"] == "detener_y_escalar"
+                    else "timeout"
+                )
+            estado_fb["bolsas_saltadas"] = saltadas_prev
+            estado_fb["motivos_saltos"] = motivos_prev
+            final = enriquecer_resultado_bolsa(
+                resultado,
+                seleccion,
+                saltadas_prev,
+                motivos_prev,
+                intentos_motor=estado_fb.get("intentos_motor"),
+                motivo_clasificado_override=(
+                    motivo_to
+                    if (seleccion.get("politica") != POLITICA_OPENROUTER or clasificacion["accion"] == "detener_y_escalar")
+                    else None
+                ),
+            )
+            return _adjuntar_validacion_cascada(final, estado_fb)
+
+        estado_fb["reintentos_timeout"] = 1
+        intento_actual["fallo_clasificado"] = MOTIVO_REINTENTO_TIMEOUT
+        estado_fb["task_override"] = construir_nota_continuacion_timeout(
+            estado_fb.get("task_original") or "", diff_info
+        )
+        estado_fb["reintentar_mismo_paso"] = True
+        estado_fb["seleccion_reintento"] = {
+            **seleccion,
+            "motivo_clasificado": MOTIVO_REINTENTO_TIMEOUT,
+            "motivo_detalle": clasificacion["detalle"],
+        }
+        estado_fb["bolsas_saltadas"] = saltadas_prev
+        estado_fb["motivos_saltos"] = motivos_prev
+        return None
+
+    # --- Regla 5: comando denegado por capacidad (distinto de barrera de seguridad) ---
+    if categoria == CATEGORIA_CAPACIDAD:
+        if clasificacion["accion"] == "conservar_resultado":
+            rescate_cap = rescatar_salida_local_agy(str(resultado.get("stdout") or ""))
+            resultado["completado"] = True
+            resultado["estado"] = "completado"
+            resultado["capacidad_conservada"] = True
+            resultado["motivo_clasificado"] = MOTIVO_CAPACIDAD_CONSERVADO
+            if isinstance(resultado.get("cierre"), dict):
+                resultado["cierre"]["estado"] = "completado"
+                resultado["cierre"]["verificado"] = True
+                resultado["cierre"]["motivo_clasificado"] = MOTIVO_CAPACIDAD_CONSERVADO
+                if rescate_cap["texto"] and not str(resultado["cierre"].get("response") or "").strip():
+                    resultado["cierre"]["response"] = rescate_cap["texto"]
+            traza = estado_fb.get("traza_validacion_cascada") or []
+            if traza and not traza[-1].get("ok"):
+                traza[-1]["ok"] = True
+                traza[-1]["motivo"] = MOTIVO_CAPACIDAD_CONSERVADO
+            intento_actual["fallo_clasificado"] = MOTIVO_CAPACIDAD_CONSERVADO
+            if intento_actual.get("motivo_clasificado") == MOTIVO_CASCADA_DEFAULT:
+                intento_actual["motivo_clasificado"] = MOTIVO_CAPACIDAD_CONSERVADO
+            final = enriquecer_resultado_bolsa(
+                resultado,
+                seleccion,
+                saltadas_prev,
+                motivos_prev,
+                intentos_motor=estado_fb.get("intentos_motor"),
+                motivo_clasificado_override=MOTIVO_CAPACIDAD_CONSERVADO,
+            )
+            return _adjuntar_validacion_cascada(final, estado_fb)
+
+        if estado_fb.get("reintentos_capacidad_gemini", 0) < 1:
+            otro_gem = _buscar_otro_gemini(seleccion, estado_fb)
+            if otro_gem is not None:
+                gem_b, gem_m, en_restantes = otro_gem
+                estado_fb["reintentos_capacidad_gemini"] = 1
+                intento_actual["fallo_clasificado"] = MOTIVO_REINTENTO_CAPACIDAD_GEMINI
+                estado_fb["task_override"] = inyectar_comandos_permitidos_prompt(
+                    estado_fb.get("task_original") or ""
+                )
+                if paso_actual not in pasos_excluidos:
+                    pasos_excluidos.append(paso_actual)
+                estado_fb["bolsas_saltadas"] = [*saltadas_prev, bolsa_id]
+                estado_fb["motivos_saltos"] = [*motivos_prev, MOTIVO_REINTENTO_CAPACIDAD_GEMINI]
+                if en_restantes:
+                    estado_fb["bolsa_actual"] = gem_b
+                    estado_fb["modelo_actual"] = gem_m
+                    estado_fb["_en_fallback"] = True
+                    estado_fb["motivo_clasificado_siguiente"] = MOTIVO_REINTENTO_CAPACIDAD_GEMINI
+                else:
+                    estado_fb["reintentar_mismo_paso"] = True
+                    estado_fb["seleccion_reintento"] = {
+                        **seleccion,
+                        "bolsa_id": gem_b,
+                        "model": gem_m,
+                        "motivo_clasificado": MOTIVO_REINTENTO_CAPACIDAD_GEMINI,
+                        "motivo_detalle": "reintento_capacidad_gemini",
+                    }
+                return None
+
+        # Solo tras fallar el reintento con otro Gemini, cae a Cline UNICAMENTE si el tier lo permite
+        paso_cline = _buscar_paso_cline_en_tier(seleccion, estado_fb)
+        if paso_cline is not None:
+            cline_b, cline_m = paso_cline
+            intento_actual["fallo_clasificado"] = MOTIVO_FALLBACK_CAPACIDAD_CLINE
+            estado_fb["task_override"] = None
+            if paso_actual not in pasos_excluidos:
+                pasos_excluidos.append(paso_actual)
+            if bolsa_id not in bolsas_excluidas:
+                bolsas_excluidas.append(bolsa_id)
+            estado_fb["bolsas_saltadas"] = [*saltadas_prev, bolsa_id]
+            estado_fb["motivos_saltos"] = [*motivos_prev, MOTIVO_FALLBACK_CAPACIDAD_CLINE]
+            estado_fb["bolsa_actual"] = cline_b
+            estado_fb["modelo_actual"] = cline_m
+            estado_fb["_en_fallback"] = True
+            estado_fb["motivo_clasificado_siguiente"] = MOTIVO_FALLBACK_CAPACIDAD_CLINE
+            return None
+
+        # En mid / high (sin OpenRouter/Cline en el tier): detener y escalar
+        intento_actual["fallo_clasificado"] = MOTIVO_CAPACIDAD_ESCALAR
+        estado_fb["corte_cascada"] = MOTIVO_CAPACIDAD_ESCALAR
+        resultado["completado"] = False
+        resultado["escalar"] = True
+        resultado["motivo_clasificado"] = MOTIVO_CAPACIDAD_ESCALAR
+        resultado.setdefault("estado", "fallido")
+        final = enriquecer_resultado_bolsa(
+            resultado,
+            seleccion,
+            saltadas_prev,
+            motivos_prev,
+            intentos_motor=estado_fb.get("intentos_motor"),
+            motivo_clasificado_override=MOTIVO_CAPACIDAD_ESCALAR,
+        )
+        return _adjuntar_validacion_cascada(final, estado_fb)
+
+    # --- Regla 3: red / 5xx / 429 puntual con cuota restante (backoff + 1 reintento en agy) ---
+    if categoria in (CATEGORIA_RED_5XX, CATEGORIA_429_CON_CUOTA):
+        if estado_fb.get("reintentos_transitorios", 0) < 1:
+            estado_fb["reintentos_transitorios"] = 1
+            (dormir_fn or _dormir_backoff)(BACKOFF_TRANSITORIO_SEGUNDOS)
+            intento_actual["fallo_clasificado"] = motivo_cl
+            estado_fb["reintentar_mismo_paso"] = True
+            estado_fb["seleccion_reintento"] = {
+                **seleccion,
+                "motivo_clasificado": motivo_cl,
+                "motivo_detalle": clasificacion["detalle"],
+            }
+            estado_fb["bolsas_saltadas"] = saltadas_prev
+            estado_fb["motivos_saltos"] = motivos_prev
+            return None
+        if categoria == CATEGORIA_RED_5XX:
+            intento_actual["fallo_clasificado"] = MOTIVO_REINTENTO_RED_5XX
+            estado_fb["corte_cascada"] = MOTIVO_REINTENTO_RED_5XX
+            resultado["completado"] = False
+            resultado["escalar"] = True
+            resultado["motivo_clasificado"] = MOTIVO_REINTENTO_RED_5XX
+            resultado.setdefault("estado", "fallido")
+            final = enriquecer_resultado_bolsa(
+                resultado,
+                seleccion,
+                saltadas_prev,
+                motivos_prev,
+                intentos_motor=estado_fb.get("intentos_motor"),
+                motivo_clasificado_override=MOTIVO_REINTENTO_RED_5XX,
+            )
+            return _adjuntar_validacion_cascada(final, estado_fb)
+
+    # --- Flujo de cascada (OK, cuota agotada real, salida vacia / parse error, validacion) ---
     debe_saltar, saltadas, motivos = evaluar_fallback_tras_ejecucion(
         seleccion,
         resultado,
@@ -2320,10 +2535,6 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
     estado_fb["bolsas_saltadas"] = saltadas
     estado_fb["motivos_saltos"] = motivos
 
-    # Compuerta tras CADA nivel (`validar_cada_paso`): valida => detiene la cascada; no valida =>
-    # registra el motivo y cae al siguiente paso/bolsa (salvo frenos, denegaciones de seguridad o
-    # errores de tarea, ver `_motivo_corte_cascada`).
-    validacion = _validar_paso_cascada(seleccion, resultado, estado_fb)
     corte_seg = _detectar_denegacion_seguridad(resultado, validacion=validacion)
     if corte_seg is not None:
         debe_saltar = False
@@ -2349,7 +2560,6 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
     motivo_ultimo = motivos[-1] if motivos else ""
     motivo_val = str(validacion.get("motivo") or "") if isinstance(validacion, dict) else ""
     es_cuota = _es_motivo_cuota_agotada(f"{stderr_str}\n{motivo_ultimo}\n{motivo_val}")
-    es_auth_o_bin = bool(_PATRON_AUTH_O_BINARIO.search(f"{stderr_str}\n{motivo_ultimo}\n{motivo_val}"))
     grupo_actual = _grupo_cuota_de_bolsa(bolsa_id, seleccion=seleccion)
 
     if es_cuota and corte_seg is None and not (validacion is not None and validacion["ok"]):
@@ -2374,8 +2584,6 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
     if debe_saltar:
         if paso_actual not in pasos_excluidos:
             pasos_excluidos.append(paso_actual)
-        if es_auth_o_bin and bolsa_id not in bolsas_excluidas:
-            bolsas_excluidas.append(bolsa_id)
 
         pasos_restantes = _pasos_restantes_de_seleccion(seleccion)
         pasos_sig = [
@@ -2389,6 +2597,19 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
         ]
         if pasos_sig:
             sig_bolsa, sig_model = pasos_sig[0]
+            if categoria == CATEGORIA_PARSE_ERROR:
+                intento_actual["fallo_clasificado"] = MOTIVO_FALLBACK_PARSE_ERROR
+                estado_fb["motivo_clasificado_siguiente"] = MOTIVO_FALLBACK_PARSE_ERROR
+                estado_fb["motivos_saltos"] = [*motivos_prev, MOTIVO_FALLBACK_PARSE_ERROR]
+            elif categoria == CATEGORIA_SALIDA_VACIA:
+                intento_actual["fallo_clasificado"] = MOTIVO_FALLBACK_SALIDA_VACIA
+                if sig_bolsa == "agy-gemini":
+                    estado_fb["motivo_clasificado_siguiente"] = MOTIVO_FALLBACK_SALIDA_VACIA
+                    estado_fb["motivos_saltos"] = [*motivos_prev, MOTIVO_FALLBACK_SALIDA_VACIA]
+            elif es_cuota:
+                intento_actual["fallo_clasificado"] = MOTIVO_FALLBACK_CUOTA
+            else:
+                intento_actual["fallo_clasificado"] = motivo_cl
             estado_fb["bolsa_actual"] = sig_bolsa
             estado_fb["modelo_actual"] = sig_model
             estado_fb["_en_fallback"] = True
@@ -2406,14 +2627,148 @@ def avanzar_o_cerrar_fallback(seleccion: dict, resultado: dict, estado_fb: dict)
     ):
         estado_fb["corte_cascada"] = f"cuota_grupo_agotada:{grupo_actual}"
 
+    motivo_final_ov: str | None = None
+    if categoria in (
+        CATEGORIA_CUOTA_AGOTADA,
+        CATEGORIA_PARSE_ERROR,
+        CATEGORIA_SALIDA_VACIA,
+        CATEGORIA_ERROR_TAREA,
+    ) and not (validacion is not None and validacion["ok"]):
+        intento_actual["fallo_clasificado"] = motivo_cl
+        if es_cuota and not resultado.get("completado"):
+            resultado["escalar"] = True
+            motivo_final_ov = MOTIVO_FALLBACK_CUOTA
+        elif categoria in (CATEGORIA_PARSE_ERROR, CATEGORIA_SALIDA_VACIA) and not resultado.get("completado"):
+            motivo_final_ov = motivo_cl
+
     final = enriquecer_resultado_bolsa(
         resultado,
         seleccion,
         estado_fb["bolsas_saltadas"],
         estado_fb["motivos_saltos"],
         intentos_motor=estado_fb.get("intentos_motor"),
+        motivo_clasificado_override=motivo_final_ov,
     )
     return _adjuntar_validacion_cascada(final, estado_fb)
+
+
+_MOTIVOS_PERSISTIR_LEDGER = frozenset(
+    {
+        MOTIVO_CORTE_SEGURIDAD,
+        MOTIVO_CORTE_SECRETOS,
+        MOTIVO_CORTE_PROCEDENCIA,
+        MOTIVO_CORTE_TOPE,
+        MOTIVO_CORTE_ITERACIONES,
+        MOTIVO_CORTE_TIEMPO,
+        MOTIVO_ESCALAR_AUTH_O_BINARIO,
+        MOTIVO_TIMEOUT_CAMBIOS_AMBIGUOS,
+        MOTIVO_REINTENTO_TIMEOUT,
+        MOTIVO_CAPACIDAD_CONSERVADO,
+        MOTIVO_CAPACIDAD_ESCALAR,
+        MOTIVO_REINTENTO_RED_5XX,
+        MOTIVO_FALLBACK_CUOTA,
+        MOTIVO_FALLBACK_PARSE_ERROR,
+        MOTIVO_FALLBACK_SALIDA_VACIA,
+    }
+)
+
+
+def persistir_cierre_escalamiento_ledger(
+    final: dict,
+    clave: str | None,
+    panel: Path | None,
+) -> None:
+    """Garantiza que `motivo_clasificado` e `intentos_motor` queden persistidos en el ledger JSONL.
+
+    Cubre cierres y escalamientos de `runner.py` / `bolsas_motores.py` (incluidos cortes por
+    seguridad/stderr, auth/binario ausente, timeout y resultado conservado por capacidad), sin
+    duplicar registros ya escritos ni alterar fallos simples de `politica=openrouter`.
+    """
+    if clave is None or panel is None or not isinstance(final, dict):
+        return
+    if final.get("detached") and final.get("returncode") is None and not final.get("completado"):
+        return
+    motivo_cl = str(final.get("motivo_clasificado") or "")
+    estado_final = str(
+        final.get("estado")
+        or (final.get("cierre") or {}).get("estado")
+        or ("detenido_por_timeout" if final.get("timeout") else ("completado" if final.get("completado") else "fallido"))
+    )
+    debe_persistir = (
+        bool(final.get("escalar"))
+        or bool(final.get("capacidad_conservada"))
+        or bool(final.get("error_cascada"))
+        or (bool(final.get("timeout")) and final.get("politica") != POLITICA_OPENROUTER)
+        or (motivo_cl in _MOTIVOS_PERSISTIR_LEDGER and final.get("politica") != POLITICA_OPENROUTER)
+    )
+    if not debe_persistir:
+        return
+    from src.core.ledger import leer_ledger
+
+    registros = leer_ledger(Path(panel))
+    ultimo_clave = next((r for r in reversed(registros) if r.get("clave") == clave), None)
+    if (
+        ultimo_clave is not None
+        and ultimo_clave.get("estado") == estado_final
+        and ultimo_clave.get("motivo_clasificado") == final.get("motivo_clasificado")
+        and ultimo_clave.get("intentos_motor") == final.get("intentos_motor")
+    ):
+        return
+    extra: dict = {
+        "agent_id": final.get("agent_id"),
+        "verificado": bool(final.get("completado")),
+        **extraer_traza_motor(final),
+    }
+    if final.get("escalar"):
+        extra["escalar"] = True
+    if isinstance(final.get("error_cascada"), dict):
+        corte = final["error_cascada"].get("cascada_detenida_por") or final["error_cascada"].get("motivo")
+        if corte:
+            extra["corte_cascada"] = corte
+    if isinstance(final.get("diff_timeout"), dict):
+        extra["diff_timeout"] = {
+            "estado": final["diff_timeout"].get("estado"),
+            "motivo": final["diff_timeout"].get("motivo"),
+        }
+    if final.get("salida"):
+        extra["salida"] = final["salida"]
+    anotar_despacho(clave, Path(panel), estado=estado_final, extra=extra)
+
+
+def anotar_escalamiento_sin_bolsa(
+    agent_id: str,
+    exc: Exception,
+    clave: str | None,
+    panel: Path | None,
+    *,
+    politica: str | None = None,
+) -> None:
+    """Persiste en el ledger un escalamiento previo al spawn (p. ej. `escalar_auth_o_binario`)."""
+    if clave is None or panel is None:
+        return
+    msg = str(exc)
+    if MOTIVO_ESCALAR_AUTH_O_BINARIO not in msg:
+        return
+    extra: dict = {
+        "agent_id": agent_id,
+        "verificado": False,
+        "escalar": True,
+        "motivo_clasificado": MOTIVO_ESCALAR_AUTH_O_BINARIO,
+        "motivo": msg[:300],
+        "intentos_motor": [
+            {
+                "intento": 1,
+                "politica": politica or POLITICA_CASCADA,
+                "bolsa_id": "agy-gemini",
+                "motor": "agy",
+                "model": None,
+                "motivo_clasificado": MOTIVO_ESCALAR_AUTH_O_BINARIO,
+                "fallo_clasificado": MOTIVO_ESCALAR_AUTH_O_BINARIO,
+                "motivo_detalle": msg[:300],
+            }
+        ],
+    }
+    anotar_despacho(clave, Path(panel), estado="fallido", extra=extra)
 
 
 def cerrar_y_armar_resultado_sync(
@@ -2470,14 +2825,17 @@ def cerrar_y_armar_resultado_sync(
         logger.error(f"Despacho '{agent_id}' detenido por {motivo} (sincrono): arbol terminado, rc={rc}, costo US$ {costo:.6f}")
     if detenido:
         logger.error(f"Despacho '{agent_id}' DETENIDO por tope (sincrono): US$ {costo:.6f}")
+        extra["motivo_clasificado"] = MOTIVO_CORTE_TOPE
         if clave is not None:
             anotar_despacho(clave, panel, estado="detenido_por_tope", extra=extra)
     elif detenido_iter:
         logger.error(f"Despacho '{agent_id}' DETENIDO por iteraciones (sincrono): {presupuesto.iteraciones_acumuladas(out_path)} (maximo {limite_iter})")
+        extra["motivo_clasificado"] = MOTIVO_CORTE_ITERACIONES
         if clave is not None:
             anotar_despacho(clave, panel, estado="detenido_por_iteraciones", extra=extra)
     elif detenido_tiempo:
         logger.error(f"Despacho '{agent_id}' DETENIDO por tiempo (sincrono): {presupuesto.minutos_desde_meta(out_path)} min (maximo {limite_min})")
+        extra["motivo_clasificado"] = MOTIVO_CORTE_TIEMPO
         if clave is not None:
             anotar_despacho(clave, panel, estado="detenido_por_tiempo", extra=extra)
     elif not vencido:
