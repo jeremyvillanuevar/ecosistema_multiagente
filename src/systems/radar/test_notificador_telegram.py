@@ -4,10 +4,10 @@ Todo con monkeypatch y una base temporal: ninguna prueba usa red (Telegram no se
 """
 
 import sqlite3
-from datetime import datetime
 
 import pytest
 
+from src.core.tiempo_lima import iso_lima
 from src.systems.radar import notificador_telegram
 
 
@@ -26,7 +26,7 @@ def db(tmp_path, monkeypatch):
 
 
 def _insertar(ruta, titulo, relevante):
-    hoy = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    hoy = iso_lima()
     with sqlite3.connect(ruta) as conn:
         conn.execute(
             "INSERT INTO radar_vistos (url_hash, url, titulo, relevante, fecha_proceso) "

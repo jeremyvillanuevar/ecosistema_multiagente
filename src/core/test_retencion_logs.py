@@ -17,6 +17,8 @@ import logging.handlers
 import os
 from pathlib import Path
 
+import pytest
+
 from src.core import logging_config, retencion_logs
 from src.core.retencion_logs import (
     TIPO_CONSERVAR,
@@ -471,3 +473,58 @@ def test_get_logger_usa_rotacion_segura():
     assert archivo, "el handler de archivo debe rotar (H-12)"
     assert archivo[0].maxBytes == logging_config.max_bytes()
     assert archivo[0].backupCount == logging_config.backups()
+
+
+def test_lima_formatter_muestra_hora_lima_con_offset_desde_utc(tmp_path, monkeypatch):
+    # 2027-01-01 03:30:00 UTC = 2026-12-31 22:30:00 America/Lima (UTC-5)
+    monkeypatch.setenv("TZ", "UTC")
+    created_utc = datetime.datetime(2027, 1, 1, 3, 30, 0, tzinfo=datetime.UTC).timestamp()
+    record = logging.LogRecord(
+        name="test.lima",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="evento de prueba",
+        args=(),
+        exc_info=None,
+    )
+    record.created = created_utc
+
+    formatter = logging_config.LimaFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    assert formatter.formatTime(record) == "2026-12-31 22:30:00-05:00"
+    assert formatter.format(record) == "2026-12-31 22:30:00-05:00 - test.lima - INFO - evento de prueba"
+
+    formatter_custom = logging_config.LimaFormatter("%(asctime)s", datefmt="%Y-%m-%d %H:%M")
+    assert formatter_custom.format(record) == "2026-12-31 22:30"
+    assert formatter_custom.formatTime(record, "%Y-%m-%d %H:%M") == "2026-12-31 22:30"
+
+    destino = tmp_path / "lima.log"
+    monkeypatch.setenv("ECOSISTEMA_LOG_FILE", str(destino))
+    nombre_logger = "test_get_logger_lima_formatter_utc5"
+    logger = logging.getLogger(nombre_logger)
+    for h in list(logger.handlers):
+        logger.removeHandler(h)
+        h.close()
+    try:
+        logger = logging_config.get_logger(nombre_logger)
+        assert len(logger.handlers) == 2
+        assert all(isinstance(h.formatter, logging_config.LimaFormatter) for h in logger.handlers)
+        logger.info("mensaje lima")
+    finally:
+        for h in list(logger.handlers):
+            logger.removeHandler(h)
+            h.close()
+
+    linea = destino.read_text(encoding="utf-8").strip().splitlines()[-1]
+    assert "-05:00 - test_get_logger_lima_formatter_utc5 - INFO - mensaje lima" in linea
+
+
+def test_fecha_a_epoch_interpreta_medianoche_lima_y_conserva_epoch_numerico():
+    esperado_lima = datetime.datetime.fromisoformat("2026-12-31T00:00:00-05:00").timestamp()
+    medianoche_utc = datetime.datetime(2026, 12, 31, tzinfo=datetime.UTC).timestamp()
+
+    assert retencion_logs._fecha_a_epoch("2026-12-31") == esperado_lima
+    assert retencion_logs._fecha_a_epoch("2026-12-31") - medianoche_utc == 5 * 3600
+    assert retencion_logs._fecha_a_epoch("1798693200.5") == 1798693200.5
+    with pytest.raises(ValueError):
+        retencion_logs._fecha_a_epoch("fecha-invalida")

@@ -43,7 +43,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Raiz del repo: este archivo vive en src/core/.
@@ -193,13 +193,25 @@ def _redactar(texto: str) -> str:
         return _redactar_minimo(texto)
 
 
+def _iso_lima_seguro() -> str:
+    """Timestamp ISO-8601 en America/Lima (`-05:00`) con fallback local si falla el import."""
+    try:
+        if str(_RAIZ_REPO) not in sys.path:
+            sys.path.insert(0, str(_RAIZ_REPO))
+        from src.core import tiempo_lima
+
+        return tiempo_lima.iso_lima()
+    except Exception:  # noqa: BLE001 - el log nunca debe romper la respuesta del hook
+        return datetime.now(timezone(timedelta(hours=-5))).isoformat(timespec="seconds")
+
+
 def _registrar_evento(*, regla: str, herramienta: str, resumen: str) -> None:
     """Registra el bloqueo en `logs/barrera_comandos.jsonl` (mismo formato que el hook de Cline)."""
     ruta_log = Path(
         os.environ.get("BARRERA_LOG_PATH") or (_RAIZ_REPO / "logs" / "barrera_comandos.jsonl")
     )
     entrada = {
-        "ts": datetime.now().astimezone().isoformat(),
+        "ts": _iso_lima_seguro(),
         "regla": regla,
         "herramienta": herramienta or "desconocida",
         "comando": _redactar(resumen),

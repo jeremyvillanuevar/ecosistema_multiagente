@@ -14,6 +14,7 @@ import pytest
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 # Importar usando rutas relativas al root
+from src.core.tiempo_lima import iso_lima
 from src.systems.radar import etapa1_curador as e1
 from src.systems.radar import notificador_telegram
 from src.systems.radar.etapa1_curador import obtener_noticias_rss
@@ -91,7 +92,7 @@ def test_notificador_finops_alert(mock_telegram, temp_db):
 def test_notificador_reportes(mock_telegram, temp_db):
     temp_db.execute(
         "INSERT INTO radar_vistos (url_hash, url, titulo, relevante, fecha_proceso) VALUES (?, ?, ?, ?, ?)",
-        ("hash1", "url1", "Nuevo Reporte", 1, datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        ("hash1", "url1", "Nuevo Reporte", 1, iso_lima())
     )
     temp_db.commit()
     

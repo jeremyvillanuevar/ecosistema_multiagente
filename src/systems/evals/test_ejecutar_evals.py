@@ -1306,3 +1306,42 @@ def test_resultados_guardan_modelo_evaluado_cierre_procedencia_y_linea(tmp_path)
     assert "modelo=@preset/ejecutor-cohere-fp8" in impresos[0]
 
 
+def test_evals_stamp_y_cabecera_fecha_usan_lima_con_offset(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.core.tiempo_lima import ahora_lima
+
+    # 2027-01-01 03:15:30 UTC = 2026-12-31 22:15:30 America/Lima
+    fijo_lima = ahora_lima(datetime(2027, 1, 1, 3, 15, 30, tzinfo=UTC))
+    monkeypatch.setattr(runner, "ahora_lima", lambda: fijo_lima)
+
+    ruta = runner._guardar_resultados({"ok": True}, tmp_path)
+    assert ruta.name == "resultados_20261231_221530.json"
+
+    deps = _deps(tmp_path, costos=[0.001])
+    llamadas, preparar, despachar, juzgar, borrar, git_status = deps
+    raiz = tmp_path / "principal"
+    raiz.mkdir()
+    runner.ejecutar_tareas(
+        _casos(1),
+        CONFIG,
+        api_key="clave-falsa",
+        despachar=despachar,
+        juzgar=juzgar,
+        preparar=preparar,
+        borrar=borrar,
+        git_status_fn=git_status,
+        raiz=raiz,
+        dir_clones=tmp_path / "clones",
+        stamp=None,
+        imprimir=lambda *_: None,
+    )
+    assert llamadas["preparar"][0].name == "T01_20261231_221530"
+
+    guardados = _parchear_main_sin_gasto(monkeypatch, tmp_path, _casos(1))
+    assert runner.main(["--tareas", "1"]) == 0
+    fecha = guardados["cabecera"]["fecha"]
+    assert fecha.endswith("-05:00")
+    assert datetime.fromisoformat(fecha).utcoffset() == timedelta(hours=-5)
+
+

@@ -25,6 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
+from src.core.tiempo_lima import ahora_lima
+
 _ROOT = Path(__file__).resolve().parents[2]
 _NOMBRE_SERVIDOR = "ecosistema-despacho"
 _VERSION_SERVIDOR = "1.0.0"
@@ -669,7 +671,7 @@ def _dir_despachos_async() -> Path:
 
 
 def _nuevo_dispatch_id() -> str:
-    return f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+    return f"{ahora_lima().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
 
 
 def _comando_delegacion(agent: str, params: dict[str, Any]) -> list[str]:
@@ -1094,7 +1096,7 @@ def instalar_en_cline(ruta_config: Path | None = None) -> int:
             print(f"ERROR: {destino} debe ser objeto JSON y 'mcpServers' un objeto.", file=sys.stderr)
             return 2
         datos = dict(crudo)
-        ruta_backup = destino.with_name(f"{destino.name}.bak_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+        ruta_backup = destino.with_name(f"{destino.name}.bak_{ahora_lima().strftime('%Y%m%d_%H%M%S')}")
         shutil.copy2(destino, ruta_backup)
 
     previos_servidores = dict(datos.get("mcpServers") or {})

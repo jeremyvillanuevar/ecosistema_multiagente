@@ -2,9 +2,11 @@ import logging
 import logging.handlers
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from src.core.consola import habilitar_utf8
+from src.core.tiempo_lima import ahora_lima
 
 # E/S en UTF-8 desde el arranque: evita UnicodeEncodeError cp1252 tanto en la consola
 # (StreamHandler) como en el archivo. hardening centralizado (Windows).
@@ -126,14 +128,24 @@ def crear_handler_archivo(ruta=None) -> logging.Handler:
     return RotacionSegura(destino, maxBytes=max_bytes(), backupCount=backups(), encoding="utf-8")
 
 
+class LimaFormatter(logging.Formatter):
+    """`logging.Formatter` que formatea `asctime` siempre en `America/Lima` (UTC-5) con offset."""
+
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
+        momento = ahora_lima(datetime.fromtimestamp(record.created, tz=UTC))
+        if datefmt:
+            return momento.strftime(datefmt)
+        return momento.isoformat(sep=" ", timespec="seconds")
+
+
 def get_logger(name: str):
     logger = logging.getLogger(name)
     if not logger.handlers:
         # Cambiado a DEBUG para mayor visibilidad
         logger.setLevel(logging.DEBUG)
 
-        # Formato detallado para diagnostico
-        formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+        # Formato detallado para diagnostico (siempre en America/Lima con offset -05:00)
+        formatter = LimaFormatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
         # Handler para archivo (rotacion acotada; UTF-8 para no-ASCII)
         file_handler = crear_handler_archivo()

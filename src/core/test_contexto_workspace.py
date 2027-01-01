@@ -462,3 +462,15 @@ def test_hooks_json_declara_los_dos_eventos_con_su_adaptador():
     for evento, adaptador in contexto_workspace.ADAPTADORES_AGY.items():
         assert adaptador.replace("/", "\\").endswith(eventos[evento][0]), evento
         assert (_RAIZ / adaptador).is_file(), adaptador
+
+
+def test_registrar_fallo_escribe_timestamp_lima_con_offset(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+
+    ruta_log = tmp_path / "contexto_fallos.jsonl"
+    monkeypatch.setenv(contexto_agy.ENV_LOG, str(ruta_log))
+    contexto_agy.registrar_fallo("error de prueba")
+
+    registro = json.loads(ruta_log.read_text(encoding="utf-8").strip())
+    assert registro["ts"].endswith("-05:00")
+    assert datetime.fromisoformat(registro["ts"]).utcoffset() == timedelta(hours=-5)

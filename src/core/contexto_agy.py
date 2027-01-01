@@ -27,7 +27,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 #: Raiz del repo (este archivo vive en `src/core/`).
@@ -92,13 +92,25 @@ def responder(payload: dict) -> None:
     sys.stdout.flush()
 
 
+def _iso_lima_seguro() -> str:
+    """Timestamp ISO-8601 en America/Lima (`-05:00`) con fallback local si falla el import."""
+    try:
+        if str(_RAIZ_REPO) not in sys.path:
+            sys.path.insert(0, str(_RAIZ_REPO))
+        from src.core.tiempo_lima import iso_lima
+
+        return iso_lima()
+    except Exception:  # noqa: BLE001 - el log nunca debe romper la respuesta del hook
+        return datetime.now(timezone(timedelta(hours=-5))).isoformat(timespec="seconds")
+
+
 def registrar_fallo(motivo: str) -> None:
     """Anota el fallo en `logs/contexto_agy.jsonl`; si el log falla, la respuesta no se rompe."""
     ruta_log = Path(
         os.environ.get(ENV_LOG) or (_RAIZ_REPO / "logs" / "contexto_agy.jsonl")
     )
     entrada = {
-        "ts": datetime.now().astimezone().isoformat(),
+        "ts": _iso_lima_seguro(),
         "evento": "SessionStart",
         "motivo": " ".join(str(motivo or "").split())[:300],
         "origen": "agy",

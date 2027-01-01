@@ -599,14 +599,16 @@ def _plan_json(plan, aplicado=None, lecciones=None) -> str:
 
 
 def _fecha_a_epoch(texto: str) -> float:
-    """Epoch de un `AAAA-MM-DD` (UTC) o de un epoch numerico; ValueError si no es valido."""
+    """Epoch de un `AAAA-MM-DD` (medianoche en America/Lima, UTC-5) o de un epoch numerico; ValueError si no es valido."""
     import datetime
+
+    from src.core.tiempo_lima import ZONA_LIMA
 
     try:
         return float(texto)
     except ValueError:
         pass
-    fecha = datetime.datetime.strptime(texto, "%Y-%m-%d").replace(tzinfo=datetime.UTC)
+    fecha = datetime.datetime.strptime(texto, "%Y-%m-%d").replace(tzinfo=ZONA_LIMA)
     return fecha.timestamp()
 
 
@@ -626,7 +628,12 @@ def _main(argv=None) -> int:
         action="store_true",
         help="PURGA de verdad (opt-in). Sin esta bandera el comando solo muestra el plan.",
     )
-    parser.add_argument("--ahora", metavar="AAAA-MM-DD", default=None, help="Fecha de referencia")
+    parser.add_argument(
+        "--ahora",
+        metavar="AAAA-MM-DD",
+        default=None,
+        help="Fecha de referencia (medianoche America/Lima o epoch numerico)",
+    )
     parser.add_argument("--config", metavar="RUTA", default=None, help="JSON de parametros de retencion")
     parser.add_argument("--json", action="store_true", help="Salida JSON")
     parser.add_argument(

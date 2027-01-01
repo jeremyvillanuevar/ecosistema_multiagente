@@ -483,6 +483,7 @@ def test_el_log_del_bloqueo_es_jsonl_redactado(tmp_path):
     ]
     assert len(registros) == 1
     registro = registros[0]
+    assert registro["ts"].endswith("-05:00")
     assert registro["origen"] == "agy"
     assert registro["regla"] == "comando_no_permitido"
     assert sk_falso not in registro["comando"]

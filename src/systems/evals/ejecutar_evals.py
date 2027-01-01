@@ -20,7 +20,6 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 from src.core import archivo_despachos, llaves_proposito
@@ -31,6 +30,7 @@ from src.core.delegacion import (
     extraer_metricas,
     monitorizar_salida,
 )
+from src.core.tiempo_lima import ahora_lima, iso_lima
 from src.systems.evals import clon as clon_mod
 from src.systems.evals.juez import (
     JUEZ_DEFAULT,
@@ -735,7 +735,7 @@ def ejecutar_tareas(
         )
     else:
         muestra_cal = set(muestra_calibracion_ids)
-    stamp = stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
+    stamp = stamp or ahora_lima().strftime("%Y%m%d_%H%M%S")
     base_clones = Path(dir_clones or config["dir_clones"])
 
     principal_antes = git_status_fn(raiz)
@@ -896,7 +896,7 @@ def _guardar_resultados(datos: dict, dir_resultados: Path | None = None, stamp: 
     """Escribe `logs/evals/resultados_<AAAAMMDD_HHMMSS>.json` (no se versiona)."""
     destino = Path(dir_resultados or RUTA_RESULTADOS)
     destino.mkdir(parents=True, exist_ok=True)
-    stamp = stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
+    stamp = stamp or ahora_lima().strftime("%Y%m%d_%H%M%S")
     ruta = destino / f"resultados_{stamp}.json"
     ruta.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
     return ruta
@@ -1048,7 +1048,7 @@ def main(argv=None) -> int:
 
     datos = {
         "cabecera": {
-            "fecha": datetime.now().isoformat(timespec="seconds"),
+            "fecha": iso_lima(),
             "commit": _commit_actual(),
             "tope_usd": resultado["tope_usd"],
             "juez": juez_tipo,

@@ -702,3 +702,22 @@ def test_e2e_subprocess_stdio(tmp_path):
         "despachar_async",
         "estado_despacho",
     }
+
+
+def test_sellos_dispatch_id_y_backup_usan_hora_lima(tmp_path, monkeypatch, capsys):
+    from datetime import UTC, datetime
+
+    from src.core.tiempo_lima import ahora_lima
+
+    # 2027-01-01 03:15:30 UTC = 2026-12-31 22:15:30 America/Lima
+    fijo_lima = ahora_lima(datetime(2027, 1, 1, 3, 15, 30, tzinfo=UTC))
+    monkeypatch.setattr(mcp_despacho, "ahora_lima", lambda: fijo_lima)
+
+    dispatch_id = mcp_despacho._nuevo_dispatch_id()
+    assert dispatch_id.startswith("20261231_221530_")
+
+    destino = tmp_path / "cline_mcp_settings.json"
+    destino.write_text('{"mcpServers": {}}', encoding="utf-8")
+    assert mcp_despacho.instalar_en_cline(destino) == 0
+    capsys.readouterr()
+    assert (tmp_path / "cline_mcp_settings.json.bak_20261231_221530").is_file()
