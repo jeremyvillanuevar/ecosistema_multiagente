@@ -4,12 +4,18 @@ import re
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from src.core.event_bus import bus
-from src.core.tiempo_lima import hoy_lima_iso
+from src.core.tiempo_lima import (
+    hoy_lima_iso,
+    iso_lima,
+    mes_lima,
+    registrar_funciones_sqlite,
+)
 from src.systems.radar import cliente_openrouter
 from src.systems.radar.esquema import asegurar_columnas
 
@@ -55,12 +61,16 @@ def run_security_audit():
 def ensure_db_schema(conn):
     asegurar_columnas(conn)
 
-def get_cost_summary(conn):
+def get_cost_summary(conn, ahora: datetime | None = None) -> float:
+    registrar_funciones_sqlite(conn)
     cursor = conn.cursor()
-    # Using 'timestamp_lima' as per init_db
-    cursor.execute("SELECT SUM(costo_usd) FROM finops_log WHERE date(timestamp_lima) >= date('now', 'start of month')")
+    cursor.execute(
+        "SELECT COALESCE(SUM(costo_usd), 0) FROM finops_log "
+        "WHERE mes_finops_lima(timestamp_lima, sistema, agente) = ?",
+        (mes_lima(ahora),),
+    )
     result = cursor.fetchone()[0]
-    return result or 0.0
+    return float(result or 0.0)
 
 # Prefijo ESTABLE del prompt (va primero; no incluir datos variables aqui).
 INSTRUCCIONES_ANALISTA = (
@@ -189,8 +199,8 @@ def process_radar(gasto_inicial: float = 0.0):
         # La llamada se pago: el costo se registra siempre, haya informe o no.
         cursor.execute(
             "INSERT INTO finops_log (timestamp_lima, sistema, agente, modelo, tokens_in, tokens_out, costo_usd) "
-            "VALUES (CURRENT_TIMESTAMP, 'radar', 'analista', ?, ?, ?, ?)",
-            (model, usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0), costo),
+            "VALUES (?, 'radar', 'analista', ?, ?, ?, ?)",
+            (iso_lima(), model, usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0), costo),
         )
         if not (content or "").strip():
             # Sin texto no hay informe: no se guarda ni se marca analizado (se reintenta despues).

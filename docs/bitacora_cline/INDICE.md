@@ -12,7 +12,7 @@ resumen: Indice GENERADO de las bitacoras de encargos en docs/bitacora_cline; se
 > Generado por `python -m src.core.gen_indice_bitacora`; verificar con `--check`.
 > Regenerar tras añadir, renombrar o cerrar una bitácora: `python -m src.core.gen_indice_bitacora`.
 
-Total: 71 bitácoras.
+Total: 72 bitácoras.
 
 - `09_revisor_agy_y_reglas.md` — bitacora — Crea la auditoria de diff y la revision con agy, y deja las reglas del flujo autonomo (Etapa 1).
 - `10_piloto_robustez_etapa4.md` — bitacora — Piloto del flujo autonomo: robustez de la etapa 4 del radar (compilador de propuestas).
@@ -83,5 +83,6 @@ Total: 71 bitácoras.
 - `58_contexto_despachos.md` — bitacora — Implementacion de src/core/contexto_despachos.py (biblioteca + CLI offline) con redaccion B9, topes duros, barrera de genealogia y delimitadores con nonce B6.
 - `59_planificador_flujo.md` — bitacora — Implementacion de src/core/flujo.py (planificador read-only, compuerta determinista, pasos en serie, topes) con guard de agy y buzon /flujo opt-in.
 - `60_agy_por_defecto_overrides_y_tiers.md` — bitacora — Paso 1 (bloqueo de overrides a Cline/OpenRouter y traza por intento) y Paso 2 (tiers low/mid/high, cascada por tier, grupo_cuota Gemini y corte de seguridad sin fallback).
+- `61_utc5_finops_mes_lima.md` — bitacora — tiempo_lima.py normaliza los tres formatos de finops_log; consultas mensuales y escrituras en hora de Lima; pruebas de limites con reloj fijo.
 - `144_b144_parche_sin_rclone_y_reporte_local.md` — bitacora — El paso de gobierno del parche deja de depender de rclone (modo montaje) y el reporte de diferencias se escribe fuera de Drive cuando la raiz esta dentro del montaje.
 - `145_mcp_evidencia_y_agy_path.md` — bitacora — El despacho sincrono (MCP) deja su evidencia en `logs/` como `--detach` y el resumen recupera `respuesta` y `ruta_cierre`; agy se resuelve igual en el script y en el despliegue, con PATH idempotente.

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfoNotFoundError
+
+import pytest
 
 from src.core import backlog_revision, tiempo_lima
 from src.systems.radar import etapa2_analista_openrouter, etapa4_compilador
@@ -66,3 +69,114 @@ def test_consumidores_usan_fecha_lima(monkeypatch, tmp_path):
         ahora=datetime(2026, 12, 18, 3, 0, 0, tzinfo=UTC),
     )
     assert rep["fecha"] == "2026-12-17 22:00:00"
+
+
+def test_iso_lima_y_mes_lima_en_borde_utc_fin_de_anio():
+    # 2027-01-01 00:00:00 UTC = 2026-12-31 19:00:00 Lima
+    utc_inicio_anio = datetime(2027, 1, 1, 0, 0, 0, 999999, tzinfo=UTC)
+    assert tiempo_lima.iso_lima(utc_inicio_anio) == "2026-12-31T19:00:00-05:00"
+    assert tiempo_lima.mes_lima(utc_inicio_anio) == "2026-12"
+
+    # 2027-01-01 05:00:00 UTC = 2027-01-01 00:00:00 Lima
+    utc_lima_anio_nuevo = datetime(2027, 1, 1, 5, 0, 0, tzinfo=UTC)
+    assert tiempo_lima.iso_lima(utc_lima_anio_nuevo) == "2027-01-01T00:00:00-05:00"
+    assert tiempo_lima.mes_lima(utc_lima_anio_nuevo) == "2027-01"
+
+    # Reloj real por defecto siempre lleva offset -05:00 sin microsegundos
+    actual = tiempo_lima.iso_lima()
+    assert actual.endswith("-05:00")
+    assert "." not in actual
+
+
+def test_rango_mes_lima_cubre_cambio_de_mes_y_cambio_de_anio():
+    dic_lima = datetime(2026, 12, 31, 23, 59, 59, tzinfo=tiempo_lima.ZONA_LIMA)
+    assert tiempo_lima.rango_mes_lima(dic_lima) == (
+        "2026-12-01T00:00:00-05:00",
+        "2027-01-01T00:00:00-05:00",
+    )
+
+    # Mismo instante expresado en UTC (ya es enero en UTC, pero sigue siendo diciembre en Lima)
+    assert tiempo_lima.rango_mes_lima(dic_lima.astimezone(UTC)) == (
+        "2026-12-01T00:00:00-05:00",
+        "2027-01-01T00:00:00-05:00",
+    )
+
+    nov_lima = datetime(2026, 11, 30, 22, 30, 0, tzinfo=tiempo_lima.ZONA_LIMA)
+    assert tiempo_lima.rango_mes_lima(nov_lima) == (
+        "2026-11-01T00:00:00-05:00",
+        "2026-12-01T00:00:00-05:00",
+    )
+
+
+def test_parsear_acepta_iso_t_espacio_offset_z_y_naive():
+    assert tiempo_lima.parsear("2026-12-31T22:00:00-05:00", si_naive=UTC) == datetime(
+        2026, 12, 31, 22, 0, 0, tzinfo=tiempo_lima.ZONA_LIMA
+    )
+    assert tiempo_lima.parsear("2027-01-01 03:00:00+00:00", si_naive=tiempo_lima.ZONA_LIMA) == datetime(
+        2026, 12, 31, 22, 0, 0, tzinfo=tiempo_lima.ZONA_LIMA
+    )
+    assert tiempo_lima.parsear("2027-01-01T03:00:00Z", si_naive=tiempo_lima.ZONA_LIMA) == datetime(
+        2026, 12, 31, 22, 0, 0, tzinfo=tiempo_lima.ZONA_LIMA
+    )
+    assert tiempo_lima.parsear("2027-01-01 03:00:00", si_naive=UTC) == datetime(
+        2026, 12, 31, 22, 0, 0, tzinfo=tiempo_lima.ZONA_LIMA
+    )
+    assert tiempo_lima.parsear("2026-12-31T22:00:00", si_naive=tiempo_lima.ZONA_LIMA) == datetime(
+        2026, 12, 31, 22, 0, 0, tzinfo=tiempo_lima.ZONA_LIMA
+    )
+    with pytest.raises(ValueError):
+        tiempo_lima.parsear("   ", si_naive=UTC)
+    with pytest.raises(ValueError):
+        tiempo_lima.parsear("fecha-invalida", si_naive=UTC)
+    with pytest.raises(TypeError):
+        tiempo_lima.parsear(12345, si_naive=UTC)  # type: ignore[arg-type]
+
+
+def test_parsear_timestamp_finops_y_mes_finops_lima():
+    # (a) Con offset o Z -> convertir a Lima
+    assert tiempo_lima.mes_finops_lima("2026-12-31T22:00:00-05:00") == "2026-12"
+    assert tiempo_lima.mes_finops_lima("2027-01-01T03:00:00Z") == "2026-12"
+    assert tiempo_lima.mes_finops_lima("2027-01-01T05:00:00+00:00") == "2027-01"
+
+    # (b) Naive con espacio (CURRENT_TIMESTAMP = UTC) -> interpretar como UTC
+    dt_utc_espacio = tiempo_lima.parsear_timestamp_finops("2027-01-01 03:00:00", "radar", "analista")
+    assert dt_utc_espacio == datetime(2026, 12, 31, 22, 0, 0, tzinfo=tiempo_lima.ZONA_LIMA)
+    assert tiempo_lima.mes_finops_lima("2027-01-01 03:00:00", "radar", "analista") == "2026-12"
+    assert tiempo_lima.mes_finops_lima("2027-01-01 05:00:00", "radar", "analista") == "2027-01"
+
+    # (c) Naive con T (datetime.now().isoformat() local Lima) -> interpretar como Lima
+    dt_local_t = tiempo_lima.parsear_timestamp_finops("2026-12-31T22:00:00.123456", "Genealogia", "AgenteTranscriptor")
+    assert dt_local_t == datetime(2026, 12, 31, 22, 0, 0, 123456, tzinfo=tiempo_lima.ZONA_LIMA)
+    assert tiempo_lima.mes_finops_lima("2026-12-31T22:00:00.123456") == "2026-12"
+
+    # Invalidos o None -> None sin lanzar
+    for invalido in (None, "", "   ", "no-es-fecha", "2026-99-99 00:00:00", 12345):
+        assert tiempo_lima.parsear_timestamp_finops(invalido) is None
+        assert tiempo_lima.mes_finops_lima(invalido) is None
+
+
+def test_formatear_lima_y_registrar_funciones_sqlite():
+    instante_utc = datetime(2027, 1, 1, 3, 15, 30, tzinfo=UTC)
+    assert tiempo_lima.formatear_lima(instante_utc) == "2026-12-31 22:15:30 (Lima)"
+
+    instante_naive = datetime(2026, 12, 31, 22, 15, 30)
+    assert tiempo_lima.formatear_lima(instante_naive) == "2026-12-31 22:15:30 (Lima)"
+
+    conn = sqlite3.connect(":memory:")
+    try:
+        tiempo_lima.registrar_funciones_sqlite(conn)
+        conn.execute("CREATE TABLE t (ts TEXT, s TEXT, a TEXT)")
+        conn.executemany(
+            "INSERT INTO t VALUES (?, ?, ?)",
+            [
+                ("2026-12-31T22:00:00-05:00", "radar", "curador"),
+                ("2027-01-01 03:00:00", "radar", "analista"),
+                ("2026-12-31T23:59:59.500000", "Genealogia", "AgenteTranscriptor"),
+                ("basura", "radar", "analista"),
+                (None, "radar", "analista"),
+            ],
+        )
+        filas = conn.execute("SELECT mes_finops_lima(ts, s, a) FROM t").fetchall()
+        assert [f[0] for f in filas] == ["2026-12", "2026-12", "2026-12", None, None]
+    finally:
+        conn.close()

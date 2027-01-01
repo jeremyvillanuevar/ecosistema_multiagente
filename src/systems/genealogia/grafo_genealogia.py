@@ -20,7 +20,6 @@ import hashlib
 import operator
 import os
 import sqlite3
-from datetime import datetime
 from pathlib import Path
 from typing import Annotated, TypedDict
 
@@ -30,6 +29,7 @@ from langgraph.types import interrupt
 
 from src.core.guardrails_llm import llamar_llm_seguro
 from src.core.init_db import init_db as _init_db
+from src.core.tiempo_lima import iso_lima
 from src.systems.genealogia.ontologia import CategoriaFuente, PropuestaActa
 
 
@@ -100,7 +100,7 @@ def registrar_costo(sistema: str, agente: str, modelo: str, tokens_in: int, toke
     with sqlite3.connect(ruta) as conn:
         conn.execute(
             "INSERT INTO finops_log (timestamp_lima, sistema, agente, modelo, tokens_in, tokens_out, costo_usd) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (datetime.now().isoformat(), sistema, agente, modelo, tokens_in, tokens_out, costo)
+            (iso_lima(), sistema, agente, modelo, tokens_in, tokens_out, costo)
         )
 
 def admision(state: State):

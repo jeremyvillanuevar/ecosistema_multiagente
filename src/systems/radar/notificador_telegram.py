@@ -1,13 +1,14 @@
 import html
 import os
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
 
+from src.core.tiempo_lima import ZONA_LIMA, mes_lima, registrar_funciones_sqlite
 from src.systems.radar.esquema import asegurar_columnas
 
 load_dotenv()
@@ -15,7 +16,6 @@ load_dotenv()
 ROOT = Path(__file__).resolve().parents[3]  # raiz del repo (src/systems/radar/)
 DB_PATH = ROOT / "shared" / "db" / "ecosistema.db"
 
-ZONA_LIMA = ZoneInfo("America/Lima")
 MAX_TITULOS_POR_MENSAJE = 20  # limite practico de Telegram: avisos cortos y legibles
 
 def _extraer_message_id(response) -> int | None:
@@ -120,16 +120,24 @@ def enviar_mensaje_telegram(
     )
     return ok
 
-def verificar_finops():
+def verificar_finops(ahora: datetime | None = None):
     alert_threshold = float(os.getenv("FINOPS_ALERT_USD", "7.0"))
-    
-    with sqlite3.connect(DB_PATH) as conn:
+    mes_actual = mes_lima(ahora)
+
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        registrar_funciones_sqlite(conn)
         cursor = conn.cursor()
-        cursor.execute("SELECT SUM(costo_usd) FROM finops_log WHERE strftime('%Y-%m', timestamp_lima) = strftime('%Y-%m', 'now')")
+        cursor.execute(
+            "SELECT COALESCE(SUM(costo_usd), 0) FROM finops_log "
+            "WHERE mes_finops_lima(timestamp_lima, sistema, agente) = ?",
+            (mes_actual,),
+        )
         total = cursor.fetchone()[0] or 0.0
-        
-        if total > alert_threshold:
-            enviar_mensaje_telegram(f"⚠️ <b>ALERTA FINOPS</b>: Costo mensual de ${total:.2f} supera el límite de ${alert_threshold:.2f}")
+
+    if total > alert_threshold:
+        enviar_mensaje_telegram(
+            f"⚠️ <b>ALERTA FINOPS</b>: Costo mensual de ${total:.2f} supera el límite de ${alert_threshold:.2f}"
+        )
 
 def notificar_nuevos_reportes() -> int:
     """Avisa por Telegram los relevantes pendientes (notificado IS NULL) y devuelve cuantos aviso.

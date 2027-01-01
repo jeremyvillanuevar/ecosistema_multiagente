@@ -74,14 +74,15 @@ def test_rss_fetching():
 
 @patch('src.systems.radar.notificador_telegram.enviar_mensaje_telegram')
 def test_notificador_finops_alert(mock_telegram, temp_db):
+    reloj_fijo = datetime(2026, 12, 31, 22, 0, 0, tzinfo=notificador_telegram.ZONA_LIMA)
     temp_db.execute(
         "INSERT INTO finops_log (timestamp_lima, sistema, agente, modelo, costo_usd) VALUES (?, ?, ?, ?, ?)",
-        (datetime.now().isoformat(), "sys3", "test", "test", 10.0)
+        ("2026-12-31T21:30:00-05:00", "sys3", "test", "test", 10.0)
     )
     temp_db.commit()
     
     with patch.dict(os.environ, {"FINOPS_ALERT_USD": "7.0"}):
-        notificador_telegram.verificar_finops()
+        notificador_telegram.verificar_finops(ahora=reloj_fijo)
     
     mock_telegram.assert_called_once()
     assert "ALERTA FINOPS" in mock_telegram.call_args[0][0]
