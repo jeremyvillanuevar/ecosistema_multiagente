@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 135 documentos con ficha, 37 excluidos de la ficha.
+Total: 136 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -106,6 +106,7 @@ Total: 135 documentos con ficha, 37 excluidos de la ficha.
 | [docs/bitacora_cline/61_utc5_finops_mes_lima.md](docs/bitacora_cline/61_utc5_finops_mes_lima.md) | Correcciones 1 y 2 de auditoria UTC-5: FinOps mensual Lima | tiempo_lima.py normaliza los tres formatos de finops_log; consultas mensuales y escrituras en hora de Lima; pruebas de limites con reloj fijo. |
 | [docs/bitacora_cline/62_utc5_logs_retencion_datetime.md](docs/bitacora_cline/62_utc5_logs_retencion_datetime.md) | Correccion 4 UTC-5: logs, retencion y datetime.now() | LimaFormatter en logging_config, --ahora de retencion en medianoche Lima, reemplazo de datetime.now() restantes en core/evals/pruebas y propuesta para PreToolUse.py. |
 | [docs/bitacora_cline/63_utc5_powershell_lima.md](docs/bitacora_cline/63_utc5_powershell_lima.md) | Correccion 5 UTC-5: fechas de PowerShell en Lima | Helper comun scripts/tiempo_lima.ps1 (Get-AhoraLima, Get-AhoraLimaIso con fallback UTC-5), migracion de scripts/*.ps1 a hora de Lima y Stopwatch, y pruebas con PowerShell. |
+| [docs/bitacora_cline/64_utc5_prueba_estatica.md](docs/bitacora_cline/64_utc5_prueba_estatica.md) | Correccion 6 UTC-5: prueba estatica de fechas en Lima | Prueba estatica AST y PowerShell en src/core/test_tiempo_estatico.py contra fechas fuera de Lima, con allowlist minima para PreToolUse.py (linea 56) y casos en memoria. |
 
 ### auditoria
 
