@@ -237,17 +237,21 @@ Responsables: Aula (programación de 1, 2, 3, 5 y 7), Nexo (arquitectura, SSOT y
 Detalle en `BACKLOG.md`, sección «Sesión del 31-dic-2026 · plan aprobado de patrones (CrewAI) y seguridad de agy (PER0)».
 
 ## [ADR] Migracion agy por defecto: bloqueo de overrides y cascada por tiers (31-dic-2026)
-- **Estado:** vigente (Jeremy, 31-dic-2026). Paso 1 cableado en codigo; Paso 2 declarado en el SSOT sellado y pendiente de implementacion de la cascada en `src/core/config_bolsas_motores.json` + `src/core/bolsas_motores.py`.
+- **Estado:** aprobado e implementado (Jeremy, 31-dic-2026; enmienda aprobada el 1-ene-2027, hora Lima). Paso 1 (bloqueo de overrides) y Paso 2 (tiers en el SSOT y cascada por tier en `src/core/config_bolsas_motores.json` + `src/core/bolsas_motores.py`) implementados y cerrados.
 - **Decision (Paso 1) · Bloqueo por defecto de overrides que arrancan en Cline/OpenRouter:** quedan bloqueados `--politica openrouter`, `--bolsa openrouter`, `solo-bolsa` sobre openrouter, `bolsa_forzada` y la variable `ECOSISTEMA_POLITICA_MOTOR`, salvo excepcion aprobada que declare `--motivo-override` (o `ECOSISTEMA_MOTIVO_OVERRIDE`). Cada intento se registra con la politica pedida, el motor, el modelo y un `motivo_clasificado`, de modo que un override no aprobado es visible en el ledger en vez de degradar el motor en silencio.
 - **Motivo:** `agy` corre con la suscripcion (costo US$0 por llamada) y era el unico camino que no gastaba bolsa; los overrides manuales lo saltaban y volvian a facturar en Cline/OpenRouter sin que ningun registro lo delatara.
-- **Decision (Paso 2) · Tiers `low`/`mid`/`high` en el SSOT:** `src/core/config_roles_modelos.json` declara el campo `tier` por rol (con `_tiers_cascada_comentario` explicando la semantica) y la cascada concreta vive en `src/core/config_bolsas_motores.json`, ejecutada por `src/core/bolsas_motores.py`. `tier` es una etiqueta declarativa de FinOps: NO cambia el modelo efectivo del rol (que sigue siendo su campo `model`) ni su `prioridad` (etiqueta espejo del SKILL.md). Mapeo de los 9 roles:
+- **Decision (Paso 2) · Tiers `low`/`mid`/`high` en el SSOT y cascada declarativa:** el SSOT `src/core/config_roles_modelos.json` solo declara el `tier` de cada rol (con `_tiers_cascada_comentario` explicando la semantica), mientras que el orden de motores por tier vive en `src/core/config_bolsas_motores.json` (`cascada_por_tier`) y lo ejecuta `src/core/bolsas_motores.py`. `tier` es una etiqueta declarativa de FinOps: NO cambia el modelo efectivo del rol (que sigue siendo su campo `model`) ni su `prioridad` (etiqueta espejo del SKILL.md). Mapeo de los 9 roles:
   - `high`: `arquitecto-ecosistema`, `despachador`.
   - `mid`: `programador`, `investigador-ia`, `admin-genealogia`, `investigador-genealogia`.
   - `low`: `documentador`, `control-costos`, `consulta-genealogia`.
-- **Cascada por tier (orden de intentos):**
-  - `low`: `agy-gemini` en nivel low -> validar la salida -> 1 reintento con otro Gemini (salvo cuota agotada) -> OpenRouter barato (sin Claude).
-  - `mid`: `agy-gemini` medium -> `gemini-4-neon-high` -> `gemini-4-neon-xhigh` (sin Claude ni OpenRouter; si Gemini se agota, se bloquea y se reporta).
-  - `high`: `gemini-4-neon-xhigh` -> `agy-claude` opus (Claude solo en `high`).
-- **Reglas transversales de la cascada:** todos los Gemini comparten `grupo_cuota` `"Gemini Models"`, asi que un agotamiento real de cuota no se rodea rotando entre modelos Gemini; una denegacion de seguridad nunca cae a Cline/OpenRouter (se bloquea y se reporta).
+- **Cascada por tier (orden de intentos, actualizada con la enmienda del 1-ene-2027):**
+  - `low`: sin cambios (`agy-gemini` en nivel low -> validar la salida -> 1 reintento con otro Gemini salvo cuota agotada -> OpenRouter barato; sin Claude).
+  - `mid`: `gemini-4-neon-medium` -> `gemini-4-neon-high` -> `gemini-4-neon-xhigh` -> `agy-claude` `claude-sonnet-5-5-low` (reemplaza la regla anterior de «sin Claude ni OpenRouter; si Gemini se agota, se bloquea»; sigue **sin OpenRouter** en `mid`).
+  - `high`: `gemini-4-neon-xhigh` -> `agy-claude` `claude-sonnet-5-5-medium` -> `agy-claude` `claude-opus-5-5-medium` (orden ascendente de tamano: Sonnet antes que Opus; **sin OpenRouter**).
+- **Enmienda (1-ene-2027, hora Lima):** Jeremy aprobo Sonnet en `high` y Claude low en `mid` (aprobacion Nivel 2 registrada en `logs/aprobaciones_nivel2.json`; commit de la enmienda: `a6a69aa`). Citas textuales de Jeremy:
+  - 18:40: "si suena bien en high agregame sonnet dependiendo cual es mas grande en mid agrega los claude lows"
+  - 18:43: "por favor aprueba el cambio"
+- **Reglas transversales de la cascada:** todos los Gemini comparten `grupo_cuota` `"Gemini Models"` y todos los Claude comparten `grupo_cuota` `"Claude and GPT models"`, asi que un agotamiento real de cuota no se rodea rotando dentro del mismo grupo; una denegacion de seguridad nunca cambia de motor ni cae a Cline/OpenRouter (se bloquea y se reporta).
+- **Commits de implementacion:** `a0d56a0`, `c8769fa`, `d8c55ef`, `de28dad`, `acdc980`, `e569119`, `f42e93b` y `a6a69aa`.
 - **Procedencia:** el SSOT se edito por la via de despacho autorizada (`arquitecto-ecosistema`) y se sello con `python -m src.core.candado_ssot --sellar` (hash `632fed99456b...`); `python -m src.core.candado_ssot --check` en verde.
 
