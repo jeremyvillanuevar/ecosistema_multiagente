@@ -189,6 +189,9 @@ def _extraer_respuesta_agy(stdout: str, solicitado: str) -> dict[str, Any]:
         )
     return {
         "content": content,
+        "finish_reason": None,
+        "reasoning": None,
+        "reasoning_details": None,
         "model": modelo_real,
         "modelo": modelo_real,
         "modelo_solicitado": solicitado,
@@ -231,6 +234,7 @@ class RouterLLM:
         timeout: int = 60,
         *,
         max_tokens: int | None = None,
+        reasoning: dict[str, Any] | None = None,
         extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # Validacion fail-closed ANTES de cualquier peticion externa.
@@ -248,6 +252,7 @@ class RouterLLM:
                 temperature,
                 timeout,
                 max_tokens=max_tokens,
+                reasoning=reasoning,
                 extra=extra,
             )
         if provider == "deepseek":
@@ -315,6 +320,7 @@ class RouterLLM:
         timeout: int,
         *,
         max_tokens: int | None = None,
+        reasoning: dict[str, Any] | None = None,
         extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not self.api_key:
@@ -324,6 +330,8 @@ class RouterLLM:
         payload: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature}
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
+        if isinstance(reasoning, dict) and reasoning:
+            payload["reasoning"] = dict(reasoning)
         if isinstance(extra, dict):
             for k, v in extra.items():
                 if k not in ("model", "messages"):
@@ -370,18 +378,35 @@ def _resultado(data: dict, solicitado: str, provider: str, response) -> dict[str
 
     `modelo`/`model` = real (si el proveedor no lo informa, el solicitado); `modelo_solicitado`
     conserva lo pedido. Si difieren se registra una advertencia y `modelo_coincide` queda en False.
+    Conserva `finish_reason`, `reasoning`, `reasoning_details` (solo en memoria) y `usage`.
     """
     real = data.get("model") if isinstance(data.get("model"), str) and data.get("model") else solicitado
     coincide = modelo_coincide(real, solicitado, provider)
     if not coincide:
         logger.warning(f"Modelo real distinto del solicitado: pedido={solicitado!r} real={real!r} ({provider})")
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-    mensaje = data["choices"][0]["message"]
+    choice = data["choices"][0]
+    mensaje = choice["message"]
     anotaciones = mensaje.get("annotations")
     annotations = anotaciones if isinstance(anotaciones, list) else []
+    finish_reason = choice.get("finish_reason")
+    if finish_reason is None:
+        finish_reason = choice.get("native_finish_reason")
+    reasoning = mensaje.get("reasoning")
+    if reasoning is None:
+        reasoning = mensaje.get("reasoning_content")
+    reasoning_details = mensaje.get("reasoning_details")
+    if not isinstance(reasoning_details, list):
+        reasoning_details = None
+    contenido = mensaje.get("content")
+    if contenido is None:
+        contenido = ""
     return {
-        "content": mensaje["content"],
+        "content": contenido,
         "annotations": annotations,
+        "finish_reason": finish_reason if isinstance(finish_reason, str) else None,
+        "reasoning": reasoning if isinstance(reasoning, str) else None,
+        "reasoning_details": reasoning_details,
         "model": real,
         "modelo": real,
         "modelo_solicitado": solicitado,
@@ -409,6 +434,7 @@ def llamar_llm_seguro(
     *,
     temperature: float = 0.0,
     max_tokens: int | None = None,
+    reasoning: dict[str, Any] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Punto de entrada fail-closed para invocar un LLM de la allowlist (agy, OpenRouter, DeepSeek).
@@ -424,6 +450,7 @@ def llamar_llm_seguro(
         timeout=timeout,
         temperature=temperature,
         max_tokens=max_tokens,
+        reasoning=reasoning,
         extra=extra,
     )
 
