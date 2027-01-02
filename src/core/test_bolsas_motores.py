@@ -436,7 +436,7 @@ def test_circuit_breaker_activacion_persistencia_y_expiracion(tmp_path, monkeypa
         "arquitecto-ecosistema", cuotas=cuotas_bajas, ahora_utc=t0, persistir_breaker=False
     )
     assert sel_sim["bolsa_id"] == "agy-claude"
-    assert sel_sim["model"] == "claude-opus-5-5-medium"
+    assert sel_sim["model"] == "claude-sonnet-5-5-medium"
     assert not rutas["breaker"].exists()
 
     # persistir_breaker=True activa y persiste el bloqueo en agy_estado.json
@@ -463,10 +463,17 @@ def test_circuit_breaker_activacion_persistencia_y_expiracion(tmp_path, monkeypa
     assert motivo_cb.startswith("circuit_breaker:")
     assert "(hasta 2026-12-20 13:30:00 (Lima))" in motivo_cb
     assert "18:30:00Z" not in motivo_cb
-    # Y en tier mid el breaker activo bloquea de inmediato (sin rotar Gemini, sin Claude ni OR)
+    # Y en tier mid el breaker activo en Gemini salta directo a agy-claude (claude-sonnet-5-5-low), sin rotar Gemini ni tocar OR
+    sel_mid_brk = bolsas_motores.resolver_motor_rol(
+        "programador", cuotas=cuotas_altas, ahora_utc=t0 + timedelta(minutes=30)
+    )
+    assert sel_mid_brk["bolsa_id"] == "agy-claude"
+    assert sel_mid_brk["model"] == "claude-sonnet-5-5-low"
+    # Si Claude tambien esta sin cuota, mid bloquea de inmediato (nunca OpenRouter)
+    cuotas_sin_claude = _cuotas_desde_payload(cfg, _payload_agy_usage(gemini_5h=0.95, claude_5h=0.02))
     with pytest.raises(bolsas_motores.BolsaNoDisponibleError):
         bolsas_motores.resolver_motor_rol(
-            "programador", cuotas=cuotas_altas, ahora_utc=t0 + timedelta(minutes=30)
+            "programador", cuotas=cuotas_sin_claude, ahora_utc=t0 + timedelta(minutes=30)
         )
 
     # Al pasar bloqueada_hasta_utc expira automaticamente y vuelve a agy-gemini
@@ -967,10 +974,10 @@ def test_comando_agy_usa_mode_auto_desde_config_real_sin_skip_permissions(tmp_pa
     )
 
     cuotas_claude = _cuotas_desde_payload(cfg_real, _payload_agy_usage(gemini_5h=0.01))
-    # Claude solo existe en tier 'high' (arquitecto-ecosistema)
+    # En tier 'high' (arquitecto-ecosistema) el primer Claude es claude-sonnet-5-5-medium
     sel_claude = bolsas_motores.resolver_motor_rol("arquitecto-ecosistema", cuotas=cuotas_claude)
     assert sel_claude["bolsa_id"] == "agy-claude"
-    assert sel_claude["model"] == "claude-opus-5-5-medium"
+    assert sel_claude["model"] == "claude-sonnet-5-5-medium"
     cmd_cla, _env_c, _ = bolsas_motores.preparar_ejecucion(
         "arquitecto-ecosistema",
         "consulta de prueba",
@@ -1312,13 +1319,13 @@ def test_cascada_continua_si_la_bolsa_falla_al_vencer_la_ventana(tmp_path, monke
                 ),
             )
         else:
-            # 2) agy-claude (tier high) responde bien: la cascada se detiene aqui.
+            # 2) agy-claude (tier high: primer Claude = sonnet medium) responde bien: la cascada se detiene aqui.
             proc = _PopenFalsoQueCierraTrasLaVentana(
                 returncode=0,
                 stdout=json.dumps(
                     {
                         "status": "SUCCESS",
-                        "model": "claude-opus-5-5-medium",
+                        "model": "claude-sonnet-5-5-medium",
                         "response": "listo",
                     }
                 ),
@@ -1340,7 +1347,7 @@ def test_cascada_continua_si_la_bolsa_falla_al_vencer_la_ventana(tmp_path, monke
     # La bolsa siguiente SI se intento (antes: un unico spawn y resultado `fallido` con costo 0).
     assert len(comandos_lanzados) == 2
     assert res["bolsa_id"] == "agy-claude"
-    assert res["model"] == "claude-opus-5-5-medium"
+    assert res["model"] == "claude-sonnet-5-5-medium"
     assert res["fallback_desde"] == "agy-gemini"
     assert res["returncode"] == 0
     assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
@@ -1644,11 +1651,19 @@ def test_registro_por_intento_en_runner_ledger_y_cierre_con_fallback_y_compatibi
 _MATRIZ_ROLES_TIERS_ESPERADA = {
     "arquitecto-ecosistema": (
         "high",
-        [("agy-gemini", "gemini-4-neon-xhigh"), ("agy-claude", "claude-opus-5-5-medium")],
+        [
+            ("agy-gemini", "gemini-4-neon-xhigh"),
+            ("agy-claude", "claude-sonnet-5-5-medium"),
+            ("agy-claude", "claude-opus-5-5-medium"),
+        ],
     ),
     "despachador": (
         "high",
-        [("agy-gemini", "gemini-4-neon-xhigh"), ("agy-claude", "claude-opus-5-5-medium")],
+        [
+            ("agy-gemini", "gemini-4-neon-xhigh"),
+            ("agy-claude", "claude-sonnet-5-5-medium"),
+            ("agy-claude", "claude-opus-5-5-medium"),
+        ],
     ),
     "programador": (
         "mid",
@@ -1656,6 +1671,7 @@ _MATRIZ_ROLES_TIERS_ESPERADA = {
             ("agy-gemini", "gemini-4-neon-medium"),
             ("agy-gemini", "gemini-4-neon-high"),
             ("agy-gemini", "gemini-4-neon-xhigh"),
+            ("agy-claude", "claude-sonnet-5-5-low"),
         ],
     ),
     "investigador-ia": (
@@ -1664,6 +1680,7 @@ _MATRIZ_ROLES_TIERS_ESPERADA = {
             ("agy-gemini", "gemini-4-neon-medium"),
             ("agy-gemini", "gemini-4-neon-high"),
             ("agy-gemini", "gemini-4-neon-xhigh"),
+            ("agy-claude", "claude-sonnet-5-5-low"),
         ],
     ),
     "admin-genealogia": (
@@ -1672,6 +1689,7 @@ _MATRIZ_ROLES_TIERS_ESPERADA = {
             ("agy-gemini", "gemini-4-neon-medium"),
             ("agy-gemini", "gemini-4-neon-high"),
             ("agy-gemini", "gemini-4-neon-xhigh"),
+            ("agy-claude", "claude-sonnet-5-5-low"),
         ],
     ),
     "investigador-genealogia": (
@@ -1680,6 +1698,7 @@ _MATRIZ_ROLES_TIERS_ESPERADA = {
             ("agy-gemini", "gemini-4-neon-medium"),
             ("agy-gemini", "gemini-4-neon-high"),
             ("agy-gemini", "gemini-4-neon-xhigh"),
+            ("agy-claude", "claude-sonnet-5-5-low"),
         ],
     ),
     "documentador": (
@@ -1744,8 +1763,8 @@ def test_resolver_tier_rol_ssot_real_alias_y_sintetico(monkeypatch):
         roles_repo.resolver_tier_rol("sintetico-invalido")
 
 
-def test_matriz_completa_nueve_roles_por_tier_y_claude_solo_en_high(tmp_path, monkeypatch):
-    """Los 9 roles del SSOT producen el orden exacto `(bolsa_id, model)` y Claude SOLO existe en `high`."""
+def test_matriz_completa_nueve_roles_por_tier_y_bolsas_permitidas(tmp_path, monkeypatch):
+    """Los 9 roles del SSOT producen el orden exacto `(bolsa_id, model)`: Claude en `mid`/`high`, OR solo en `low`."""
     rutas = _aislar_entorno(tmp_path, monkeypatch)
     cfg = bolsas_motores.cargar_config(rutas["config"])
     cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
@@ -1759,11 +1778,8 @@ def test_matriz_completa_nueve_roles_por_tier_y_claude_solo_en_high(tmp_path, mo
         assert secuencia == pasos_esp, f"Secuencia inesperada para {rol} ({tier_esp}): {secuencia}"
 
         bolsas_del_rol = {b for b, _m in secuencia}
-        if tier_esp == "high":
+        if tier_esp in ("high", "mid"):
             assert "agy-claude" in bolsas_del_rol
-            assert "openrouter" not in bolsas_del_rol
-        elif tier_esp == "mid":
-            assert "agy-claude" not in bolsas_del_rol
             assert "openrouter" not in bolsas_del_rol
         else:
             assert "agy-claude" not in bolsas_del_rol
@@ -1899,7 +1915,7 @@ def test_tier_low_cuota_gemini_agotada_salta_directo_a_openrouter_sin_segundo_ge
     assert "agy-gemini" in bolsas_motores.cargar_estado_breaker(rutas["breaker"])
 
 
-def test_tier_mid_fallo_validacion_escala_medium_high_xhigh_y_detiene_sin_claude_ni_openrouter(
+def test_tier_mid_fallo_validacion_escala_medium_high_xhigh_claude_low_sin_openrouter(
     tmp_path, monkeypatch
 ):
     rutas = _aislar_entorno(tmp_path, monkeypatch)
@@ -1907,6 +1923,7 @@ def test_tier_mid_fallo_validacion_escala_medium_high_xhigh_y_detiene_sin_claude
     cuotas = _cuotas_desde_payload(cfg, _payload_agy_usage())
     monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas)
 
+    # A) Si todos los pasos fallan validacion, recorre los 3 Gemini y termina en claude-sonnet-5-5-low (nunca OpenRouter)
     modelos_lanzados: list[str] = []
 
     def fake_popen(cmd, stdout=None, stderr=None, **kwargs):
@@ -1929,86 +1946,186 @@ def test_tier_mid_fallo_validacion_escala_medium_high_xhigh_y_detiene_sin_claude
         "gemini-4-neon-medium",
         "gemini-4-neon-high",
         "gemini-4-neon-xhigh",
+        "claude-sonnet-5-5-low",
     ]
     assert [(i["bolsa_id"], i["model"]) for i in res["intentos_motor"]] == [
         ("agy-gemini", "gemini-4-neon-medium"),
         ("agy-gemini", "gemini-4-neon-high"),
         ("agy-gemini", "gemini-4-neon-xhigh"),
+        ("agy-claude", "claude-sonnet-5-5-low"),
     ]
     assert res["error_cascada"]["codigo"] == bolsas_motores.CODIGO_ERROR_CASCADA
-    assert len(res["error_cascada"]["fallos"]) == 3
-    assert all(i["bolsa_id"] == "agy-gemini" for i in res["intentos_motor"])
+    assert len(res["error_cascada"]["fallos"]) == 4
+    assert all(i["bolsa_id"] != "openrouter" for i in res["intentos_motor"])
     assert bolsas_motores.cargar_estado_breaker(rutas["breaker"]) == {}
 
+    # B) Si claude-sonnet-5-5-low responde bien tras fallar los 3 Gemini, completa sin tocar OpenRouter
+    modelos_ok: list[str] = []
 
-def test_tier_mid_cuota_gemini_agotada_bloquea_de_inmediato_sin_rotar_claude_ni_openrouter(
+    def fake_popen_ok_claude(cmd, stdout=None, stderr=None, **kwargs):
+        mod = cmd[cmd.index("--model") + 1]
+        modelos_ok.append(mod)
+        resp = "Modulo implementado con pruebas." if mod == "claude-sonnet-5-5-low" else ""
+        proc = _PopenFalso(
+            returncode=0,
+            stdout=json.dumps({"status": "SUCCESS", "model": mod, "response": resp}),
+        )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen_ok_claude)
+    res_ok = lanzar_agente_rol("programador", "implementar modulo ok", detach=False, forzar=True)
+    assert res_ok["completado"] is True
+    assert res_ok["tier"] == "mid"
+    assert res_ok["bolsa_id"] == "agy-claude"
+    assert res_ok["model"] == "claude-sonnet-5-5-low"
+    assert modelos_ok == [
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+        "claude-sonnet-5-5-low",
+    ]
+    assert all(i["bolsa_id"] != "openrouter" for i in res_ok["intentos_motor"])
+
+
+def test_tier_mid_cuota_gemini_agotada_salta_a_claude_low_sin_rotar_gemini_ni_openrouter(
     tmp_path, monkeypatch
 ):
     rutas = _aislar_entorno(tmp_path, monkeypatch)
     cfg = bolsas_motores.cargar_config(rutas["config"])
 
-    # A) Pre-chequeo por piso_reserva -> BolsaNoDisponibleError inmediato
+    # A) Pre-chequeo por piso_reserva en Gemini -> salta los 3 Gemini y cae a claude-sonnet-5-5-low
     cuotas_bajas = _cuotas_desde_payload(cfg, _payload_agy_usage(gemini_5h=0.03))
-    with pytest.raises(bolsas_motores.BolsaNoDisponibleError, match="tier=mid"):
-        bolsas_motores.resolver_motor_rol("investigador-ia", cuotas=cuotas_bajas)
+    sel_pre = bolsas_motores.resolver_motor_rol("investigador-ia", cuotas=cuotas_bajas)
+    assert sel_pre["tier"] == "mid"
+    assert sel_pre["bolsa_id"] == "agy-claude"
+    assert sel_pre["model"] == "claude-sonnet-5-5-low"
+    assert sel_pre["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CUOTA
+    assert [d["bolsa_id"] for d in sel_pre["bolsas_descartadas"]] == ["agy-gemini"]
 
-    # B) En runtime (429 RESOURCE_EXHAUSTED): corta tras 1 intento sin probar high/xhigh/claude/openrouter
+    # A2) Si Claude tambien esta agotado -> BolsaNoDisponibleError inmediato (nunca OpenRouter)
+    cuotas_ambas_bajas = _cuotas_desde_payload(
+        cfg, _payload_agy_usage(gemini_5h=0.03, claude_5h=0.02)
+    )
+    with pytest.raises(bolsas_motores.BolsaNoDisponibleError, match="tier=mid"):
+        bolsas_motores.resolver_motor_rol("investigador-ia", cuotas=cuotas_ambas_bajas)
+
+    # B) En runtime (429 RESOURCE_EXHAUSTED): NO rota a high/xhigh -> salta directo a claude-sonnet-5-5-low
     cuotas_ok = _cuotas_desde_payload(cfg, _payload_agy_usage())
     monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas_ok)
     modelos_lanzados: list[str] = []
 
     def fake_popen(cmd, stdout=None, stderr=None, **kwargs):
-        modelos_lanzados.append(cmd[cmd.index("--model") + 1])
-        proc = _PopenFalso(returncode=1, stderr="HTTP 429 RESOURCE_EXHAUSTED: Gemini quota exceeded")
+        mod = cmd[cmd.index("--model") + 1]
+        modelos_lanzados.append(mod)
+        if len(modelos_lanzados) == 1:
+            proc = _PopenFalso(returncode=1, stderr="HTTP 429 RESOURCE_EXHAUSTED: Gemini quota exceeded")
+        else:
+            proc = _PopenFalso(
+                returncode=0,
+                stdout=json.dumps(
+                    {"status": "SUCCESS", "model": mod, "response": "Resuelto con Claude low."}
+                ),
+            )
         proc.escribir_salidas(stdout, stderr)
         return proc
 
     monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
     res = lanzar_agente_rol("programador", "tarea mid cuota agotada", detach=False, forzar=True)
 
-    assert res["completado"] is False
-    assert res["estado"] == "fallido"
+    assert res["completado"] is True
     assert res["tier"] == "mid"
-    assert modelos_lanzados == ["gemini-4-neon-medium"]
-    assert len(res["intentos_motor"]) == 1
-    assert res["error_cascada"]["cascada_detenida_por"] == "cuota_grupo_agotada:Gemini Models"
+    assert res["bolsa_id"] == "agy-claude"
+    assert res["model"] == "claude-sonnet-5-5-low"
+    assert modelos_lanzados == ["gemini-4-neon-medium", "claude-sonnet-5-5-low"]
+    assert "gemini-4-neon-high" not in modelos_lanzados
+    assert "gemini-4-neon-xhigh" not in modelos_lanzados
+    assert all(i["bolsa_id"] != "openrouter" for i in res["intentos_motor"])
     assert "agy-gemini" in bolsas_motores.cargar_estado_breaker(rutas["breaker"])
 
+    # C) Si Claude tambien agota cuota -> detiene y escala sin tocar OpenRouter
+    bolsas_motores.reset_breaker(ruta=rutas["breaker"])
+    modelos_ambos_fail: list[str] = []
 
-def test_tier_high_gemini_xhigh_cae_a_claude_opus_sin_openrouter(tmp_path, monkeypatch):
+    def fake_popen_ambos_429(cmd, stdout=None, stderr=None, **kwargs):
+        modelos_ambos_fail.append(cmd[cmd.index("--model") + 1])
+        proc = _PopenFalso(returncode=1, stderr="HTTP 429 RESOURCE_EXHAUSTED: quota exceeded")
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen_ambos_429)
+    res_fail = lanzar_agente_rol("programador", "tarea mid ambas cuotas", detach=False, forzar=True)
+
+    assert res_fail["completado"] is False
+    assert res_fail["estado"] == "fallido"
+    assert res_fail["tier"] == "mid"
+    assert modelos_ambos_fail == ["gemini-4-neon-medium", "claude-sonnet-5-5-low"]
+    assert all(i["bolsa_id"] != "openrouter" for i in res_fail["intentos_motor"])
+    assert res_fail["error_cascada"]["cascada_detenida_por"] == "cuota_grupo_agotada:Claude and GPT models"
+
+
+def test_tier_high_xhigh_sonnet_medium_opus_medium_sin_openrouter(tmp_path, monkeypatch):
     rutas = _aislar_entorno(tmp_path, monkeypatch)
     cfg = bolsas_motores.cargar_config(rutas["config"])
     cuotas_ok = _cuotas_desde_payload(cfg, _payload_agy_usage())
     monkeypatch.setattr(bolsas_motores, "leer_cuotas_agy", lambda *a, **k: cuotas_ok)
 
-    # A) Gemini xhigh falla por cuota -> salta directo a agy-claude (claude-opus-5-5-medium)
-    lanzados: list[str] = []
+    # A) Escala completa por fallo de validacion: xhigh -> sonnet medium -> opus medium (sin OpenRouter)
+    lanzados_val: list[str] = []
 
-    def fake_popen_ok_claude(cmd, stdout=None, stderr=None, **kwargs):
+    def fake_popen_val(cmd, stdout=None, stderr=None, **kwargs):
         mod = cmd[cmd.index("--model") + 1]
-        lanzados.append(mod)
-        if len(lanzados) == 1:
+        lanzados_val.append(mod)
+        resp = "Dictamen final en Opus." if mod == "claude-opus-5-5-medium" else ""
+        proc = _PopenFalso(
+            returncode=0,
+            stdout=json.dumps({"status": "SUCCESS", "model": mod, "response": resp}),
+        )
+        proc.escribir_salidas(stdout, stderr)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen_val)
+    res_val = lanzar_agente_rol("arquitecto-ecosistema", "auditar arquitectura", detach=False, forzar=True)
+
+    assert res_val["completado"] is True
+    assert res_val["tier"] == "high"
+    assert res_val["bolsa_id"] == "agy-claude"
+    assert res_val["model"] == "claude-opus-5-5-medium"
+    assert lanzados_val == [
+        "gemini-4-neon-xhigh",
+        "claude-sonnet-5-5-medium",
+        "claude-opus-5-5-medium",
+    ]
+    assert all(i["bolsa_id"] != "openrouter" for i in res_val["intentos_motor"])
+
+    # B) Gemini xhigh falla por cuota -> salta a claude-sonnet-5-5-medium (Sonnet antes que Opus)
+    lanzados_cuota: list[str] = []
+
+    def fake_popen_ok_sonnet(cmd, stdout=None, stderr=None, **kwargs):
+        mod = cmd[cmd.index("--model") + 1]
+        lanzados_cuota.append(mod)
+        if len(lanzados_cuota) == 1:
             proc = _PopenFalso(returncode=1, stderr="429 RESOURCE_EXHAUSTED")
         else:
             proc = _PopenFalso(
                 returncode=0,
                 stdout=json.dumps(
-                    {"status": "SUCCESS", "model": "claude-opus-5-5-medium", "response": "Dictamen aprobado."}
+                    {"status": "SUCCESS", "model": "claude-sonnet-5-5-medium", "response": "Dictamen Sonnet."}
                 ),
             )
         proc.escribir_salidas(stdout, stderr)
         return proc
 
-    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen_ok_claude)
-    res = lanzar_agente_rol("arquitecto-ecosistema", "auditar arquitectura", detach=False, forzar=True)
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen_ok_sonnet)
+    res_cuota = lanzar_agente_rol("arquitecto-ecosistema", "auditar con sonnet", detach=False, forzar=True)
 
-    assert res["completado"] is True
-    assert res["tier"] == "high"
-    assert res["bolsa_id"] == "agy-claude"
-    assert res["model"] == "claude-opus-5-5-medium"
-    assert lanzados == ["gemini-4-neon-xhigh", "claude-opus-5-5-medium"]
+    assert res_cuota["completado"] is True
+    assert res_cuota["tier"] == "high"
+    assert res_cuota["bolsa_id"] == "agy-claude"
+    assert res_cuota["model"] == "claude-sonnet-5-5-medium"
+    assert lanzados_cuota == ["gemini-4-neon-xhigh", "claude-sonnet-5-5-medium"]
 
-    # B) Si tambien falla agy-claude -> detiene sin tocar openrouter
+    # C) Si claude-sonnet-5-5-medium tambien agota cuota -> corta grupo Claude (no reintenta Opus ni OR)
     bolsas_motores.reset_breaker(ruta=rutas["breaker"])
     lanzados_fail: list[str] = []
 
@@ -2024,7 +2141,8 @@ def test_tier_high_gemini_xhigh_cae_a_claude_opus_sin_openrouter(tmp_path, monke
 
     assert res_fail["completado"] is False
     assert res_fail["tier"] == "high"
-    assert lanzados_fail == ["gemini-4-neon-xhigh", "claude-opus-5-5-medium"]
+    assert lanzados_fail == ["gemini-4-neon-xhigh", "claude-sonnet-5-5-medium"]
+    assert res_fail["error_cascada"]["cascada_detenida_por"] == "cuota_grupo_agotada:Claude and GPT models"
     assert all(i["bolsa_id"] != "openrouter" for i in res_fail["intentos_motor"])
 
 
@@ -2527,7 +2645,9 @@ def test_paso3_comando_denegado_capacidad_conserva_reintenta_gemini_y_solo_cline
     assert res_low["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CAPACIDAD_CLINE
     assert ledger.leer_ledger(rutas["ledger"])[-1]["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CAPACIDAD_CLINE
 
-    # 3) Incompleto en tier mid -> 1 reintento con otro Gemini -> si falla detiene y escala, NUNCA Cline ni Claude
+    # 3) Incompleto en tier mid (capacidad = limite de allowlist agy) -> 1 reintento con otro Gemini ->
+    # si falla detiene y escala sin OpenRouter/Cline (mid usa claude-sonnet-5-5-low para validacion/cuota,
+    # pero la allowlist de comandos de agy es identica en agy-claude)
     modelos_mid: list[str] = []
     prompts_mid: list[str] = []
 
@@ -2548,7 +2668,7 @@ def test_paso3_comando_denegado_capacidad_conserva_reintenta_gemini_y_solo_cline
     assert res_mid["escalar"] is True
     assert modelos_mid == ["gemini-4-neon-medium", "gemini-4-neon-high"]
     assert "[COMANDOS PERMITIDOS EN AGY]" in prompts_mid[1]
-    assert all(i["bolsa_id"] == "agy-gemini" for i in res_mid["intentos_motor"])
+    assert all(i["bolsa_id"] != "openrouter" for i in res_mid["intentos_motor"])
     assert res_mid["motivo_clasificado"] == bolsas_motores.MOTIVO_CAPACIDAD_ESCALAR
     ultima_mid = ledger.leer_ledger(rutas["ledger"])[-1]
     assert ultima_mid["motivo_clasificado"] == bolsas_motores.MOTIVO_CAPACIDAD_ESCALAR

@@ -3275,8 +3275,8 @@ def continuar_cascada_detached(
     1. Lee `deleg_<tag>.cascada.json` y el cierre del intento que termino.
     2. Si el intento fue `completado`, no hace nada (`continuado=False, motivo='completado'`).
     3. Clasifica el fallo con `clasificar_fallo_ejecucion` / `avanzar_o_cerrar_fallback`:
-       - Bloqueos de seguridad, secretos, procedencia, tope, auth/binario ausente o cuota Gemini
-         agotada en `mid`: detiene y escala sin reintentar.
+       - Bloqueos de seguridad, secretos, procedencia, tope, auth/binario ausente o cuotas del tier
+         agotadas (sin pasos validos restantes): detiene y escala sin reintentar.
        - Fallo reintentable con paso valido siguiente en el tier (sin repetir `bolsa_id + model`):
          lanza el siguiente paso con `detach=True` heredando `intentos_motor`, `bolsas_saltadas`,
          `motivos_saltos`, `flujo`, `tope_usd`, `max_iteraciones`, `max_minutos` y `proposito`.

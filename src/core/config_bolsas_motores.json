@@ -32,7 +32,7 @@
     "agy-claude",
     "openrouter"
   ],
-  "_comentario_cascada_por_tier": "Cascada aprobada por Jeremy (31-dic-2026, migracion agy por defecto). Todos los modelos Gemini comparten grupo_cuota='Gemini Models' (sin rotar entre modelos Gemini ante agotamiento real de cuota). Claude SOLO existe en tier 'high'. Una denegacion de seguridad nunca cae a Cline/OpenRouter.",
+  "_comentario_cascada_por_tier": "Cascada aprobada por Jeremy (31-dic-2026, enmienda 1-ene-2027, migracion agy por defecto). Todos los modelos Gemini comparten grupo_cuota='Gemini Models' y todos los Claude comparten grupo_cuota='Claude and GPT models' (sin rotar dentro del mismo grupo ante agotamiento real de cuota). Tier 'low' usa Gemini -> OpenRouter (sin Claude); tier 'mid' escala Gemini medium -> high -> xhigh -> claude-sonnet-5-5-low (sin OpenRouter); tier 'high' escala gemini-4-neon-xhigh -> claude-sonnet-5-5-medium -> claude-opus-5-5-medium (sin OpenRouter). Una denegacion de seguridad nunca cambia de motor ni cae a Cline/OpenRouter.",
   "cascada_por_tier": {
     "low": [
       {
@@ -60,12 +60,20 @@
       {
         "bolsa": "agy-gemini",
         "modelo": "gemini-4-neon-xhigh"
+      },
+      {
+        "bolsa": "agy-claude",
+        "modelo": "claude-sonnet-5-5-low"
       }
     ],
     "high": [
       {
         "bolsa": "agy-gemini",
         "modelo": "gemini-4-neon-xhigh"
+      },
+      {
+        "bolsa": "agy-claude",
+        "modelo": "claude-sonnet-5-5-medium"
       },
       {
         "bolsa": "agy-claude",

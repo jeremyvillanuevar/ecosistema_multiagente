@@ -80,9 +80,11 @@ def test_config_bolsas_tiene_pasos_cascada_exactos_y_compatibilidad():
         {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-medium"},
         {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-high"},
         {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-xhigh"},
+        {"bolsa": "agy-claude", "modelo": "claude-sonnet-5-5-low"},
     ]
     assert cfg["cascada_por_tier"]["high"] == [
         {"bolsa": "agy-gemini", "modelo": "gemini-4-neon-xhigh"},
+        {"bolsa": "agy-claude", "modelo": "claude-sonnet-5-5-medium"},
         {"bolsa": "agy-claude", "modelo": "claude-opus-5-5-medium"},
     ]
 

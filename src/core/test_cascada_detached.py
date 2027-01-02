@@ -5,7 +5,8 @@ Motores 100% simulados (sin procesos reales, sin red y sin tocar shared/db ni lo
 - `agy` detached con salida vacia, truncada o con error si es fallo / muerte silenciosa.
 - Despacho detached bajo `politica=cascada` guarda `.cascada.json` y continua al siguiente paso
   ante causa reintentable (idempotente via `continuacion_lanzada`).
-- Barrera de seguridad, topes y cuota Gemini agotada en tier `mid` NO continuan a Cline/OpenRouter.
+- Barrera de seguridad, topes y cuotas agotadas en tier `mid` NO continuan a Cline/OpenRouter
+  (en `mid`, cuota Gemini agotada salta a `claude-sonnet-5-5-low` y se detiene si Claude tambien se agota).
 - `flujo.py`, `buzon_ordenes.py` y `monitor_desacoplado.py` siguen el nuevo despacho al continuar.
 """
 
@@ -405,7 +406,7 @@ def test_detached_barrera_seguridad_no_continua_a_cline(monkeypatch, tmp_path):
 def test_detached_cuota_mid_agotada_no_continua_a_cline(monkeypatch, tmp_path):
     panel, logs = _aislar_entorno(monkeypatch, tmp_path)
     monkeypatch.setattr(presupuesto, "pid_vivo", lambda _pid: False)
-    # Tier mid (`programador`): solo Gemini en su cascada; cuota agotada detiene y escala sin Cline.
+    # Tier mid (`programador`): ante cuota Gemini agotada salta directo a claude-sonnet-5-5-low (sin rotar Gemini ni Cline).
     out_path = _preparar_contexto_detached(
         logs,
         panel,
@@ -419,15 +420,45 @@ def test_detached_cuota_mid_agotada_no_continua_a_cline(monkeypatch, tmp_path):
         ),
         contenido_err="Error 429: quota exhausted for Gemini Models",
     )
-    llamados: list[tuple] = []
-    cont = bolsas_motores.continuar_cascada_detached(
+    llamados_ok: list[dict] = []
+    cont_ok = bolsas_motores.continuar_cascada_detached(
         out_path,
-        lanzar_fn=lambda *a, **k: llamados.append((a, k)) or {},
+        cuotas=_cuotas_disponibles(),
+        lanzar_fn=lambda *a, **k: llamados_ok.append(dict(k))
+        or {"salida": str(logs / "deleg_cuotamid2.out.json"), "completado": False, "detached": True},
+    )
+    assert cont_ok["continuado"] is True
+    assert len(llamados_ok) == 1
+    assert llamados_ok[0]["bolsa"] == "agy-claude"
+    assert llamados_ok[0]["modelo"] == "claude-sonnet-5-5-low"
+
+    # Si Claude tambien esta agotado en mid, detiene y escala sin llamar a Cline/OpenRouter.
+    out_path_ambos = _preparar_contexto_detached(
+        logs,
+        panel,
+        "cuotamid2",
+        agent_id="programador",
+        contenido_out=json.dumps(
+            {
+                "status": "ERROR",
+                "error": "You have exhausted your capacity on this model. Quota exceeded.",
+            }
+        ),
+        contenido_err="Error 429: quota exhausted for Gemini Models",
+    )
+    cuotas_sin_claude = _cuotas_disponibles()
+    cuotas_sin_claude["buckets_por_bolsa"]["agy-claude"]["disponible"] = False
+    cuotas_sin_claude["buckets_por_bolsa"]["agy-claude"]["motivo"] = "cuota_baja_piso:3p-5h=0.01<10%"
+    llamados_fail: list[tuple] = []
+    cont = bolsas_motores.continuar_cascada_detached(
+        out_path_ambos,
+        cuotas=cuotas_sin_claude,
+        lanzar_fn=lambda *a, **k: llamados_fail.append((a, k)) or {},
     )
     assert cont["continuado"] is False
     assert cont["escalar"] is True
     assert cont["motivo_clasificado"] == bolsas_motores.MOTIVO_FALLBACK_CUOTA
-    assert llamados == []
+    assert llamados_fail == []
 
 
 def test_detached_detenido_por_tope_no_continua(monkeypatch, tmp_path):
