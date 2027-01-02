@@ -44,7 +44,7 @@
     {
       "empresa": "DeepSeek",
       "familia": "deepseek",
-      "modelo": "deepseek/deepseek-v4.1-flash",
+      "modelo": "@preset/ejecutor-cohere-fp8",
       "motor": "openrouter",
       "solo_lectura": true,
       "costo_estimado": 0.0015

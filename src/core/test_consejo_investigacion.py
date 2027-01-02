@@ -71,7 +71,7 @@ def _config_consejo_seis_miembros() -> dict[str, Any]:
             {
                 "empresa": "DeepSeek",
                 "familia": "deepseek",
-                "modelo": "deepseek/deepseek-v4.1-flash",
+                "modelo": "@preset/ejecutor-cohere-fp8",
                 "motor": "openrouter",
                 "solo_lectura": True,
                 "costo_estimado": 0.0015,
@@ -225,7 +225,7 @@ def test_seis_miembros_configurables_desde_json_en_paralelo(tmp_path: Path):
         "gemini-helium-low",
         "claude-sonnet-5-5-low",
         "openai/gpt-5-nano",
-        "deepseek/deepseek-v4.1-flash",
+        "@preset/ejecutor-cohere-fp8",
         "qwen/qwen4-35b-a3b",
         "mistralai/mistral-nemo",
     ]
@@ -307,7 +307,7 @@ def test_seis_miembros_configurables_desde_json_en_paralelo(tmp_path: Path):
         "gemini-helium-low",
         "claude-sonnet-5-5-low",
         "openai/gpt-5-nano",
-        "deepseek/deepseek-v4.1-flash",
+        "@preset/ejecutor-cohere-fp8",
         "qwen/qwen4-35b-a3b",
         "mistralai/mistral-nemo",
     }
@@ -407,7 +407,7 @@ def test_consejo_ciego_en_paralelo_y_tolera_modelo_no_en_allowlist(tmp_path: Pat
                         ],
                         "conclusiones_por_modelo": {
                             "gemini-helium-low": {"conclusion": "A", "evidencia_insuficiente": False},
-                            "deepseek/deepseek-v4.1-flash": {"conclusion": "B", "evidencia_insuficiente": False},
+                            "@preset/ejecutor-cohere-fp8": {"conclusion": "B", "evidencia_insuficiente": False},
                         },
                     }
                 ),
@@ -693,7 +693,7 @@ def test_miembros_son_estrictamente_solo_lectura(tmp_path: Path, monkeypatch):
         "gemini-4-neon-high": "agy",
         "claude-sonnet-5-5-low": "agy-claude",
         "openai/gpt-5-nano": "openrouter",
-        "deepseek/deepseek-v4.1-flash": "openrouter",
+        "@preset/ejecutor-cohere-fp8": "openrouter",
         "qwen/qwen4-35b-a3b": "openrouter",
         "mistralai/mistral-nemo": "openrouter",
     }
@@ -954,7 +954,7 @@ def test_salida_sin_consenso_incluye_mejor_por_caso_de_uso_y_privacidad_en_logs(
     assert resultado["desacuerdos"], "Debe registrar desacuerdo cuando no hay consenso"
     assert len(resultado["mejor_por_caso_de_uso"]) == 2
     assert "gemini-helium-low" in resultado["conclusiones_por_modelo"]
-    assert "deepseek/deepseek-v4.1-flash" in resultado["conclusiones_por_modelo"]
+    assert "@preset/ejecutor-cohere-fp8" in resultado["conclusiones_por_modelo"]
 
     texto_ledger = ledger_path.read_text(encoding="utf-8")
     assert "Juan Perez" not in texto_ledger
@@ -1018,3 +1018,67 @@ def test_cli_imprime_json_por_stdout(monkeypatch, capsys):
     salida = json.loads(capsys.readouterr().out)
     assert salida["consulta_id"] == "cli001"
     assert salida["sintesis"] == "OK: Pregunta CLI"
+
+
+def test_config_real_consejo_y_guardrails_aceptan_preset_deepseek(monkeypatch):
+    cfg = consejo_investigacion.cargar_config_consejo()
+    por_familia = {m["familia"]: m for m in cfg["miembros"]}
+
+    assert por_familia["deepseek"]["empresa"] == "DeepSeek"
+    assert por_familia["deepseek"]["modelo"] == "@preset/ejecutor-cohere-fp8"
+    assert por_familia["deepseek"]["motor"] == "openrouter"
+    assert [m["modelo"] for m in cfg["miembros"]] == [
+        "gemini-helium-low",
+        "claude-sonnet-5-5-low",
+        "openai/gpt-5-nano",
+        "@preset/ejecutor-cohere-fp8",
+        "qwen/qwen4-35b-a3b",
+        "mistralai/mistral-nemo",
+    ]
+    assert cfg["sintetizador"]["modelo"] == "gemini-helium-medium"
+    assert cfg["sintetizador"]["respaldo"]["modelo"] == "gemini-4-neon-high"
+    assert cfg["tope_usd"] == pytest.approx(0.10)
+
+    # Todos los modelos del JSON real figuran en la allowlist real con proveedor compatible.
+    for miembro in cfg["miembros"]:
+        modelo = miembro["modelo"]
+        guardrails_llm.exigir_modelo_permitido(modelo)
+        assert guardrails_llm.MODELOS[modelo] == miembro["motor"]
+    guardrails_llm.exigir_modelo_permitido(cfg["sintetizador"]["modelo"])
+    guardrails_llm.exigir_modelo_permitido(cfg["sintetizador"]["respaldo"]["modelo"])
+
+    # Verificar que guardrails_llm.llamar_llm_seguro envia el slug @preset/... a OpenRouter (sin red).
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-preset-no-network")
+    capturado: dict[str, Any] = {}
+
+    class _RespPreset:
+        def __init__(self) -> None:
+            self.headers = {"x-request-id": "req-preset-1"}
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "model": "deepseek/deepseek-v4.1-flash-1017",
+                "choices": [{"message": {"content": "ok preset"}}],
+                "usage": {"cost": 0.0005},
+            }
+
+    def fake_post(url: str, *, headers: dict[str, str], json: dict[str, Any], timeout: int) -> _RespPreset:
+        capturado["url"] = url
+        capturado["payload"] = dict(json)
+        return _RespPreset()
+
+    monkeypatch.setattr(guardrails_llm.requests, "post", fake_post)
+    resp = guardrails_llm.llamar_llm_seguro(
+        [{"role": "user", "content": "ping"}],
+        model="@preset/ejecutor-cohere-fp8",
+        timeout=10,
+    )
+    assert capturado["url"] == guardrails_llm.OPENROUTER_BASE_URL
+    assert capturado["payload"]["model"] == "@preset/ejecutor-cohere-fp8"
+    assert resp["content"] == "ok preset"
+    assert resp["provider"] == "openrouter"
+    assert resp["modelo_solicitado"] == "@preset/ejecutor-cohere-fp8"
+    assert resp["modelo"] == "deepseek/deepseek-v4.1-flash-1017"
