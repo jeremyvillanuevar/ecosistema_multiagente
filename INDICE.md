@@ -4,7 +4,7 @@
 > Generado por `python -m src.core.gen_indice_docs`; verificar con `--check`.
 > Regenerar tras cualquier cambio de documentos: `python -m src.core.gen_indice_docs`.
 
-Total: 138 documentos con ficha, 37 excluidos de la ficha.
+Total: 139 documentos con ficha, 37 excluidos de la ficha.
 
 ## Vigente
 
@@ -109,6 +109,7 @@ Total: 138 documentos con ficha, 37 excluidos de la ficha.
 | [docs/bitacora_cline/64_utc5_prueba_estatica.md](docs/bitacora_cline/64_utc5_prueba_estatica.md) | Correccion 6 UTC-5: prueba estatica de fechas en Lima | Prueba estatica AST y PowerShell en src/core/test_tiempo_estatico.py contra fechas fuera de Lima, con allowlist minima para PreToolUse.py (linea 56) y casos en memoria. |
 | [docs/bitacora_cline/65_utc5_duplicados_zona_lima.md](docs/bitacora_cline/65_utc5_duplicados_zona_lima.md) | Correccion 7 UTC-5: zona de Lima unica y mensajes visibles | Centraliza ZONA_LIMA en 5 modulos core, formatea mensajes visibles de breaker/MCP en hora de Lima, registra correccion 3 detenida y propone seccion para RUNBOOK_USUARIO.md. |
 | [docs/bitacora_cline/66_agy_por_defecto_pasos3_4.md](docs/bitacora_cline/66_agy_por_defecto_pasos3_4.md) | Leftovers UTC-5 y pasos 3-4 de agy por defecto | Documenta cierres UTC-5 (17166b2), clasificacion de fallos en cascada (d8c55ef) y agy supervisado con Nivel 2 y allowlist MCP (de28dad). |
+| [docs/bitacora_cline/67_agy_por_defecto_pasos5_6.md](docs/bitacora_cline/67_agy_por_defecto_pasos5_6.md) | Pasos 5 y 6 de agy por defecto y bug base_inexistente | Documenta pasos 5a (acdc980), 5b (e569119) y 6 (f42e93b) de agy por defecto, diagnostico de base_inexistente, enmienda de tiers (a6a69aa), cierre del ADR (400b2ea) y pendientes. |
 
 ### auditoria
 
