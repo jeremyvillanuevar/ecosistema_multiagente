@@ -12,7 +12,7 @@ resumen: Indice GENERADO de las bitacoras de encargos en docs/bitacora_cline; se
 > Generado por `python -m src.core.gen_indice_bitacora`; verificar con `--check`.
 > Regenerar tras añadir, renombrar o cerrar una bitácora: `python -m src.core.gen_indice_bitacora`.
 
-Total: 78 bitácoras.
+Total: 79 bitácoras.
 
 - `09_revisor_agy_y_reglas.md` — bitacora — Crea la auditoria de diff y la revision con agy, y deja las reglas del flujo autonomo (Etapa 1).
 - `10_piloto_robustez_etapa4.md` — bitacora — Piloto del flujo autonomo: robustez de la etapa 4 del radar (compilador de propuestas).
@@ -90,5 +90,6 @@ Total: 78 bitácoras.
 - `65_utc5_duplicados_zona_lima.md` — bitacora — Centraliza ZONA_LIMA en 5 modulos core, formatea mensajes visibles de breaker/MCP en hora de Lima, registra correccion 3 detenida y propone seccion para RUNBOOK_USUARIO.md.
 - `66_agy_por_defecto_pasos3_4.md` — bitacora — Documenta cierres UTC-5 (17166b2), clasificacion de fallos en cascada (d8c55ef) y agy supervisado con Nivel 2 y allowlist MCP (de28dad).
 - `67_agy_por_defecto_pasos5_6.md` — bitacora — Documenta pasos 5a (acdc980), 5b (e569119) y 6 (f42e93b) de agy por defecto, diagnostico de base_inexistente, enmienda de tiers (a6a69aa), cierre del ADR (400b2ea) y pendientes.
+- `68_consejo_investigacion.md` — bitacora — Implementa consejo_buscador, consejo_investigacion, annotations en guardrails_llm, delegacion en flujo.py, /consejo opt-in en buzon_ordenes y pruebas sin red.
 - `144_b144_parche_sin_rclone_y_reporte_local.md` — bitacora — El paso de gobierno del parche deja de depender de rclone (modo montaje) y el reporte de diferencias se escribe fuera de Drive cuando la raiz esta dentro del montaje.
 - `145_mcp_evidencia_y_agy_path.md` — bitacora — El despacho sincrono (MCP) deja su evidencia en `logs/` como `--detach` y el resumen recupera `respuesta` y `ruta_cierre`; agy se resuelve igual en el script y en el despliegue, con PATH idempotente.

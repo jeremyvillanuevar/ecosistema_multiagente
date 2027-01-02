@@ -136,6 +136,7 @@ __all__ = [
     "compuerta",
     "contrato_salida_paso",
     "ejecutar",
+    "ejecutar_consejo",
     "extraer_bloque_estructurado",
     "extraer_plan",
     "texto_informe",
@@ -2066,6 +2067,13 @@ def ejecutar(
     if not flujo.motivo:
         flujo.motivo = f"{len(flujo.pasos)} pasos completados en serie"
     return flujo
+
+
+def ejecutar_consejo(pregunta: str, **kwargs: Any) -> dict[str, Any]:
+    """Delegacion delgada al modo consejo de `investigador-ia` (`src/core/consejo_investigacion.py`)."""
+    from src.core.consejo_investigacion import ejecutar_consejo as _ejecutar_consejo
+
+    return _ejecutar_consejo(pregunta, **kwargs)
 
 
 # --------------------------------------------------------------------------- informe y CLI

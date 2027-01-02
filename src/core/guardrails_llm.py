@@ -239,7 +239,7 @@ class RouterLLM:
             raise ValueError(f"Timeout muy bajo: {timeout}s (minimo {TIMEOUT_MINIMO}s)")
 
         provider = MODELOS[model]
-        if provider == "agy":
+        if provider in ("agy", "agy-claude"):
             return self._call_agy_solo_lectura(messages, model, timeout)
         if provider == "openrouter":
             return self._call_openrouter(
@@ -376,8 +376,12 @@ def _resultado(data: dict, solicitado: str, provider: str, response) -> dict[str
     if not coincide:
         logger.warning(f"Modelo real distinto del solicitado: pedido={solicitado!r} real={real!r} ({provider})")
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    mensaje = data["choices"][0]["message"]
+    anotaciones = mensaje.get("annotations")
+    annotations = anotaciones if isinstance(anotaciones, list) else []
     return {
-        "content": data["choices"][0]["message"]["content"],
+        "content": mensaje["content"],
+        "annotations": annotations,
         "model": real,
         "modelo": real,
         "modelo_solicitado": solicitado,

@@ -1,0 +1,79 @@
+{
+  "_comentario": "Configuracion declarativa del modo consejo de investigador-ia (CONSEJO-INVESTIGACION). 6 miembros de empresas distintas en solo lectura, sintetizador tier mid con respaldo agy y tope duro US$0.10.",
+  "tope_usd": 0.10,
+  "buscador": {
+    "modelo_agy": "gemini-helium-low",
+    "motores": [
+      "google_agy",
+      "openrouter_parallel",
+      "openrouter_perplexity",
+      "openrouter_exa"
+    ]
+  },
+  "miembros": [
+    {
+      "empresa": "Google",
+      "familia": "gemini",
+      "modelo": "gemini-helium-low",
+      "motor": "agy",
+      "bolsa": "agy-gemini",
+      "busqueda_google": true,
+      "solo_lectura": true,
+      "costo_estimado": 0.0,
+      "permitir_fallback_openrouter": false
+    },
+    {
+      "empresa": "Anthropic",
+      "familia": "claude",
+      "modelo": "claude-sonnet-5-5-low",
+      "motor": "agy-claude",
+      "bolsa": "agy-claude",
+      "solo_lectura": true,
+      "costo_estimado": 0.0,
+      "permitir_fallback_openrouter": false,
+      "omitir_si_cuota_agotada": true
+    },
+    {
+      "empresa": "OpenAI",
+      "familia": "openai",
+      "modelo": "openai/gpt-5-nano",
+      "motor": "openrouter",
+      "solo_lectura": true,
+      "costo_estimado": 0.0015
+    },
+    {
+      "empresa": "DeepSeek",
+      "familia": "deepseek",
+      "modelo": "deepseek/deepseek-v4.1-flash",
+      "motor": "openrouter",
+      "solo_lectura": true,
+      "costo_estimado": 0.0015
+    },
+    {
+      "empresa": "Alibaba",
+      "familia": "qwen",
+      "modelo": "qwen/qwen4-35b-a3b",
+      "motor": "openrouter",
+      "solo_lectura": true,
+      "costo_estimado": 0.0015
+    },
+    {
+      "empresa": "Mistral",
+      "familia": "mistral",
+      "modelo": "mistralai/mistral-nemo",
+      "motor": "openrouter",
+      "solo_lectura": true,
+      "costo_estimado": 0.0015
+    }
+  ],
+  "sintetizador": {
+    "tier": "mid",
+    "motor": "agy",
+    "modelo": "gemini-helium-medium",
+    "respaldo": {
+      "motor": "agy",
+      "modelo": "gemini-4-neon-high"
+    },
+    "solo_lectura": true
+  }
+}

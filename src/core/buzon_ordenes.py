@@ -94,6 +94,9 @@ DETALLE_PROFUNDIDAD = "profundidad_no_permitida"
 # Orden atendida por el orquestador determinista (`/flujo`, OPT-IN) y su rechazo por config.
 DETALLE_FLUJO = "flujo"
 DETALLE_FLUJO_DESACTIVADO = "flujo_desactivado"
+# Orden atendida por el modo consejo de investigador-ia (`/consejo`, OPT-IN) y su rechazo por config.
+DETALLE_CONSEJO = "consejo"
+DETALLE_CONSEJO_DESACTIVADO = "consejo_desactivado"
 
 
 # Marca que encabeza la respuesta de una orden despachada por FALLBACK (S2.32): Jeremy debe ver en
@@ -129,6 +132,10 @@ _PATRON_ROL = re.compile(r"^\s*/rol(?:@\S+)?\s+(\S+)\s*(.*)$", re.IGNORECASE | r
 # Solo se atiende si `flujo_activo` esta encendido en `config_buzon.json` (apagado por defecto).
 _PATRON_FLUJO = re.compile(r"^\s*/flujo(?:@\S+)?\b\s*(.*)$", re.IGNORECASE | re.DOTALL)
 
+# Prefijo OPT-IN del modo consejo: `/consejo <pregunta>` o `/consejo@<bot> <pregunta>`.
+# Solo se atiende si `consejo_activo` esta encendido en `config_buzon.json` (apagado por defecto).
+_PATRON_CONSEJO = re.compile(r"^\s*/consejo(?:@\S+)?\b\s*(.*)$", re.IGNORECASE | re.DOTALL)
+
 
 _CONFIG = Path(__file__).resolve().parent / "config_buzon.json"
 
@@ -161,6 +168,8 @@ _DEFECTOS = {
     # por esta clave de configuracion (nunca por variable de entorno). Con `false`, una orden
     # `/flujo` se rechaza con un mensaje claro y NO se despacha nada.
     "flujo_activo": False,
+    # Modo consejo (`/consejo`, CONSEJO-INVESTIGACION): APAGADO por defecto, opt-in en config_buzon.json.
+    "consejo_activo": False,
 }
 
 
@@ -940,6 +949,90 @@ def _informe_flujo(estado) -> str:
         return f"flujo {getattr(estado, 'flujo_id', '?')}: {getattr(estado, 'estado', 'error')}"
 
 
+def _pregunta_consejo(orden) -> str | None:
+    """Pregunta de una orden `/consejo ...` (None si la orden NO usa ese prefijo explicito)."""
+    coincidencia = _PATRON_CONSEJO.match(orden.get("texto") or "")
+    if not coincidencia:
+        return None
+    return (coincidencia.group(1) or "").strip()
+
+
+def _procesar_orden_consejo(
+    orden,
+    pregunta,
+    *,
+    config,
+    ejecutar_consejo_fn=None,
+    ahora=None,
+):
+    """Atiende una orden `/consejo` en modo consejo (OPT-IN, apagado por defecto)."""
+    orden_id = int(orden["id"])
+    if not config.get("consejo_activo", False):
+        logger.warning(f"Buzon: orden {orden_id} pide /consejo con el consejo desactivado")
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.BLOQUEADA,
+            detalle=DETALLE_CONSEJO_DESACTIVADO,
+            respuesta=(
+                "El modo consejo esta desactivado (config_buzon.json: "
+                'consejo_activo=false). No se ejecuto nada. Activalo con "consejo_activo": true.'
+            ),
+            ahora=ahora,
+        )
+    if not pregunta:
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.BLOQUEADA,
+            detalle=DETALLE_CONSEJO_DESACTIVADO,
+            respuesta="La orden /consejo no trae pregunta: escribe '/consejo <pregunta>'.",
+            ahora=ahora,
+        )
+    gasto = buzon_cola.gasto_del_dia(ahora=ahora)
+    if gasto >= config["tope_diario_usd"]:
+        logger.warning(f"Buzon: orden {orden_id} bloqueada por tope diario (US$ {gasto:.4f})")
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.BLOQUEADA,
+            detalle=DETALLE_TOPE_DIARIO,
+            respuesta=(
+                f"Tope diario del buzon alcanzado (US$ {gasto:.2f} de "
+                f"US$ {config['tope_diario_usd']:.2f}): no se ejecuto nada."
+            ),
+            ahora=ahora,
+        )
+    from src.core.consejo_investigacion import TOPE_USD_CONSEJO, formatear_informe
+
+    tope = min(TOPE_USD_CONSEJO, float(config["tope_orden_usd"]))
+    if ejecutar_consejo_fn is None:
+        from src.core.consejo_investigacion import (
+            ejecutar_consejo as ejecutar_consejo_fn,
+        )
+
+    try:
+        resultado = ejecutar_consejo_fn(pregunta, tope_usd=tope)
+    except Exception as exc:  # noqa: BLE001 - un consejo roto no puede tumbar el buzon
+        logger.error(f"Buzon: el consejo de la orden {orden_id} fallo ({type(exc).__name__})")
+        return buzon_cola.cerrar(
+            orden_id,
+            buzon_cola.ERROR,
+            detalle=f"consejo_fallo:{type(exc).__name__}",
+            respuesta="El modo consejo fallo; revisa el log del ecosistema.",
+            ahora=ahora,
+        )
+    estado = str(resultado.get("estado") or "error")
+    costo = float(resultado.get("costo_usd") or 0.0)
+    respuesta = _texto_respuesta(formatear_informe(resultado), config["max_largo_respuesta_guardada"])
+    estado_cola = buzon_cola.CERRADA if estado in ("completado", "parcial") else buzon_cola.ERROR
+    return buzon_cola.cerrar(
+        orden_id,
+        estado_cola,
+        detalle=f"{DETALLE_CONSEJO}:{estado}",
+        respuesta=respuesta,
+        costo_usd=costo,
+        ahora=ahora,
+    )
+
+
 def _procesar_orden(
     orden,
     config=None,
@@ -948,6 +1041,7 @@ def _procesar_orden(
     enrutar_fn=None,
     ahora=None,
     ejecutar_flujo=None,
+    ejecutar_consejo=None,
 ):
     """Atiende UNA orden ya tomada de la cola y devuelve su fila cerrada.
 
@@ -988,6 +1082,16 @@ def _procesar_orden(
             pedido_flujo,
             config=config,
             ejecutar_flujo=ejecutar_flujo,
+            ahora=ahora,
+        )
+
+    pregunta_consejo = _pregunta_consejo(orden)
+    if pregunta_consejo is not None:
+        return _procesar_orden_consejo(
+            orden,
+            pregunta_consejo,
+            config=config,
+            ejecutar_consejo_fn=ejecutar_consejo,
             ahora=ahora,
         )
 
